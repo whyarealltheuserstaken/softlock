@@ -2,7 +2,7 @@
 
 use std::process::{Command, Stdio};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde_json::json;
 
@@ -133,22 +133,47 @@ pub fn suspend_modes_row(config: &DetectedConfig) -> TestRow {
     )
 }
 
+const INHIBIT_WHO: &str = "linux-hardware-suite";
+const INHIBIT_HOLD_POLLS: usize = 30;
+const INHIBIT_RELEASE_POLLS: usize = 20;
+const INHIBIT_POLL_INTERVAL: Duration = Duration::from_millis(100);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum InhibitOutcome {
+    ListedAndReleased { polls: usize },
+    NotListed { polls: usize, last_list: String },
+    StillListedAfterRelease,
+    Refused(String),
+}
+
 pub fn inhibit_row(config: &DetectedConfig, ci: bool) -> TestRow {
-    let mut measurements = empty_measurements();
-    if !config.logind && which("systemd-inhibit").is_none() {
+    let has_tool = which("systemd-inhibit").is_some();
+    if !config.logind || !has_tool {
+        let reason = match (config.logind, has_tool) {
+            (false, false) => "no logind and no systemd-inhibit",
+            (false, true) => "logind is not running",
+            (true, false) => "systemd-inhibit is not installed",
+            (true, true) => unreachable!(),
+        };
         return TestRow::skip(
             "power.inhibit.logind",
             "Take and release a logind idle inhibit",
             "not-applicable",
             false,
             false,
-            "no logind / systemd-inhibit",
-            measurements,
+            reason,
+            empty_measurements(),
         );
     }
-    match take_and_release_inhibit() {
-        Ok(true) => {
+    inhibit_row_from_outcome(take_and_release_inhibit(), ci)
+}
+
+fn inhibit_row_from_outcome(outcome: InhibitOutcome, ci: bool) -> TestRow {
+    let mut measurements = empty_measurements();
+    match outcome {
+        InhibitOutcome::ListedAndReleased { polls } => {
             measurements.insert("listed_while_held".into(), json!(true));
+            measurements.insert("list_polls".into(), json!(polls));
             TestRow::pass(
                 "power.inhibit.logind",
                 "Take and release a logind idle inhibit",
@@ -158,8 +183,13 @@ pub fn inhibit_row(config: &DetectedConfig, ci: bool) -> TestRow {
                 measurements,
             )
         }
-        Ok(false) => {
+        InhibitOutcome::NotListed { polls, last_list } => {
             measurements.insert("listed_while_held".into(), json!(false));
+            measurements.insert("list_polls".into(), json!(polls));
+            if !last_list.is_empty() {
+                let snippet: String = last_list.chars().take(400).collect();
+                measurements.insert("last_list".into(), json!(snippet));
+            }
             TestRow::fail(
                 "power.inhibit.logind",
                 "Take and release a logind idle inhibit",
@@ -169,7 +199,19 @@ pub fn inhibit_row(config: &DetectedConfig, ci: bool) -> TestRow {
                 measurements,
             )
         }
-        Err(err) => {
+        InhibitOutcome::StillListedAfterRelease => {
+            measurements.insert("listed_while_held".into(), json!(true));
+            measurements.insert("still_listed_after_release".into(), json!(true));
+            TestRow::fail(
+                "power.inhibit.logind",
+                "Take and release a logind idle inhibit",
+                false,
+                false,
+                "inhibit still listed after release",
+                measurements,
+            )
+        }
+        InhibitOutcome::Refused(err) => {
             measurements.insert("stderr".into(), json!(err));
             if ci && environment_refusal(&err) {
                 TestRow::skip(
@@ -195,11 +237,74 @@ pub fn inhibit_row(config: &DetectedConfig, ci: bool) -> TestRow {
     }
 }
 
-fn take_and_release_inhibit() -> Result<bool, String> {
-    let mut child = Command::new("systemd-inhibit")
+#[allow(clippy::too_many_arguments)]
+fn run_inhibit_probe<CheckChild, List, Release, Sleep>(
+    who: &str,
+    hold_polls: usize,
+    release_polls: usize,
+    poll_interval: Duration,
+    mut check_child: CheckChild,
+    mut list: List,
+    mut release: Release,
+    mut sleep: Sleep,
+) -> InhibitOutcome
+where
+    CheckChild: FnMut() -> Option<String>,
+    List: FnMut() -> Option<(String, String)>,
+    Release: FnMut(),
+    Sleep: FnMut(Duration),
+{
+    // logind publishes the lock asynchronously after systemd-inhibit starts,
+    // so poll the live holder rather than taking one fixed sample.
+    let mut shown_at = None;
+    let mut last_list = String::new();
+    for attempt in 1..=hold_polls.max(1) {
+        if let Some(exit_err) = check_child() {
+            return InhibitOutcome::Refused(exit_err);
+        }
+        if let Some((stdout, stderr)) = list() {
+            last_list = if stdout.trim().is_empty() {
+                stderr.trim().to_string()
+            } else {
+                stdout.trim().to_string()
+            };
+            if parse_inhibit_list(&stdout, who) || parse_inhibit_list(&stderr, who) {
+                shown_at = Some(attempt);
+                break;
+            }
+        }
+        if attempt < hold_polls {
+            sleep(poll_interval);
+        }
+    }
+    release();
+    let Some(polls) = shown_at else {
+        return InhibitOutcome::NotListed {
+            polls: hold_polls.max(1),
+            last_list,
+        };
+    };
+    for attempt in 1..=release_polls.max(1) {
+        let still_listed = list()
+            .map(|(stdout, stderr)| {
+                parse_inhibit_list(&stdout, who) || parse_inhibit_list(&stderr, who)
+            })
+            .unwrap_or(false);
+        if !still_listed {
+            return InhibitOutcome::ListedAndReleased { polls };
+        }
+        if attempt < release_polls {
+            sleep(poll_interval);
+        }
+    }
+    InhibitOutcome::StillListedAfterRelease
+}
+
+fn take_and_release_inhibit() -> InhibitOutcome {
+    let child = match Command::new("systemd-inhibit")
         .args([
             "--what=idle:sleep",
-            "--who=linux-hardware-suite",
+            &format!("--who={INHIBIT_WHO}"),
             "--why=suite",
             "--mode=block",
             "sleep",
@@ -209,58 +314,45 @@ fn take_and_release_inhibit() -> Result<bool, String> {
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|err| format!("systemd-inhibit: {err}"))?;
-    // logind publishes the lock after the helper starts. One sample at 200ms
-    // misses that on a busy runner.
-    let deadline = Instant::now() + Duration::from_secs(2);
-    let mut shown = false;
-    let mut last_list = String::new();
-    loop {
-        if let Ok(Some(status)) = child.try_wait() {
-            let err = read_stderr(&mut child);
-            return Err(format!("systemd-inhibit exited {status}: {err}"));
-        }
-        if let Ok(out) = Command::new("systemd-inhibit").arg("--list").output() {
-            let text = String::from_utf8_lossy(&out.stdout);
-            let err = String::from_utf8_lossy(&out.stderr);
-            last_list = if text.trim().is_empty() {
-                err.trim().to_string()
-            } else {
-                text.trim().to_string()
-            };
-            if parse_inhibit_list(&text, "linux-hardware-suite")
-                || parse_inhibit_list(&err, "linux-hardware-suite")
-            {
-                shown = true;
-                break;
+    {
+        Ok(child) => child,
+        Err(err) => return InhibitOutcome::Refused(format!("systemd-inhibit: {err}")),
+    };
+    let child = std::cell::RefCell::new(child);
+    run_inhibit_probe(
+        INHIBIT_WHO,
+        INHIBIT_HOLD_POLLS,
+        INHIBIT_RELEASE_POLLS,
+        INHIBIT_POLL_INTERVAL,
+        || {
+            let mut guard = child.borrow_mut();
+            match guard.try_wait() {
+                Ok(Some(status)) => {
+                    let err = read_stderr(&mut guard);
+                    Some(format!("systemd-inhibit exited {status}: {err}"))
+                }
+                _ => None,
             }
-        }
-        if Instant::now() >= deadline {
-            break;
-        }
-        thread::sleep(Duration::from_millis(100));
-    }
-    let _ = child.kill();
-    let _ = child.wait();
-    thread::sleep(Duration::from_millis(100));
-    let after = Command::new("systemd-inhibit").arg("--list").output().ok();
-    let still = after
-        .as_ref()
-        .map(|out| {
-            parse_inhibit_list(
-                &String::from_utf8_lossy(&out.stdout),
-                "linux-hardware-suite",
-            )
-        })
-        .unwrap_or(false);
-    if still {
-        return Err("inhibit still listed after release".into());
-    }
-    if !shown {
-        let snippet: String = last_list.chars().take(400).collect();
-        return Err(format!("list did not name us: {snippet}"));
-    }
-    Ok(true)
+        },
+        || {
+            Command::new("systemd-inhibit")
+                .arg("--list")
+                .output()
+                .ok()
+                .map(|out| {
+                    (
+                        String::from_utf8_lossy(&out.stdout).into_owned(),
+                        String::from_utf8_lossy(&out.stderr).into_owned(),
+                    )
+                })
+        },
+        || {
+            let mut guard = child.borrow_mut();
+            let _ = guard.kill();
+            let _ = guard.wait();
+        },
+        thread::sleep,
+    )
 }
 
 fn read_stderr(child: &mut std::process::Child) -> String {
@@ -295,9 +387,13 @@ fn which(bin: &str) -> Option<std::path::PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+    use std::time::Duration;
+
     use super::{
-        environment_refusal, parse_inhibit_list, parse_lid_closed_property, parse_locked_hint,
-        parse_mem_sleep, parse_power_state, parse_prepare_for_sleep,
+        INHIBIT_WHO, InhibitOutcome, environment_refusal, inhibit_row_from_outcome,
+        parse_inhibit_list, parse_lid_closed_property, parse_locked_hint, parse_mem_sleep,
+        parse_power_state, parse_prepare_for_sleep, run_inhibit_probe,
     };
 
     #[test]
@@ -341,5 +437,82 @@ mod tests {
         let stderr = "Failed to connect to bus: No medium found";
         assert!(environment_refusal(stderr));
         assert!(!environment_refusal("list did not name us"));
+    }
+
+    #[test]
+    fn delayed_inhibit_listing_passes_and_true_miss_fails() {
+        let released = Cell::new(false);
+        let calls = Cell::new(0usize);
+        let delayed = run_inhibit_probe(
+            INHIBIT_WHO,
+            6,
+            4,
+            Duration::from_millis(10),
+            || None,
+            || {
+                let n = calls.get() + 1;
+                calls.set(n);
+                if released.get() {
+                    Some(("No inhibitors.\n".into(), String::new()))
+                } else if n < 4 {
+                    Some((
+                        "WHO UID PID COMM\nModemManager 0 100 mm\n".into(),
+                        String::new(),
+                    ))
+                } else {
+                    Some((
+                        format!("WHO UID PID COMM\n{INHIBIT_WHO} 1000 42 sleep\n"),
+                        String::new(),
+                    ))
+                }
+            },
+            || released.set(true),
+            |_| {},
+        );
+        assert_eq!(delayed, InhibitOutcome::ListedAndReleased { polls: 4 });
+        assert!(released.get());
+        let pass_row = inhibit_row_from_outcome(delayed, true);
+        assert_eq!(pass_row.status, "pass");
+
+        let miss_released = Cell::new(false);
+        let miss = run_inhibit_probe(
+            INHIBIT_WHO,
+            4,
+            2,
+            Duration::from_millis(10),
+            || None,
+            || {
+                Some((
+                    "WHO UID PID COMM\nModemManager 0 100 mm\n".into(),
+                    String::new(),
+                ))
+            },
+            || miss_released.set(true),
+            |_| {},
+        );
+        assert!(miss_released.get());
+        assert!(matches!(miss, InhibitOutcome::NotListed { polls: 4, .. }));
+        let fail_row = inhibit_row_from_outcome(miss, true);
+        assert_eq!(fail_row.status, "fail");
+        assert_eq!(fail_row.detail, "list did not name us");
+    }
+
+    #[test]
+    fn inhibit_refusal_skips_only_in_ci_and_still_listed_fails() {
+        let refused = InhibitOutcome::Refused(
+            "systemd-inhibit exited exit status: 1: Failed to connect to bus: No medium found"
+                .into(),
+        );
+        let ci_row = inhibit_row_from_outcome(refused.clone(), true);
+        assert_eq!(ci_row.status, "skip");
+        assert_eq!(ci_row.skip_reason.as_deref(), Some("ci"));
+        assert!(ci_row.detail.contains("No medium found"));
+
+        let local_row = inhibit_row_from_outcome(refused, false);
+        assert_eq!(local_row.status, "fail");
+
+        let stuck = inhibit_row_from_outcome(InhibitOutcome::StillListedAfterRelease, true);
+        assert_eq!(stuck.status, "fail");
+        assert_eq!(stuck.detail, "inhibit still listed after release");
     }
 }
