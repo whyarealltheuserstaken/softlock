@@ -4,8 +4,23 @@
 //! A failed read never counts as Unlocked.
 
 use std::path::Path;
+use std::sync::OnceLock;
 
 use softlock_core::{LockSource, MIN_PIN_LEN, RequestKind, StateName};
+
+static UI_STRINGS: OnceLock<serde_json::Value> = OnceLock::new();
+
+pub fn ui_text(key: &str) -> String {
+    let parsed = UI_STRINGS.get_or_init(|| {
+        serde_json::from_str(include_str!("../../src/strings/ui.json"))
+            .unwrap_or(serde_json::Value::Null)
+    });
+    parsed
+        .get(key)
+        .and_then(|value| value.as_str())
+        .unwrap_or(key)
+        .to_string()
+}
 
 /// The default global hotkey. Ctrl, Alt, and Shift, plus L.
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -376,11 +391,11 @@ pub fn autostart_command(exe: &Path) -> String {
 
 /// `None` when the registry write succeeded. Any other code is surfaced.
 #[cfg_attr(not(windows), allow(dead_code))]
-pub fn autostart_failure_notice(code: u32) -> Option<&'static str> {
+pub fn autostart_failure_notice(code: u32) -> Option<String> {
     if code == 0 {
         None
     } else {
-        Some("autostart failed")
+        Some(ui_text("autostartFailed"))
     }
 }
 
@@ -491,7 +506,11 @@ mod tests {
         assert_eq!(command, "\"C:\\Program Files\\app.exe\"");
         assert!(!command.contains("stop"));
         assert_eq!(autostart_failure_notice(0), None);
-        assert_eq!(autostart_failure_notice(5), Some("autostart failed"));
+        assert_eq!(
+            autostart_failure_notice(5),
+            Some(ui_text("autostartFailed"))
+        );
+        assert_ne!(ui_text("autostartFailed"), "autostartFailed");
         assert!(matches!(hard_lock_request(), RequestKind::HardLock));
     }
 

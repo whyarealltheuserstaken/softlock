@@ -90,6 +90,7 @@ pub enum ResponseKind {
     Installing,
     Unsupported,
     Unauthorized,
+    Busy,
     StateChanged {
         state: StateName,
     },

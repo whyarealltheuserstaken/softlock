@@ -1048,6 +1048,7 @@ fn ipc_response_kinds_serialize_to_versioned_json_snapshots() {
         ("response-installing", ResponseKind::Installing),
         ("response-unsupported", ResponseKind::Unsupported),
         ("response-unauthorized", ResponseKind::Unauthorized),
+        ("response-busy", ResponseKind::Busy),
         (
             "event-state-changed",
             ResponseKind::StateChanged {

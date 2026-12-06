@@ -8,9 +8,9 @@ use std::fs::OpenOptions;
 use std::io::Write;
 use std::os::windows::io::FromRawHandle;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU8, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU8, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -1582,7 +1582,7 @@ fn pipe_loop(name: &str, authority: &Arc<Mutex<Authority>>) {
 }
 
 fn serve_client(pipe: HANDLE, authority: &Arc<Mutex<Authority>>) {
-    let (session, image) = match client_identity(pipe) {
+    let (pid, session, image) = match client_identity(pipe) {
         Ok(identity) => identity,
         Err(_) => {
             reject_client(pipe);
@@ -1621,8 +1621,10 @@ fn serve_client(pipe: HANDLE, authority: &Arc<Mutex<Authority>>) {
         };
         drain_os_lock(authority);
         frame.fill(0);
-        if stream_subscription(pipe, authority, &decoded_subscribe, &response) {
-            break;
+        match stream_subscription(pipe, pid, authority, &decoded_subscribe, &response) {
+            StreamOutcome::NotSubscribe => {}
+            StreamOutcome::Busy => continue,
+            StreamOutcome::Ended => break,
         }
         // Lock has marked the arm slot. Wait only after the authority mutex
         // is released. A timeout or a failed slot fails closed: the host is
@@ -1678,7 +1680,7 @@ fn reject_client(pipe: HANDLE) {
     let _ = read_exact(pipe, &mut extra);
 }
 
-fn client_identity(pipe: HANDLE) -> std::io::Result<(u32, String)> {
+fn client_identity(pipe: HANDLE) -> std::io::Result<(u32, u32, String)> {
     let mut pid = 0u32;
     unsafe {
         GetNamedPipeClientProcessId(pipe, &mut pid)
@@ -1706,7 +1708,7 @@ fn client_identity(pipe: HANDLE) -> std::io::Result<(u32, String)> {
         queried.map_err(|error| std::io::Error::from_raw_os_error(error.code().0))?;
         String::from_utf16_lossy(&buffer[..len as usize])
     };
-    Ok((session, image))
+    Ok((pid, session, image))
 }
 
 fn create_public_pipe(name: &str, first: bool) -> std::io::Result<HANDLE> {
@@ -1770,39 +1772,46 @@ fn subscribe_request(frame: &[u8]) -> Option<u64> {
     }
 }
 
-/// Live Subscribe streams. A client that has already gone away must not keep a
-/// slot until the next state change.
-const SUBSCRIBE_CAP: usize = 8;
-static SUBSCRIBERS: AtomicUsize = AtomicUsize::new(0);
+/// Live Subscribe streams, capped per client process and service-wide. A
+/// client that has gone away releases its slot via RAII.
+static SUBSCRIBERS: OnceLock<crate::SubscriberSlots> = OnceLock::new();
 
-/// After `Subscribe` is accepted, the connection stays open and the service
-/// writes `StateChanged` whenever the public state name changes. A write
-/// error or a disconnected client ends the stream. The function returns
-/// whether it took the connection.
+fn subscriber_slots() -> &'static crate::SubscriberSlots {
+    SUBSCRIBERS.get_or_init(crate::SubscriberSlots::default_caps)
+}
+
+enum StreamOutcome {
+    NotSubscribe,
+    Busy,
+    Ended,
+}
+
+/// After `Subscribe` is accepted and a stream slot is acquired for `pid`, the
+/// connection stays open and the service writes `StateChanged` whenever the
+/// public state name changes. When `pid` or the service is at capacity, it
+/// replies with `Busy` instead of `Accepted` and leaves the pipe open for the
+/// client to read the reply cleanly.
 fn stream_subscription(
     pipe: HANDLE,
+    pid: u32,
     authority: &Arc<Mutex<Authority>>,
     subscribe_id: &Option<u64>,
     response: &softlock_core::ResponseKind,
-) -> bool {
+) -> StreamOutcome {
     let Some(id) = subscribe_id else {
-        return false;
+        return StreamOutcome::NotSubscribe;
     };
     if !matches!(response, softlock_core::ResponseKind::Accepted) {
-        return false;
+        return StreamOutcome::NotSubscribe;
     }
-    if write_response(pipe, *id, response).is_err() {
-        return true;
-    }
-    let held = SUBSCRIBERS.fetch_add(1, Ordering::AcqRel);
-    if held >= SUBSCRIBE_CAP {
-        SUBSCRIBERS.fetch_sub(1, Ordering::AcqRel);
-        // DisconnectNamedPipe drops unread bytes. Wait until the client has
-        // the rejection frame so it can tell a full stream from a broken pipe.
-        unsafe {
-            let _ = windows::Win32::Storage::FileSystem::FlushFileBuffers(pipe);
+    let Some(_slot) = subscriber_slots().acquire(pid) else {
+        if write_response(pipe, *id, &softlock_core::ResponseKind::Busy).is_err() {
+            return StreamOutcome::Ended;
         }
-        return true;
+        return StreamOutcome::Busy;
+    };
+    if write_response(pipe, *id, response).is_err() {
+        return StreamOutcome::Ended;
     }
     let mut previous = None;
     let mut previous_fallback = {
@@ -1849,8 +1858,7 @@ fn stream_subscription(
             break;
         }
     }
-    SUBSCRIBERS.fetch_sub(1, Ordering::AcqRel);
-    true
+    StreamOutcome::Ended
 }
 
 fn subscriber_connected(pipe: HANDLE) -> bool {

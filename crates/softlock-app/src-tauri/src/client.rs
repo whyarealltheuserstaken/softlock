@@ -34,6 +34,17 @@ impl OwnerView {
         }
     }
 
+    /// The service answered `Busy` (for example, `Subscribe` is at capacity).
+    /// Fail closed on the lock state while still showing the service as up.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn busy() -> Self {
+        Self {
+            service_running: true,
+            state: None,
+            lock_source: None,
+        }
+    }
+
     pub fn locked(&self) -> bool {
         !shows_unlocked(self.service_running, self.state)
     }
@@ -108,6 +119,7 @@ pub fn view_after(previous: &OwnerView, event: &Result<ResponseKind, IpcError>) 
         Ok(response @ ResponseKind::StateChanged { .. })
         | Ok(response @ ResponseKind::Status { .. }) => view_from_status(response),
         Ok(ResponseKind::Accepted) | Ok(ResponseKind::FellBackToOsLock { .. }) => previous.clone(),
+        Ok(ResponseKind::Busy) => OwnerView::busy(),
         _ => OwnerView::unknown(),
     }
 }
@@ -281,5 +293,28 @@ mod tests {
         let kept = view_after(&view, &Ok(fallback));
         assert!(!kept.locked());
         assert!(shows_unlocked(kept.service_running, kept.state));
+    }
+
+    #[test]
+    fn busy_subscribe_stays_fail_closed_while_showing_service_running() {
+        let json = message_json(9, &ResponseKind::Busy).unwrap();
+        let frame = encode_frame(&json).unwrap();
+        let decoded = decode_response(&frame).unwrap();
+        assert_eq!(decoded, ResponseKind::Busy);
+
+        let busy = view_after(
+            &OwnerView {
+                service_running: true,
+                state: Some(StateName::Unlocked),
+                lock_source: None,
+            },
+            &Ok(decoded),
+        );
+        assert!(busy.service_running);
+        assert!(busy.locked());
+        assert!(!shows_unlocked(busy.service_running, busy.state));
+        let text = status_text(&busy);
+        assert!(text.contains("service=running"));
+        assert!(text.contains("tray=on"));
     }
 }

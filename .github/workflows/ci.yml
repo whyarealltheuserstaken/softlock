@@ -705,6 +705,8 @@ jobs:
           grep -F "an_absent_value_is_deleted_after_a_restart_mid_lock ... ok" target/seam2-service.txt
           grep -F "get_config_and_validate_config_work_for_lock_client ... ok" target/seam2-service.txt
           grep -F "os_locked_password_writes_no_stamp_and_does_not_log_on ... ok" target/seam2-service.txt
+          grep -F "one_client_hitting_its_subscribe_cap_does_not_starve_another_process ... ok" target/seam2-service.txt
+          grep -F "subscribe_slots_enforce_the_global_ceiling_across_processes ... ok" target/seam2-service.txt
           cargo build --locked -p softlock-service -p softlock-lockhost \
             --features softlock-service/simulated-physical,softlock-lockhost/simulated-physical \
             --target x86_64-pc-windows-msvc

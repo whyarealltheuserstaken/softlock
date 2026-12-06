@@ -79,13 +79,7 @@ fn owner_class_name() -> String {
 }
 
 fn ui_text(key: &str) -> String {
-    let parsed: serde_json::Value = serde_json::from_str(include_str!("../../src/strings/ui.json"))
-        .unwrap_or(serde_json::Value::Null);
-    parsed
-        .get(key)
-        .and_then(|value| value.as_str())
-        .unwrap_or(key)
-        .to_string()
+    actions::ui_text(key)
 }
 
 fn skip_autostart() -> bool {
@@ -1009,7 +1003,7 @@ fn notice_text() -> String {
     }
     if let Some(notice) = actions::autostart_failure_notice(AUTOSTART_CODE.load(Ordering::Acquire))
     {
-        parts.push(notice.to_string());
+        parts.push(notice);
     }
     parts.join("; ")
 }
@@ -1061,10 +1055,18 @@ fn watch_states() {
             }
         };
         let id = client::next_id();
-        if exchange(&mut io, id, &RequestKind::Subscribe).is_err() {
-            publish(&OwnerView::unknown());
-            thread::sleep(Duration::from_millis(300));
-            continue;
+        match exchange(&mut io, id, &RequestKind::Subscribe) {
+            Ok(ResponseKind::Accepted) => {}
+            Ok(ResponseKind::Busy) => {
+                publish(&OwnerView::busy());
+                thread::sleep(Duration::from_millis(300));
+                continue;
+            }
+            _ => {
+                publish(&OwnerView::unknown());
+                thread::sleep(Duration::from_millis(300));
+                continue;
+            }
         }
         loop {
             if QUIT.load(Ordering::Acquire) {
