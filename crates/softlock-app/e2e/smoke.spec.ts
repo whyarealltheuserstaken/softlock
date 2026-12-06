@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Browser } from "@playwright/test";
 import devServer from "../dev-server.json" with { type: "json" };
 import platform from "../src/strings/platform.json" with { type: "json" };
@@ -225,6 +226,181 @@ test("updater prompt shows release notes, supports channel switching, and requir
   await expect(page.getByTestId("update-channel")).toBeDisabled();
   await expect(page.getByTestId("update-auto-check")).toBeDisabled();
   await expect(page.getByTestId("check-updates")).toBeDisabled();
+});
+
+test("status page shows service version and last self-check from GetStatus", async ({ page }) => {
+  await page.goto("/");
+  const checkedAt = Date.UTC(2026, 10, 21, 9, 30, 15);
+  await page.evaluate(
+    (ts) =>
+      window.__SOFTLOCK_STATUS__?.({
+        serviceVersion: "0.2.5",
+        lastSelfCheckUtcMs: ts,
+      }),
+    checkedAt,
+  );
+  await expect(page.getByTestId("service-version")).toHaveText("0.2.5");
+  await expect(page.locator("main")).toHaveAttribute("data-service-version", "0.2.5");
+  const local = new Date(checkedAt);
+  const pad = (value: number) => String(value).padStart(2, "0");
+  const expected = `${local.getFullYear()}-${pad(local.getMonth() + 1)}-${pad(local.getDate())} ${pad(local.getHours())}:${pad(local.getMinutes())}:${pad(local.getSeconds())}`;
+  await expect(page.getByTestId("last-self-check")).toHaveText(expected);
+});
+
+test("all settings controls are disabled with an explanation while locked", async ({ page }) => {
+  await page.goto("/");
+  await page.getByTestId("hardening-summary").click();
+  await page.evaluate(() => window.__SOFTLOCK_PUSH_STATE__?.("Locked"));
+
+  await expect(page.getByTestId("locked-banner")).toBeVisible();
+  await expect(page.getByTestId("locked-banner")).toContainText("disabled while the computer is locked");
+
+  const disabledIds = [
+    "pin",
+    "set-pin",
+    "display-opaque",
+    "display-dimmed",
+    "display-transparent",
+    "dim-percent",
+    "lock-message",
+    "show-clock",
+    "lock-hotkey",
+    "preview-lock-screen",
+    "save-settings",
+    "keep-awake-enabled",
+    "keep-display-on",
+    "battery-floor",
+    "heat-check",
+    "keep-online",
+    "notify-on-drop",
+    "harden-touch-pen",
+    "harden-gamepads",
+    "harden-uac",
+    "harden-notifications",
+    "harden-accessibility",
+    "harden-power-button",
+    "update-channel",
+    "update-auto-check",
+    "check-updates",
+  ];
+  for (const id of disabledIds) {
+    await expect(page.getByTestId(id), `expected ${id} to be disabled while locked`).toBeDisabled();
+  }
+});
+
+test("display mode, live preview, battery floor, heat check, and hardening settings round-trip", async ({
+  page,
+}) => {
+  await page.goto("/");
+
+  await expect(page.getByTestId("heat-sources")).toContainText(
+    "This computer doesn't report its temperature.",
+  );
+  await page.evaluate(() =>
+    window.__SOFTLOCK_STATUS__?.({
+      thermalSources: ["CPU Package (ACPI)", "Battery Thermal Zone"],
+      powerFallbackNotice: "Switched to Windows lock because battery reached 15%",
+    }),
+  );
+  await expect(page.getByTestId("heat-sources")).toContainText("CPU Package (ACPI)");
+  await expect(page.getByTestId("heat-sources")).toContainText("Battery Thermal Zone");
+  await expect(page.getByTestId("power-fallback-notice")).toContainText("battery reached 15%");
+
+  await page.getByTestId("display-dimmed").check();
+  await expect(page.getByTestId("dim-percent")).toBeEnabled();
+  await page.getByTestId("dim-percent").fill("65");
+  await expect(page.getByTestId("dim-percent-value")).toHaveText("65%");
+  await page.getByTestId("lock-message").fill("Agent build running");
+  await expect(page.getByTestId("preview-message")).toHaveText("Agent build running");
+  await page.getByTestId("show-clock").uncheck();
+  await expect(page.getByTestId("preview-clock")).toHaveCount(0);
+
+  await page.getByTestId("preview-lock-screen").click();
+  await expect(page.locator("main")).toHaveAttribute("data-preview-count", "1");
+  await expect(page.locator("main")).toHaveAttribute("data-locked", "off");
+
+  await page.getByTestId("battery-floor").fill("25");
+  await expect(page.getByTestId("battery-floor-value")).toHaveText("25%");
+  await page.getByTestId("heat-check").selectOption("off");
+  await page.getByTestId("hardening-summary").click();
+  await page.getByTestId("harden-power-button").selectOption("default");
+
+  await page.getByTestId("save-settings").click();
+  await expect(page.getByTestId("settings-saved")).toBeVisible();
+  await expect(page.locator("main")).toHaveAttribute("data-display-mode", "dimmed");
+  await expect(page.locator("main")).toHaveAttribute("data-dim-percent", "65");
+  await expect(page.locator("main")).toHaveAttribute("data-show-clock", "off");
+  await expect(page.locator("main")).toHaveAttribute("data-battery-floor", "25");
+  await expect(page.locator("main")).toHaveAttribute("data-heat-check", "off");
+});
+
+test("every screen passes WCAG 2.2 AA accessibility scan in light, dark, and locked states", async ({
+  page,
+}) => {
+  for (const colorScheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+    await page.goto("/");
+    await page.getByTestId("hardening-summary").click();
+
+    const unlockedScan = await new AxeBuilder({ page })
+      .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
+      .analyze();
+    expect(
+      unlockedScan.violations,
+      `axe violations in ${colorScheme} unlocked mode: ${JSON.stringify(unlockedScan.violations, null, 2)}`,
+    ).toEqual([]);
+
+    await page.evaluate(() => window.__SOFTLOCK_PUSH_STATE__?.("Locked"));
+    const lockedScan = await new AxeBuilder({ page })
+      .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
+      .analyze();
+    expect(
+      lockedScan.violations,
+      `axe violations in ${colorScheme} locked mode: ${JSON.stringify(lockedScan.violations, null, 2)}`,
+    ).toEqual([]);
+  }
+});
+
+test("settings app is navigable and operable using keyboard only", async ({ page }) => {
+  await page.goto("/");
+
+  // First Tab lands on skip link, Enter moves focus to main landmark
+  await page.keyboard.press("Tab");
+  await expect(page.locator(".skip-link")).toBeFocused();
+  await page.keyboard.press("Enter");
+
+  // Radio group navigation with ArrowDown switches Opaque -> Dimmed -> See-through
+  await page.getByTestId("display-opaque").focus();
+  await page.keyboard.press("ArrowDown");
+  await expect(page.getByTestId("display-dimmed")).toBeChecked();
+  await page.keyboard.press("ArrowDown");
+  await expect(page.getByTestId("display-transparent")).toBeChecked();
+
+  // Toggle show-clock checkbox with Space
+  await page.getByTestId("show-clock").focus();
+  await page.keyboard.press("Space");
+  await expect(page.getByTestId("show-clock")).not.toBeChecked();
+
+  // Trigger Preview with Enter without locking
+  await page.getByTestId("preview-lock-screen").focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("main")).toHaveAttribute("data-preview-count", "1");
+  await expect(page.locator("main")).toHaveAttribute("data-locked", "off");
+
+  // Open Hardening disclosure with Enter and toggle a switch with Space
+  await page.getByTestId("hardening-summary").focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("hardening-disclosure")).toHaveAttribute("open", "");
+  await page.getByTestId("harden-touch-pen").focus();
+  await page.keyboard.press("Space");
+  await expect(page.getByTestId("harden-touch-pen")).not.toBeChecked();
+
+  // Save settings with Enter
+  await page.getByTestId("save-settings").focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("settings-saved")).toBeVisible();
+  await expect(page.locator("main")).toHaveAttribute("data-display-mode", "transparent");
+  await expect(page.locator("main")).toHaveAttribute("data-show-clock", "off");
 });
 
 function rtfToPlainText(rtf: string): string {

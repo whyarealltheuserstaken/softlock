@@ -34,10 +34,33 @@ struct OwnerViewDto {
     lock_source: Option<String>,
     status_line: String,
     service_line: String,
+    service_version: Option<String>,
+    last_self_check_utc_ms: Option<u64>,
     notice: String,
     config_errors: String,
     config_offer: bool,
     config_hotkey: String,
+}
+
+#[derive(Clone, serde::Serialize)]
+struct SettingsSaveOutcome {
+    applied: bool,
+    settings: softlock_core::UserConfig,
+    errors: Vec<String>,
+}
+
+#[derive(Clone, serde::Deserialize)]
+struct PreviewRequest {
+    display: String,
+    dim_percent: u8,
+    show_clock: bool,
+    message: String,
+}
+
+#[derive(Clone, serde::Serialize)]
+struct PreviewOutcome {
+    opened: bool,
+    error: Option<String>,
 }
 
 #[derive(Clone, serde::Serialize)]
@@ -86,6 +109,8 @@ fn view_dto(view: &OwnerView) -> OwnerViewDto {
             .map(str::to_string),
         status_line: status_line(view.service_running, view.state),
         service_line: service_line(view.service_running).to_string(),
+        service_version: view.service_version.clone(),
+        last_self_check_utc_ms: view.last_self_check_utc_ms,
         notice: shown_notice(),
         config_errors: shown_config_errors(),
         config_offer: shown_config_offer(),
@@ -306,6 +331,93 @@ fn set_update_auto_check(auto_check: bool) -> updater::UpdateStateDto {
 }
 
 #[tauri::command]
+fn get_settings() -> softlock_core::UserConfig {
+    #[cfg(windows)]
+    {
+        owner::get_settings()
+    }
+    #[cfg(not(windows))]
+    {
+        softlock_core::UserConfig::default()
+    }
+}
+
+#[tauri::command]
+fn save_settings(settings: softlock_core::UserConfig) -> SettingsSaveOutcome {
+    #[cfg(windows)]
+    {
+        match owner::save_settings(settings.clone()) {
+            Ok(saved) => SettingsSaveOutcome {
+                applied: true,
+                settings: saved,
+                errors: Vec::new(),
+            },
+            Err(errors) => SettingsSaveOutcome {
+                applied: false,
+                settings: owner::get_settings(),
+                errors,
+            },
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        match settings.to_toml_document() {
+            Ok(_) => SettingsSaveOutcome {
+                applied: true,
+                settings,
+                errors: Vec::new(),
+            },
+            Err(errors) => SettingsSaveOutcome {
+                applied: false,
+                settings: softlock_core::UserConfig::default(),
+                errors,
+            },
+        }
+    }
+}
+
+#[tauri::command]
+fn open_preview(request: PreviewRequest) -> PreviewOutcome {
+    let display = match request.display.as_str() {
+        "dimmed" => softlock_core::DisplayMode::Dimmed {
+            percent: request.dim_percent.clamp(10, 90),
+        },
+        "transparent" => softlock_core::DisplayMode::Transparent,
+        _ => softlock_core::DisplayMode::Opaque,
+    };
+    let look = softlock_core::LockScreenLook {
+        display,
+        message: if request.message.is_empty() {
+            None
+        } else {
+            Some(request.message)
+        },
+        show_clock: request.show_clock,
+    };
+    #[cfg(windows)]
+    {
+        match owner::open_preview(look) {
+            Ok(()) => PreviewOutcome {
+                opened: true,
+                error: None,
+            },
+            Err(error) => PreviewOutcome {
+                opened: false,
+                error: Some(error),
+            },
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = look;
+        PreviewOutcome {
+            opened: false,
+            error: Some("Preview runs on Windows".to_string()),
+        }
+    }
+}
+
+#[tauri::command]
 fn quit_app(app: tauri::AppHandle) {
     #[cfg(windows)]
     if owner::request_quit() {
@@ -353,6 +465,9 @@ pub fn run() {
             install_update,
             set_update_channel,
             set_update_auto_check,
+            get_settings,
+            save_settings,
+            open_preview,
             quit_app
         ])
         .run(tauri::generate_context!())

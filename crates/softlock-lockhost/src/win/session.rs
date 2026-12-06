@@ -10,9 +10,9 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use softlock_core::{
-    Event, FailReason, GuardHealth, HEARTBEAT_INTERVAL, HeartbeatReport, LaunchNonce,
-    LockController, LockSource, LockState, MethodId, Overlay, OverlayHealth, PinAuthority,
-    PinDecision, Secret,
+    DisplayMode, Event, FailReason, GuardHealth, HEARTBEAT_INTERVAL, HeartbeatReport, LaunchNonce,
+    LockController, LockScreenLook, LockSource, LockState, MethodId, Overlay, OverlayHealth,
+    PinAuthority, PinDecision, Secret,
 };
 use zeroize::Zeroize;
 
@@ -46,6 +46,7 @@ pub struct DevConfig {
 pub(crate) enum PipeCommand {
     Arm {
         message: Option<String>,
+        look: Option<LockScreenLook>,
     },
     Disarm,
     OsLock,
@@ -583,7 +584,7 @@ fn ui_main(shared: Arc<Shared>, ready: std::sync::mpsc::Sender<Result<Duration, 
             Some(PipeCommand::Disarm) => break,
             Some(PipeCommand::OsLock) => failclosed::schedule_workstation_lock(),
             Some(PipeCommand::Quit) => service_gone = true,
-            Some(PipeCommand::Arm { message }) => overlay::set_message(message.as_deref()),
+            Some(PipeCommand::Arm { message, look }) => apply_arm_look(message, look),
             Some(PipeCommand::Methods { pin, password }) => apply_methods(&shared, pin, password),
             Some(PipeCommand::Backoff {
                 ms,
@@ -1523,8 +1524,8 @@ fn wait_for_arm(shared: &Shared) -> bool {
             })
         };
         match command {
-            Some(PipeCommand::Arm { message }) => {
-                overlay::set_message(message.as_deref());
+            Some(PipeCommand::Arm { message, look }) => {
+                apply_arm_look(message, look);
                 return true;
             }
             Some(PipeCommand::Disarm) => return false,
@@ -1576,7 +1577,107 @@ fn apply_simulated_environment(shared: &Shared) {
     }
 }
 
+fn apply_arm_look(message: Option<String>, look: Option<LockScreenLook>) {
+    match look {
+        Some(mut look) => {
+            if look.message.is_none() {
+                look.message = message;
+            }
+            overlay::set_look(look);
+        }
+        None => {
+            overlay::set_look(LockScreenLook {
+                display: DisplayMode::Opaque,
+                message,
+                show_clock: true,
+            });
+        }
+    }
+}
+
+fn parse_preview_args<I, S>(args: I) -> Option<(LockScreenLook, Option<u64>)>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    let mut is_preview = false;
+    let mut display_name = String::from("opaque");
+    let mut dim_percent: u8 = 50;
+    let mut show_clock = true;
+    let mut message: Option<String> = None;
+    let mut timeout_ms: Option<u64> = None;
+
+    let mut iter = args.into_iter();
+    while let Some(raw) = iter.next() {
+        match raw.as_ref() {
+            "--preview" => is_preview = true,
+            "--display" => {
+                if let Some(val) = iter.next() {
+                    display_name = val.as_ref().to_ascii_lowercase();
+                }
+            }
+            "--dim-percent" => {
+                if let Some(val) = iter.next()
+                    && let Ok(parsed) = val.as_ref().parse::<u8>()
+                {
+                    dim_percent = parsed.clamp(10, 90);
+                }
+            }
+            "--show-clock" => {
+                if let Some(val) = iter.next() {
+                    show_clock = !matches!(val.as_ref(), "false" | "0" | "off");
+                }
+            }
+            "--message" => {
+                if let Some(val) = iter.next() {
+                    let text = val.as_ref();
+                    if !text.is_empty() {
+                        message = Some(text.to_string());
+                    }
+                }
+            }
+            "--timeout-ms" => {
+                if let Some(val) = iter.next()
+                    && let Ok(parsed) = val.as_ref().parse::<u64>()
+                {
+                    timeout_ms = Some(parsed);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    if !is_preview {
+        return None;
+    }
+
+    let display = match display_name.as_str() {
+        "dimmed" => DisplayMode::Dimmed {
+            percent: dim_percent,
+        },
+        "transparent" | "see-through" => DisplayMode::Transparent,
+        _ => DisplayMode::Opaque,
+    };
+
+    Some((
+        LockScreenLook {
+            display,
+            message,
+            show_clock,
+        },
+        timeout_ms,
+    ))
+}
+
+fn maybe_run_preview() -> Option<i32> {
+    let (look, timeout_ms) = parse_preview_args(std::env::args().skip(1))?;
+    Some(overlay::run_preview(look, timeout_ms))
+}
+
 pub fn run_service_host() -> i32 {
+    if let Some(code) = maybe_run_preview() {
+        return code;
+    }
     use std::os::windows::io::FromRawHandle;
     // The journal sign-in case asks this build to count injected keys as
     // physical. A release build does not accept the argument. The PIN itself
@@ -1644,7 +1745,9 @@ pub fn run_service_host() -> i32 {
 fn host_read_loop(mut file: std::fs::File, commands: std::sync::mpsc::Sender<PipeCommand>) {
     while let Ok(frame) = softlock_core::read_prefixed_frame(&mut file) {
         let command = match softlock_core::decode_service_frame(&frame) {
-            Ok(softlock_core::ServiceToHost::Arm { message }) => Some(PipeCommand::Arm { message }),
+            Ok(softlock_core::ServiceToHost::Arm { message, look }) => {
+                Some(PipeCommand::Arm { message, look })
+            }
             Ok(softlock_core::ServiceToHost::Disarm) => Some(PipeCommand::Disarm),
             Ok(softlock_core::ServiceToHost::OsLock) => Some(PipeCommand::OsLock),
             Ok(softlock_core::ServiceToHost::Methods { pin, password }) => {

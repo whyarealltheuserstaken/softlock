@@ -195,7 +195,18 @@ fn get_status_snapshots_source_and_health() {
                 nonce,
             })
             .unwrap();
-        let status = authority.handle_public(Role::LockClient, RequestKind::GetStatus);
+        let mut status = authority.handle_public(Role::LockClient, RequestKind::GetStatus);
+        if let ResponseKind::Status {
+            last_self_check_utc_ms,
+            ..
+        } = &mut status
+        {
+            assert!(
+                last_self_check_utc_ms.is_some_and(|ts| ts > 0),
+                "GetStatus must include last_self_check_utc_ms"
+            );
+            *last_self_check_utc_ms = Some(1);
+        }
         rows.push(status);
     }
     insta::assert_json_snapshot!(rows);
@@ -829,4 +840,112 @@ fn subscribe_slots_enforce_the_global_ceiling_across_processes() {
     assert_eq!(slots.active_total(), 3);
     drop((a, b, d));
     assert_eq!(slots.active_total(), 0);
+}
+
+#[test]
+fn display_mode_battery_floor_and_heat_check_round_trip_to_toml() {
+    use softlock_core::{
+        Config, DisplayMode, HeatCheck, LockScreenLook, ScreenDisplay, UserConfig,
+    };
+
+    let mut authority = fresh();
+    for (display, dim_percent, battery_floor, heat_check, expected) in [
+        (
+            ScreenDisplay::Opaque,
+            50,
+            5,
+            HeatCheck::Auto,
+            DisplayMode::Opaque,
+        ),
+        (
+            ScreenDisplay::Dimmed,
+            60,
+            25,
+            HeatCheck::Off,
+            DisplayMode::Dimmed { percent: 60 },
+        ),
+        (
+            ScreenDisplay::Transparent,
+            50,
+            50,
+            HeatCheck::Auto,
+            DisplayMode::Transparent,
+        ),
+    ] {
+        let rev = match authority.handle_public(Role::App, RequestKind::GetConfig) {
+            ResponseKind::Config { revision, .. } => revision,
+            other => panic!("expected Config, got {other:?}"),
+        };
+        let mut cfg = UserConfig::default();
+        cfg.lock.display = display;
+        cfg.lock.dim_percent = dim_percent;
+        cfg.lock.show_clock = display != ScreenDisplay::Transparent;
+        cfg.lock.message = "Work in progress".to_string();
+        cfg.keep_awake.battery_floor_percent = battery_floor;
+        cfg.keep_awake.heat_check = heat_check;
+        let toml = cfg.to_toml_document().expect("valid toml");
+
+        let applied = authority.handle_public(
+            Role::App,
+            RequestKind::PutConfig {
+                toml,
+                base_revision: rev,
+            },
+        );
+        assert_eq!(applied, ResponseKind::Applied);
+
+        let stored = match authority.handle_public(Role::App, RequestKind::GetConfig) {
+            ResponseKind::Config { toml, revision } => {
+                assert_eq!(revision, rev + 1);
+                Config::parse(&toml).expect("stored config parses")
+            }
+            other => panic!("expected Config, got {other:?}"),
+        };
+        assert_eq!(stored.parsed(), &cfg);
+        assert_eq!(
+            authority.lock_screen_look(),
+            LockScreenLook {
+                display: expected,
+                message: Some("Work in progress".to_string()),
+                show_clock: display != ScreenDisplay::Transparent,
+            }
+        );
+    }
+
+    // Out-of-range battery floor and dim percent must be rejected.
+    let rev = match authority.handle_public(Role::App, RequestKind::GetConfig) {
+        ResponseKind::Config { revision, .. } => revision,
+        other => panic!("expected Config, got {other:?}"),
+    };
+    let bad_floor = authority.handle_public(
+        Role::App,
+        RequestKind::PutConfig {
+            toml: "schema_version = 1\n[keep_awake]\nbattery_floor_percent = 99\n".to_string(),
+            base_revision: rev,
+        },
+    );
+    assert!(matches!(bad_floor, ResponseKind::Invalid { .. }));
+}
+
+#[test]
+fn get_status_reports_service_version_and_last_self_check() {
+    let mut authority = fresh();
+    match authority.handle_public(Role::App, RequestKind::GetStatus) {
+        ResponseKind::Status {
+            service_version,
+            last_self_check_utc_ms,
+            ..
+        } => {
+            assert_eq!(
+                service_version.as_deref(),
+                Some(env!("CARGO_PKG_VERSION")),
+                "GetStatus must include the service version"
+            );
+            assert!(
+                last_self_check_utc_ms.is_some_and(|ts| ts > 0),
+                "GetStatus must include last_self_check_utc_ms: {last_self_check_utc_ms:?}"
+            );
+        }
+        other => panic!("expected Status, got {other:?}"),
+    }
 }

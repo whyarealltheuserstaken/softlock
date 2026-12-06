@@ -16,7 +16,9 @@ expression: rows
       "capture_excluded": true,
       "topmost": true
     },
-    "last_fallback": null
+    "last_fallback": null,
+    "service_version": "0.1.0",
+    "last_self_check_utc_ms": 1
   },
   {
     "kind": "Status",
@@ -31,7 +33,9 @@ expression: rows
       "capture_excluded": true,
       "topmost": true
     },
-    "last_fallback": null
+    "last_fallback": null,
+    "service_version": "0.1.0",
+    "last_self_check_utc_ms": 1
   },
   {
     "kind": "Status",
@@ -46,7 +50,9 @@ expression: rows
       "capture_excluded": true,
       "topmost": true
     },
-    "last_fallback": null
+    "last_fallback": null,
+    "service_version": "0.1.0",
+    "last_self_check_utc_ms": 1
   },
   {
     "kind": "Status",
@@ -61,6 +67,8 @@ expression: rows
       "capture_excluded": true,
       "topmost": true
     },
-    "last_fallback": null
+    "last_fallback": null,
+    "service_version": "0.1.0",
+    "last_self_check_utc_ms": 1
   }
 ]

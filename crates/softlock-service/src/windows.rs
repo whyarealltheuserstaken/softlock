@@ -1010,11 +1010,19 @@ fn finish_sign_in(guard: &mut Authority) {
 }
 
 fn arm_frame(authority: &Arc<Mutex<Authority>>, id: u64) -> Option<Vec<u8>> {
-    let message = authority
+    let look = authority
         .lock()
         .unwrap_or_else(|poison| poison.into_inner())
-        .lock_screen_message();
-    encode_service(id, &ServiceToHost::Arm { message }).ok()
+        .lock_screen_look();
+    let message = look.message.clone();
+    encode_service(
+        id,
+        &ServiceToHost::Arm {
+            message,
+            look: Some(look),
+        },
+    )
+    .ok()
 }
 
 fn thread_is_suspended(thread: HANDLE) -> bool {
@@ -1488,6 +1496,14 @@ fn environment_block(allow_panic: bool) -> Vec<u16> {
             pairs.push((key.to_string(), value));
         }
     }
+    #[cfg(feature = "simulated-physical")]
+    if let Ok(value) = std::env::var("SOFTLOCK_TEST_DISABLE_CAPTURE_EXCLUSION")
+        && !pairs.iter().any(|(existing, _)| {
+            existing.eq_ignore_ascii_case("SOFTLOCK_TEST_DISABLE_CAPTURE_EXCLUSION")
+        })
+    {
+        pairs.push(("SOFTLOCK_TEST_DISABLE_CAPTURE_EXCLUSION".to_string(), value));
+    }
     #[cfg(any(feature = "simulated-physical", feature = "live-fail-closed"))]
     if let Ok(value) = std::env::var("SOFTLOCK_OS_LOCK_MARK")
         && !pairs
@@ -1565,6 +1581,7 @@ fn host_env_allowed(key: &str, allow_panic: bool) -> bool {
     if key.eq_ignore_ascii_case("SOFTLOCK_IMPOSTOR_PID")
         || key.eq_ignore_ascii_case("SOFTLOCK_IMPOSTOR_WITNESS")
         || key.eq_ignore_ascii_case("SOFTLOCK_IMPOSTOR_CASE")
+        || key.eq_ignore_ascii_case("SOFTLOCK_TEST_DISABLE_CAPTURE_EXCLUSION")
     {
         return true;
     }

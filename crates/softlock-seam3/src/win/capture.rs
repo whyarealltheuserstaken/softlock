@@ -17,9 +17,9 @@ use windows::Win32::Graphics::Dxgi::{
     IDXGIAdapter, IDXGIDevice, IDXGIFactory1, IDXGIOutput1, IDXGIOutputDuplication, IDXGIResource,
 };
 use windows::Win32::Graphics::Gdi::{
-    BITMAPINFO, BITMAPINFOHEADER, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC,
-    DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, GetDIBits, HGDIOBJ, ReleaseDC, SRCCOPY,
-    SelectObject,
+    BITMAPINFO, BITMAPINFOHEADER, BitBlt, CAPTUREBLT, CreateCompatibleBitmap, CreateCompatibleDC,
+    DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, GetDIBits, HGDIOBJ, ROP_CODE, ReleaseDC,
+    SRCCOPY, SelectObject,
 };
 use windows::Win32::System::WinRT::Direct3D11::{
     CreateDirect3D11DeviceFromDXGIDevice, IDirect3DDxgiInterfaceAccess,
@@ -88,6 +88,32 @@ pub fn window_pixels(
         0,
         rect.right - rect.left,
         rect.bottom - rect.top,
+    )?;
+    Ok(pixels::count_near(&frame.pixels, color, tolerance))
+}
+
+/// Counts `color` in a desktop capture clipped to `hwnd`'s on-screen bounds,
+/// including composited `WS_EX_LAYERED` windows (`CAPTUREBLT`).
+pub fn capture_screen_rect_near(
+    hwnd: isize,
+    color: crate::pixels::Rgb,
+    tolerance: u8,
+) -> Result<u64, HarnessError> {
+    let window = HWND(hwnd as *mut _);
+    let mut rect = windows::Win32::Foundation::RECT::default();
+    unsafe {
+        windows::Win32::UI::WindowsAndMessaging::GetWindowRect(window, &mut rect)
+            .map_err(|error| explain(error, "GetWindowRect"))?;
+    }
+    let width = rect.right - rect.left;
+    let height = rect.bottom - rect.top;
+    let frame = rect_from_dc_with_rop(
+        None,
+        rect.left,
+        rect.top,
+        width,
+        height,
+        ROP_CODE(SRCCOPY.0 | CAPTUREBLT.0),
     )?;
     Ok(pixels::count_near(&frame.pixels, color, tolerance))
 }
@@ -181,6 +207,17 @@ fn rect_from_dc(
     width: i32,
     height: i32,
 ) -> Result<Frame, HarnessError> {
+    rect_from_dc_with_rop(window, x, y, width, height, SRCCOPY)
+}
+
+fn rect_from_dc_with_rop(
+    window: Option<HWND>,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    rop: ROP_CODE,
+) -> Result<Frame, HarnessError> {
     if width <= 0 || height <= 0 {
         return Err(HarnessError::new(format!(
             "capture size is {width}x{height}"
@@ -203,7 +240,7 @@ fn rect_from_dc(
             return Err(HarnessError::new("bitmap failed"));
         }
         let previous = SelectObject(memory, HGDIOBJ(bitmap.0));
-        let copied = BitBlt(memory, 0, 0, width, height, Some(screen), x, y, SRCCOPY);
+        let copied = BitBlt(memory, 0, 0, width, height, Some(screen), x, y, rop);
         let image = match copied {
             Ok(()) => read_bitmap(memory, bitmap, width, height),
             Err(error) => Err(explain(error, "BitBlt")),

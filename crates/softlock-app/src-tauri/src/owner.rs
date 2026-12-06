@@ -309,6 +309,102 @@ pub fn install_update(confirm_downgrade: bool) -> crate::updater::UpdateStateDto
     crate::updater::download_and_install(confirm_downgrade, transact)
 }
 
+pub fn get_settings() -> softlock_core::UserConfig {
+    if let Ok(ResponseKind::Config { toml, .. }) = transact(RequestKind::GetConfig)
+        && let Ok(parsed) = softlock_core::Config::parse(&toml)
+    {
+        return parsed.parsed().clone();
+    }
+    softlock_core::UserConfig::default()
+}
+
+pub fn save_settings(
+    next: softlock_core::UserConfig,
+) -> Result<softlock_core::UserConfig, Vec<String>> {
+    if current_view().locked() {
+        return Err(vec!["Settings cannot be changed while locked".to_string()]);
+    }
+    let toml = next.to_toml_document()?;
+    let Ok(ResponseKind::Config {
+        toml: previous_toml,
+        revision,
+    }) = transact(RequestKind::GetConfig)
+    else {
+        return Err(vec!["Service not running".to_string()]);
+    };
+    let previous_hotkey =
+        actions::hotkey_from_document(&previous_toml).unwrap_or_else(actions::default_hotkey);
+    match transact(RequestKind::PutConfig {
+        toml: toml.clone(),
+        base_revision: revision,
+    }) {
+        Ok(ResponseKind::Applied) => {
+            if !keep_hotkey_registered(&previous_hotkey, &toml, Some(previous_toml)) {
+                return Err(vec![
+                    "Could not register that hotkey; kept the previous hotkey".to_string(),
+                ]);
+            }
+            *CONFIG_ERRORS
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner()) = String::new();
+            refresh_hotkey();
+            publish_current();
+            Ok(next)
+        }
+        Ok(ResponseKind::Invalid { errors }) => Err(errors),
+        Ok(ResponseKind::NeedsConfirmation { fields }) => Err(vec![format!(
+            "Confirmation needed for: {}",
+            fields.join(", ")
+        )]),
+        Ok(ResponseKind::Locked) => {
+            Err(vec!["Settings cannot be changed while locked".to_string()])
+        }
+        Ok(ResponseKind::Conflict) => Err(vec![
+            "Settings changed elsewhere; reload and try again".to_string(),
+        ]),
+        _ => Err(vec!["Could not save settings".to_string()]),
+    }
+}
+
+pub fn open_preview(look: softlock_core::LockScreenLook) -> Result<(), String> {
+    if current_view().locked() {
+        return Err("Unlock before opening a preview".to_string());
+    }
+    let exe = std::env::current_exe()
+        .ok()
+        .and_then(|path| path.parent().map(|dir| dir.join("softlock-lockhost.exe")))
+        .filter(|path| path.is_file())
+        .ok_or_else(|| "Lock host executable not found".to_string())?;
+
+    let mut command = std::process::Command::new(exe);
+    command.arg("--preview");
+    match look.display {
+        softlock_core::DisplayMode::Opaque => {
+            command.args(["--display", "opaque"]);
+        }
+        softlock_core::DisplayMode::Dimmed { percent } => {
+            command.args(["--display", "dimmed", "--dim-percent"]);
+            command.arg(percent.clamp(10, 90).to_string());
+        }
+        softlock_core::DisplayMode::Transparent => {
+            command.args(["--display", "transparent"]);
+        }
+    }
+    command.args([
+        "--show-clock",
+        if look.show_clock { "true" } else { "false" },
+    ]);
+    if let Some(message) = look.message
+        && !message.is_empty()
+    {
+        command.args(["--message", &message]);
+    }
+    command
+        .spawn()
+        .map(|_| ())
+        .map_err(|error| format!("Could not launch preview: {error}"))
+}
+
 pub fn set_update_settings(
     channel: Option<softlock_core::UpdateChannel>,
     auto_check: Option<bool>,
@@ -398,10 +494,13 @@ fn perform_lock(source: LockSource) {
                 publish(&view_from_status(&status));
                 return;
             }
+            let prev = current_view();
             publish(&OwnerView {
                 service_running: true,
                 state: Some(softlock_core::StateName::Locked),
                 lock_source: Some(source),
+                service_version: prev.service_version,
+                last_self_check_utc_ms: prev.last_self_check_utc_ms,
             });
         }
         Ok(response) => {
@@ -1615,6 +1714,8 @@ mod owner_file_tests {
             service_running: true,
             state: Some(StateName::Unlocked),
             lock_source: None,
+            service_version: None,
+            last_self_check_utc_ms: None,
         };
         assert!(config_watch_ready(&live));
         poll_config_once();

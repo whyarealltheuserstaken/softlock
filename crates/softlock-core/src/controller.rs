@@ -8,8 +8,8 @@ use crate::heartbeat::{ARM_STEP_TIMEOUT, HEARTBEAT_INTERVAL, HEARTBEAT_MISSES_BE
 use crate::ipc::{RequestKind, ResponseKind};
 use crate::journal::Journal;
 use crate::platform::{
-    AwakeGuard, AwakeRequest, Credentials, DisplayMode, Hardening, InputGuard, LockScreenLook,
-    Overlay, PhysicalInputSink, Platform, Power, SessionControl, Verdict, standard_hardening_plan,
+    AwakeGuard, AwakeRequest, Credentials, Hardening, InputGuard, LockScreenLook, Overlay,
+    PhysicalInputSink, Platform, Power, SessionControl, Verdict, standard_hardening_plan,
 };
 use crate::state::{
     ArmStep, DisarmStep, FailReason, Fallback, HeartbeatReport, LaunchNonce, LockSource, LockState,
@@ -318,6 +318,10 @@ impl<P: Platform> LockController<P> {
 
     pub fn config_message(&self) -> &str {
         self.config.message()
+    }
+
+    pub fn config_lock_screen_look(&self) -> crate::platform::LockScreenLook {
+        self.config.lock_screen_look()
     }
 
     pub fn config_update_channel(&self) -> crate::config::UpdateChannel {
@@ -1001,6 +1005,8 @@ impl<P: Platform> LockController<P> {
                 guard: InputGuard::health(&self.platform),
                 overlay: Overlay::health(&self.platform),
                 last_fallback: self.notifications.back().copied(),
+                service_version: None,
+                last_self_check_utc_ms: None,
             },
             RequestKind::Lock { source, .. } => {
                 self.start_lock(source);
@@ -1103,16 +1109,7 @@ fn request_name(kind: &RequestKind) -> &'static str {
 
 impl<P: Platform> LockController<P> {
     fn lock_look(&self) -> LockScreenLook {
-        let message = self.config.message();
-        LockScreenLook {
-            display: DisplayMode::Opaque,
-            message: if message.is_empty() {
-                None
-            } else {
-                Some(message.to_string())
-            },
-            show_clock: true,
-        }
+        self.config.lock_screen_look()
     }
 }
 

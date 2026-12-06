@@ -3806,3 +3806,221 @@ fn write_file_bounded(path: &Path, bytes: &[u8]) -> Result<(), String> {
         Err(_) => Err("timed out writing the config file".to_string()),
     }
 }
+
+#[test]
+fn display_modes_change_the_overlay_opacity_when_capture_exclusion_is_disabled_for_test() {
+    let _guard = gate();
+    let probe = softlock_seam3::Probe::open().expect("probe");
+    probe.claim_focus();
+    probe.repaint();
+
+    let session = Session::launch_extra(
+        None,
+        true,
+        "1",
+        None,
+        &[("SOFTLOCK_TEST_DISABLE_CAPTURE_EXCLUSION", "1")],
+    );
+    let stored = session.set_pin().expect("set pin");
+    assert!(stored.contains("Ok"), "set pin failed: {stored}");
+
+    let overlay_rgb = softlock_seam3::Rgb {
+        r: softlock_lockhost::OVERLAY_MARKER.0,
+        g: softlock_lockhost::OVERLAY_MARKER.1,
+        b: softlock_lockhost::OVERLAY_MARKER.2,
+    };
+    let probe_rgb = softlock_seam3::MARKER;
+    let dimmed_rgb =
+        softlock_seam3::blend_rgb(overlay_rgb, probe_rgb, softlock_lockhost::dimmed_alpha(50));
+
+    let modes = [
+        ("opaque", "opaque", 50u8, overlay_rgb, 16u8),
+        ("dimmed", "dimmed", 50u8, dimmed_rgb, 28u8),
+        ("transparent", "transparent", 50u8, probe_rgb, 16u8),
+    ];
+
+    for (index, (label, display, dim_percent, expected_rgb, tolerance)) in
+        modes.into_iter().enumerate()
+    {
+        let rev = (index as u64) + 1;
+        let toml = format!(
+            "schema_version = 1\n[lock]\nhotkey = \"Ctrl+Alt+Shift+L\"\ndisplay = \"{display}\"\ndim_percent = {dim_percent}\nshow_clock = true\n"
+        );
+        let put_req = softlock_core::message_json(
+            20 + rev,
+            &softlock_core::RequestKind::PutConfig {
+                toml,
+                base_revision: rev,
+            },
+        )
+        .expect("put config json");
+        let put_resp = session.transact(&put_req).expect("put config");
+        assert!(
+            put_resp.contains("\"kind\":\"Applied\""),
+            "{label}: PutConfig failed: {put_resp}"
+        );
+
+        probe.repaint();
+        assert!(
+            session
+                .lock()
+                .expect("lock")
+                .contains("\"kind\":\"Accepted\""),
+            "{label}: lock not accepted"
+        );
+        assert!(
+            wait_for(Duration::from_secs(10), || {
+                session
+                    .status()
+                    .is_ok_and(|s| s.contains("\"state\":\"Locked\""))
+            }),
+            "{label}: service did not reach Locked; log {}",
+            log_tail(&session.log)
+        );
+        thread::sleep(Duration::from_millis(250));
+
+        let mut measured = 0u64;
+        for _ in 0..8 {
+            probe.repaint();
+            if let Ok(count) =
+                softlock_seam3::capture_screen_rect_near(probe.hwnd(), expected_rgb, tolerance)
+            {
+                measured = count;
+                if measured >= 10_000 {
+                    break;
+                }
+            }
+            thread::sleep(Duration::from_millis(120));
+        }
+        assert!(
+            measured >= 10_000,
+            "{label}: expected >= 10000 pixels near {expected_rgb:?} (tol {tolerance}), got {measured}"
+        );
+
+        if label == "opaque" {
+            let leak =
+                softlock_seam3::capture_screen_rect_near(probe.hwnd(), probe_rgb, 12).unwrap_or(0);
+            assert!(
+                leak < 500,
+                "opaque overlay let probe colour bleed through ({leak} pixels)"
+            );
+        } else if label == "transparent" {
+            let green = softlock_seam3::capture_screen_rect_near(probe.hwnd(), overlay_rgb, 12)
+                .unwrap_or(0);
+            assert!(
+                green < 500,
+                "transparent overlay still filled probe area with opaque colour ({green} pixels)"
+            );
+        } else if label == "dimmed" {
+            let pure_green =
+                softlock_seam3::capture_screen_rect_near(probe.hwnd(), overlay_rgb, 12)
+                    .unwrap_or(0);
+            let pure_probe =
+                softlock_seam3::capture_screen_rect_near(probe.hwnd(), probe_rgb, 12).unwrap_or(0);
+            assert!(
+                pure_green < 500 && pure_probe < 500,
+                "dimmed overlay should blend rather than show pure overlay ({pure_green}) or pure probe ({pure_probe})"
+            );
+        }
+
+        type_pin(session.extra);
+        assert!(
+            wait_for(Duration::from_secs(20), || {
+                session
+                    .status()
+                    .is_ok_and(|s| s.contains("\"state\":\"Unlocked\""))
+            }),
+            "{label}: unlock did not return to Unlocked; log {}",
+            log_tail(&session.log)
+        );
+    }
+}
+
+#[test]
+fn preview_opens_a_normal_window_showing_configured_look_without_locking() {
+    use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        FindWindowW, GWL_EXSTYLE, GetWindowLongW, IsWindowVisible, PostMessageW, WM_CLOSE,
+        WS_EX_TOPMOST,
+    };
+    use windows::core::PCWSTR;
+
+    let _guard = gate();
+    let probe = softlock_seam3::Probe::open().expect("probe");
+    probe.claim_focus();
+
+    let session = Session::start(None, true);
+    let initial = session.status().expect("initial status");
+    assert!(
+        initial.contains("\"state\":\"Unlocked\""),
+        "service was not initially Unlocked: {initial}"
+    );
+
+    let host_exe = PathBuf::from(env!("CARGO_BIN_EXE_softlock-lockhost"));
+    let mut child = Command::new(&host_exe)
+        .args([
+            "--preview",
+            "--display",
+            "dimmed",
+            "--dim-percent",
+            "45",
+            "--show-clock",
+            "true",
+            "--message",
+            "Preview check",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn preview");
+
+    let mut title_wide: Vec<u16> = softlock_lockhost::preview_window_title()
+        .encode_utf16()
+        .collect();
+    title_wide.push(0);
+
+    let mut found = HWND::default();
+    let appeared = wait_for(Duration::from_secs(10), || {
+        let hwnd =
+            unsafe { FindWindowW(PCWSTR::null(), PCWSTR(title_wide.as_ptr())) }.unwrap_or_default();
+        if !hwnd.0.is_null() && unsafe { IsWindowVisible(hwnd) }.as_bool() {
+            found = hwnd;
+            true
+        } else {
+            false
+        }
+    });
+    assert!(appeared, "preview window did not appear");
+
+    // Verify preview is a normal window (not topmost).
+    let ex_style = unsafe { GetWindowLongW(found, GWL_EXSTYLE) } as u32;
+    assert_eq!(
+        ex_style & WS_EX_TOPMOST.0,
+        0,
+        "preview window must be a normal window, not WS_EX_TOPMOST"
+    );
+
+    // Service must still be Unlocked while preview is open.
+    let while_open = session.status().expect("status during preview");
+    assert!(
+        while_open.contains("\"state\":\"Unlocked\""),
+        "preview locked the service: {while_open}"
+    );
+
+    // Close preview cleanly via WM_CLOSE and confirm exit code 0.
+    unsafe {
+        let _ = PostMessageW(Some(found), WM_CLOSE, WPARAM(0), LPARAM(0));
+    }
+    let exited = wait_for(Duration::from_secs(10), || {
+        child.try_wait().ok().flatten().is_some()
+    });
+    if !exited {
+        let _ = child.kill();
+    }
+    let status = child.wait().expect("preview exit");
+    assert!(
+        exited && status.success(),
+        "preview did not exit cleanly after WM_CLOSE: {status:?}"
+    );
+}

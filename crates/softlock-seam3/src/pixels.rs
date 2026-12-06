@@ -28,6 +28,19 @@ pub fn count_near(pixels: &[u8], color: Rgb, tolerance: u8) -> u64 {
         .count() as u64
 }
 
+/// Alpha-composites `fg` over `bg` using an 8-bit opacity value (`0..=255`).
+pub fn blend_rgb(fg: Rgb, bg: Rgb, alpha: u8) -> Rgb {
+    let a = u16::from(alpha);
+    let inv = 255 - a;
+    let channel =
+        |f: u8, b: u8| -> u8 { ((u16::from(f) * a + u16::from(b) * inv + 127) / 255) as u8 };
+    Rgb {
+        r: channel(fg.r, bg.r),
+        g: channel(fg.g, bg.g),
+        b: channel(fg.b, bg.b),
+    }
+}
+
 fn near(value: u8, expected: u8, tolerance: u8) -> bool {
     value.abs_diff(expected) <= tolerance
 }

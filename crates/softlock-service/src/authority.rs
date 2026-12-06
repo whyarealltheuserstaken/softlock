@@ -99,6 +99,7 @@ pub struct Authority {
     /// this lock. Cleared when the next lock starts.
     password_off: Option<u32>,
     updater: ServiceUpdater,
+    last_self_check_utc_ms: u64,
 }
 
 impl Authority {
@@ -120,6 +121,7 @@ impl Authority {
             password_journal_block: None,
             password_off: None,
             updater: ServiceUpdater::production(),
+            last_self_check_utc_ms: current_utc_ms(),
         }
     }
 
@@ -177,6 +179,10 @@ impl Authority {
         } else {
             Some(message.to_string())
         }
+    }
+
+    pub fn lock_screen_look(&self) -> softlock_core::LockScreenLook {
+        self.controller.config_lock_screen_look()
     }
 
     pub fn unlock_offers(&self) -> (bool, bool) {
@@ -336,6 +342,14 @@ impl Authority {
                 }
                 response
             }
+            RequestKind::GetStatus => {
+                self.last_self_check_utc_ms = current_utc_ms();
+                self.controller.handle(Event::Public {
+                    role,
+                    kind: RequestKind::GetStatus,
+                });
+                self.response()
+            }
             other => {
                 self.controller.handle(Event::Public { role, kind: other });
                 let response = self.response();
@@ -344,6 +358,13 @@ impl Authority {
             }
         }
     }
+}
+
+fn current_utc_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX))
+        .unwrap_or(0)
 }
 
 fn write_errors(path: &Path, errors: &[String]) -> std::io::Result<()> {
@@ -440,6 +461,7 @@ impl Authority {
                 ..
             } => {
                 self.last_beat = Some(Instant::now());
+                self.last_self_check_utc_ms = current_utc_ms();
                 self.host_ready = guard.hook_alive;
                 self.controller.platform_mut().set_report(guard, overlay);
                 self.controller.handle(Event::Heartbeat(HeartbeatReport {
@@ -1184,12 +1206,15 @@ impl Authority {
                 guard,
                 overlay,
                 last_fallback,
+                ..
             } => ResponseKind::Status {
                 state: self.public_state(state),
                 lock_source,
                 guard,
                 overlay,
                 last_fallback,
+                service_version: Some(env!("CARGO_PKG_VERSION").to_string()),
+                last_self_check_utc_ms: Some(self.last_self_check_utc_ms),
             },
             ResponseKind::Hello {
                 service_version,
