@@ -287,11 +287,22 @@ fn configure_test_service_env(type_pin_path: &Path, dev_app: bool) {
     assert!(status.success(), "failed to set service Environment");
 }
 
+fn service_is_stopped() -> bool {
+    let Ok(output) = Command::new("sc.exe")
+        .args(["query", SERVICE_NAME])
+        .output()
+    else {
+        return false;
+    };
+    let text = String::from_utf8_lossy(&output.stdout);
+    text.contains("STOPPED")
+}
+
 fn restart_service() {
     let _ = Command::new("sc.exe").args(["stop", SERVICE_NAME]).status();
     assert!(
-        wait_until(Duration::from_secs(20), || service_running_pid().is_none()),
-        "service did not stop for env reload"
+        wait_until(Duration::from_secs(20), service_is_stopped),
+        "service did not reach STOPPED state for env reload"
     );
     let started = Command::new("sc.exe")
         .args(["start", SERVICE_NAME])
