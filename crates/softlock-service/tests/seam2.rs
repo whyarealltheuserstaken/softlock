@@ -1100,3 +1100,177 @@ fn remote_pass_schema_accepts_types_and_service_refuses_to_enable_in_v1() {
         }
     );
 }
+
+#[test]
+fn turning_off_pin_via_file_returns_needs_confirmation_until_check_passes() {
+    use softlock_core::{
+        BrokerVerdictKind, HelloAvailability, broker_verdict_frame, decode_broker_frame,
+    };
+
+    let mut authority = Authority::new(ServicePlatform::new(OsLock::Succeeds), false);
+    let ResponseKind::Config {
+        toml: initial_toml,
+        revision: initial_rev,
+    } = authority.handle_public(Role::App, RequestKind::GetConfig)
+    else {
+        panic!("expected GetConfig");
+    };
+
+    // File edit attempting to change [unlock] (turning off PIN / changing methods)
+    // must return NeedsConfirmation and leave the live config untouched.
+    let turn_off_pin = "schema_version = 1\n\n[unlock]\nmethods = [\"windows_hello\", \"os_password\"]\nsoftlock_pin_enabled = false\n";
+    assert_eq!(
+        authority.apply_config_file_change(turn_off_pin.to_string()),
+        ResponseKind::NeedsConfirmation {
+            fields: vec!["unlock".to_string()],
+        }
+    );
+    assert_eq!(
+        authority.handle_public(Role::App, RequestKind::GetConfig),
+        ResponseKind::Config {
+            toml: initial_toml,
+            revision: initial_rev,
+        }
+    );
+
+    // Passing the Broker confirmation check allows the change to apply once.
+    let nonce = authority
+        .begin_sensitive_confirmation()
+        .expect("confirm nonce");
+    let frame = broker_verdict_frame(
+        1,
+        BrokerVerdictKind::Verified,
+        HelloAvailability::Available,
+        &nonce,
+    )
+    .expect("frame");
+    let verdict = decode_broker_frame(&frame).expect("decode");
+    assert_eq!(authority.accept_sensitive_broker_verdict(verdict), Ok(true));
+    assert_eq!(
+        authority.apply_config_file_change(turn_off_pin.to_string()),
+        ResponseKind::Applied
+    );
+    let ResponseKind::Config { toml, revision } =
+        authority.handle_public(Role::App, RequestKind::GetConfig)
+    else {
+        panic!("expected GetConfig");
+    };
+    assert_eq!(revision, initial_rev + 1);
+    assert!(toml.contains("softlock_pin_enabled = false"));
+}
+
+#[test]
+fn turning_on_takeover_settings_via_app_or_file_returns_needs_confirmation() {
+    let mut authority = Authority::new(ServicePlatform::new(OsLock::Succeeds), false);
+    let ResponseKind::Config { revision, .. } =
+        authority.handle_public(Role::App, RequestKind::GetConfig)
+    else {
+        panic!("expected GetConfig");
+    };
+
+    for field in ["win_l = true", "idle_lock = true", "lid_close = true"] {
+        let doc = format!("schema_version = 1\n\n[takeover]\n{field}\n");
+        assert_eq!(
+            authority.handle_public(
+                Role::App,
+                RequestKind::PutConfig {
+                    toml: doc.clone(),
+                    base_revision: revision,
+                },
+            ),
+            ResponseKind::NeedsConfirmation {
+                fields: vec!["takeover".to_string()],
+            },
+            "App PutConfig for {field} must return NeedsConfirmation"
+        );
+        assert_eq!(
+            authority.apply_config_file_change(doc),
+            ResponseKind::NeedsConfirmation {
+                fields: vec!["takeover".to_string()],
+            },
+            "File change for {field} must return NeedsConfirmation"
+        );
+    }
+}
+
+#[test]
+fn failed_or_cancelled_confirmation_leaves_config_unchanged() {
+    use softlock_core::{
+        BrokerVerdictKind, HelloAvailability, broker_verdict_frame, decode_broker_frame,
+    };
+
+    let mut authority = Authority::new(ServicePlatform::new(OsLock::Succeeds), false);
+    let ResponseKind::Config {
+        toml: before_toml,
+        revision,
+    } = authority.handle_public(Role::App, RequestKind::GetConfig)
+    else {
+        panic!("expected GetConfig");
+    };
+
+    let sensitive = "schema_version = 1\n\n[takeover]\nwin_l = true\n";
+    let nonce = authority
+        .begin_sensitive_confirmation()
+        .expect("confirm nonce");
+    let cancel_frame = broker_verdict_frame(
+        2,
+        BrokerVerdictKind::Cancelled,
+        HelloAvailability::Available,
+        &nonce,
+    )
+    .expect("frame");
+    assert_eq!(
+        authority.accept_sensitive_broker_verdict(decode_broker_frame(&cancel_frame).unwrap()),
+        Ok(false)
+    );
+    assert_eq!(
+        authority.handle_public(
+            Role::App,
+            RequestKind::PutConfig {
+                toml: sensitive.to_string(),
+                base_revision: revision,
+            },
+        ),
+        ResponseKind::NeedsConfirmation {
+            fields: vec!["takeover".to_string()],
+        }
+    );
+
+    // Wrong ConfirmSensitiveChange token is also rejected and leaves config untouched.
+    let _nonce2 = authority
+        .begin_sensitive_confirmation()
+        .expect("confirm nonce 2");
+    assert_eq!(
+        authority.handle_public(
+            Role::App,
+            RequestKind::ConfirmSensitiveChange {
+                token: Secret::new("wrong-token"),
+            },
+        ),
+        ResponseKind::Unauthorized
+    );
+    assert_eq!(
+        authority.handle_public(Role::App, RequestKind::GetConfig),
+        ResponseKind::Config {
+            toml: before_toml,
+            revision,
+        }
+    );
+}
+
+#[test]
+fn set_softlock_pin_without_a_passed_check_is_rejected() {
+    let mut authority = Authority::new(ServicePlatform::new(OsLock::Succeeds), false);
+    assert_eq!(
+        authority.handle_public(
+            Role::App,
+            RequestKind::SetPin {
+                pin: Secret::new("135742"),
+            },
+        ),
+        ResponseKind::NeedsConfirmation {
+            fields: vec!["unlock".to_string()],
+        }
+    );
+    assert!(authority.pin_hash().is_none());
+}

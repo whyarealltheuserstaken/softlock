@@ -114,6 +114,8 @@ export interface OwnerView {
   editing: boolean;
   settings: UserSettings;
   settingsSaved: boolean;
+  pendingConfirmation: { fields: string[]; settings: UserSettings } | null;
+  confirmError: string | null;
   update: UpdateView;
 }
 
@@ -134,6 +136,8 @@ export interface IpcBridge {
   acceptConfig(): OwnerView;
   declineConfig(): OwnerView;
   saveSettings(settings: UserSettings): Promise<OwnerView>;
+  confirmSensitiveChange(approved?: boolean): Promise<OwnerView>;
+  cancelSensitiveConfirmation(): OwnerView;
   openPreview(look: UserSettings["lock"]): Promise<OwnerView>;
   checkUpdates(): Promise<OwnerView>;
   installUpdate(confirmDowngrade: boolean): Promise<OwnerView>;
@@ -155,6 +159,7 @@ declare global {
     __SOFTLOCK_ACCEPT_CONFIG__?: () => void;
     __SOFTLOCK_UPDATE_FEED__?: Partial<Record<UpdateChannelName, FakeUpdateEntry | null>>;
     __SOFTLOCK_STATUS__?: (patch: FakeStatusPatch) => void;
+    __SOFTLOCK_CONFIRM_RESULT__?: "approve" | "cancel";
   }
 }
 
@@ -276,7 +281,24 @@ function validateSettingsClient(settings: UserSettings): string[] {
   ) {
     errors.push("keep_awake.battery_floor_percent: out of range");
   }
+  if (settings.unlock.methods.length === 0) {
+    errors.push("unlock.methods: empty");
+  }
   return errors;
+}
+
+function sensitiveChangedFields(current: UserSettings, next: UserSettings): string[] {
+  const fields: string[] = [];
+  if (JSON.stringify(current.unlock) !== JSON.stringify(next.unlock)) {
+    fields.push("unlock");
+  }
+  if (JSON.stringify(current.hardening) !== JSON.stringify(next.hardening)) {
+    fields.push("hardening");
+  }
+  if (JSON.stringify(current.takeover) !== JSON.stringify(next.takeover)) {
+    fields.push("takeover");
+  }
+  return fields;
 }
 
 function emptyView(): OwnerView {
@@ -305,6 +327,8 @@ function emptyView(): OwnerView {
     editing: true,
     settings: defaultSettings(),
     settingsSaved: false,
+    pendingConfirmation: null,
+    confirmError: null,
     update: {
       channel: "stable",
       autoCheck: true,
@@ -497,6 +521,19 @@ class FakeBridge implements IpcBridge {
       return this.view;
     }
     const next = cloneSettings(settings);
+    const sensitive = sensitiveChangedFields(this.view.settings, next);
+    if (sensitive.length > 0) {
+      this.view = {
+        ...this.view,
+        configErrors: "",
+        configResult: "NeedsConfirmation",
+        settingsSaved: false,
+        pendingConfirmation: { fields: sensitive, settings: next },
+        confirmError: null,
+      };
+      this.emit();
+      return this.view;
+    }
     this.effective = `hotkey = "${next.lock.hotkey}"\n`;
     this.view = {
       ...this.view,
@@ -505,11 +542,62 @@ class FakeBridge implements IpcBridge {
       configErrors: "",
       configResult: "Applied",
       settingsSaved: true,
+      pendingConfirmation: null,
+      confirmError: null,
       update: {
         ...this.view.update,
         channel: next.updates.channel,
         autoCheck: next.updates.auto_check,
       },
+    };
+    this.emit();
+    return this.view;
+  }
+
+  async confirmSensitiveChange(approved = true): Promise<OwnerView> {
+    const pending = this.view.pendingConfirmation;
+    if (!pending) {
+      return this.view;
+    }
+    const ok = approved && window.__SOFTLOCK_CONFIRM_RESULT__ !== "cancel";
+    if (!ok) {
+      this.view = {
+        ...this.view,
+        pendingConfirmation: null,
+        confirmError: ui.confirmSensitiveFailed,
+        configResult: "NeedsConfirmation",
+        settingsSaved: false,
+      };
+      this.emit();
+      return this.view;
+    }
+    const next = cloneSettings(pending.settings);
+    this.effective = `hotkey = "${next.lock.hotkey}"\n`;
+    this.view = {
+      ...this.view,
+      settings: next,
+      configHotkey: next.lock.hotkey,
+      configErrors: "",
+      configResult: "Applied",
+      settingsSaved: true,
+      pendingConfirmation: null,
+      confirmError: null,
+      update: {
+        ...this.view.update,
+        channel: next.updates.channel,
+        autoCheck: next.updates.auto_check,
+      },
+    };
+    this.emit();
+    return this.view;
+  }
+
+  cancelSensitiveConfirmation(): OwnerView {
+    this.view = {
+      ...this.view,
+      pendingConfirmation: null,
+      confirmError: ui.confirmSensitiveFailed,
+      settingsSaved: false,
     };
     this.emit();
     return this.view;
@@ -885,6 +973,45 @@ class TauriBridge implements IpcBridge {
       return this.view;
     }
     void this.declineOnService();
+    return this.view;
+  }
+
+  async confirmSensitiveChange(approved = true): Promise<OwnerView> {
+    const pending = this.view.pendingConfirmation;
+    if (!pending || !approved) {
+      return this.cancelSensitiveConfirmation();
+    }
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      await invoke("save_settings", { settings: pending.settings });
+      this.view = {
+        ...this.view,
+        settings: cloneSettings(pending.settings),
+        pendingConfirmation: null,
+        confirmError: null,
+        settingsSaved: true,
+      };
+      this.emit();
+    } catch {
+      this.view = {
+        ...this.view,
+        pendingConfirmation: null,
+        confirmError: ui.confirmSensitiveFailed,
+        settingsSaved: false,
+      };
+      this.emit();
+    }
+    return this.view;
+  }
+
+  cancelSensitiveConfirmation(): OwnerView {
+    this.view = {
+      ...this.view,
+      pendingConfirmation: null,
+      confirmError: ui.confirmSensitiveFailed,
+      settingsSaved: false,
+    };
+    this.emit();
     return this.view;
   }
 

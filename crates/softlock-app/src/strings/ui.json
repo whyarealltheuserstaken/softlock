@@ -84,5 +84,19 @@
   "hardenAccessibility": "Stop accessibility input while locked",
   "hardenPowerButton": "Power button while locked",
   "powerButtonDoNothing": "Do nothing",
-  "powerButtonDefault": "Windows default"
+  "powerButtonDefault": "Windows default",
+  "navUnlock": "Unlock methods",
+  "unlockHeading": "Unlock methods",
+  "unlockIntro": "Choose which unlock methods are offered and their order. At least one method must remain enabled.",
+  "unlockMethodHello": "Windows Hello",
+  "unlockMethodPassword": "Windows account password",
+  "unlockMethodPin": "Backup PIN",
+  "moveUp": "Move up",
+  "moveDown": "Move down",
+  "unlockLastMethodError": "At least one unlock method must remain enabled.",
+  "confirmSensitiveHeading": "Confirm sensitive change",
+  "confirmSensitiveBody": "Changing unlock methods, hardening switches, or takeover settings requires Windows Hello or your account password.",
+  "confirmSensitiveButton": "Confirm with Windows Hello",
+  "confirmSensitiveCancel": "Cancel",
+  "confirmSensitiveFailed": "Confirmation was cancelled or failed. Settings were not changed."
 }

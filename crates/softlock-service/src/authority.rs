@@ -102,6 +102,8 @@ pub struct Authority {
     last_self_check_utc_ms: u64,
     hello_availability: softlock_core::HelloAvailability,
     hello_requested: bool,
+    pending_confirm_nonce: Option<LaunchNonce>,
+    confirmed_sensitive: bool,
 }
 
 impl Authority {
@@ -126,6 +128,8 @@ impl Authority {
             last_self_check_utc_ms: current_utc_ms(),
             hello_availability: softlock_core::HelloAvailability::Available,
             hello_requested: false,
+            pending_confirm_nonce: None,
+            confirmed_sensitive: false,
         }
     }
 
@@ -314,6 +318,31 @@ impl Authority {
 
     pub fn handle_public(&mut self, role: Role, kind: RequestKind) -> ResponseKind {
         match kind {
+            RequestKind::ConfirmSensitiveChange { token } => {
+                self.confirm_sensitive_change(role, &token)
+            }
+            RequestKind::PutConfig {
+                toml,
+                base_revision,
+            } => {
+                if role == Role::App && self.confirmed_sensitive {
+                    self.confirmed_sensitive = false;
+                    let response = self.controller.apply_confirmed_config(toml, base_revision);
+                    self.record_config_result(&response);
+                    response
+                } else {
+                    self.controller.handle(Event::Public {
+                        role,
+                        kind: RequestKind::PutConfig {
+                            toml,
+                            base_revision,
+                        },
+                    });
+                    let response = self.response();
+                    self.record_config_result(&response);
+                    response
+                }
+            }
             RequestKind::SetPin { pin } => self.set_pin(role, &pin),
             RequestKind::ClearPin => self.clear_pin(role),
             RequestKind::CheckUpdate => self.check_update(role),
@@ -574,6 +603,91 @@ impl Authority {
                 self.controller.clear_broker_nonce();
                 Ok(false)
             }
+        }
+    }
+
+    /// Starts a one-time Broker verification for a sensitive setting change
+    /// (`PutConfig` on sensitive tables, `SetPin`, or `ClearPin`).
+    pub fn begin_sensitive_confirmation(&mut self) -> Option<LaunchNonce> {
+        if !matches!(self.controller.state(), LockState::Unlocked) {
+            return None;
+        }
+        let nonce = LaunchNonce::generate().ok()?;
+        let copy = LaunchNonce::from_bytes(*nonce.as_bytes());
+        self.pending_confirm_nonce = Some(copy);
+        self.confirmed_sensitive = false;
+        Some(nonce)
+    }
+
+    /// Accepts a Broker verdict for a pending sensitive-change confirmation.
+    /// A verified verdict with a matching single-use nonce grants one sensitive
+    /// write; any failed or cancelled verdict leaves the config unchanged.
+    pub fn accept_sensitive_broker_verdict(
+        &mut self,
+        message: softlock_core::BrokerToService,
+    ) -> Result<bool, HostFault> {
+        let softlock_core::BrokerToService::BrokerVerdict {
+            verdict,
+            availability,
+            nonce,
+        } = message;
+        let expected = self.pending_confirm_nonce.take();
+        let matches = expected.is_some_and(|exp| exp.eq_ct(&nonce));
+        if !matches {
+            self.confirmed_sensitive = false;
+            audit("rejected", &[("reason", "confirm_nonce")]);
+            return Err(HostFault::ForgedNonce);
+        }
+        self.hello_availability = availability;
+        if verdict == softlock_core::BrokerVerdictKind::Verified {
+            self.confirmed_sensitive = true;
+            audit("sensitive-confirm", &[("result", "verified")]);
+            Ok(true)
+        } else {
+            self.confirmed_sensitive = false;
+            audit("sensitive-confirm", &[("result", "denied")]);
+            Ok(false)
+        }
+    }
+
+    /// Routes an external config-file edit through the exact same confirmation
+    /// gate as `PutConfig`. Sensitive changes return `NeedsConfirmation` and
+    /// leave the active config untouched until confirmed.
+    pub fn apply_config_file_change(&mut self, toml: String) -> ResponseKind {
+        let revision = self.controller.config_revision();
+        self.handle_public(
+            Role::App,
+            RequestKind::PutConfig {
+                toml,
+                base_revision: revision,
+            },
+        )
+    }
+
+    fn confirm_sensitive_change(&mut self, role: Role, token: &Secret) -> ResponseKind {
+        if role != Role::App {
+            return ResponseKind::Unauthorized;
+        }
+        if !matches!(self.controller.state(), LockState::Unlocked) {
+            return ResponseKind::Locked;
+        }
+        if self.confirmed_sensitive {
+            return ResponseKind::Ok;
+        }
+        let Some(expected) = self.pending_confirm_nonce.take() else {
+            self.confirmed_sensitive = false;
+            return ResponseKind::Unauthorized;
+        };
+        let raw_match = token.expose().len() == expected.as_bytes().len()
+            && softlock_core::Secret::new(expected.as_bytes()) == *token;
+        if raw_match {
+            self.confirmed_sensitive = true;
+            audit("sensitive-confirm", &[("result", "ok")]);
+            ResponseKind::Ok
+        } else {
+            self.confirmed_sensitive = false;
+            audit("sensitive-confirm", &[("result", "rejected")]);
+            ResponseKind::Unauthorized
         }
     }
 
@@ -1143,7 +1257,7 @@ impl Authority {
             audit("pin-set", &[("result", "unauthorized")]);
             return ResponseKind::Unauthorized;
         }
-        if !self.dev_pin {
+        if !self.confirmed_sensitive && !self.dev_pin {
             audit("pin-set", &[("result", "needs-confirmation")]);
             return ResponseKind::NeedsConfirmation {
                 fields: vec!["unlock".to_string()],
@@ -1153,6 +1267,7 @@ impl Authority {
             audit("pin-set", &[("result", "locked")]);
             return ResponseKind::Locked;
         }
+        self.confirmed_sensitive = false;
         match hash_softlock_pin(pin) {
             Ok(hash) => {
                 if let Err(error) = crate::secrets::PinStore::in_dir(&pin_directory()).save(&hash) {
@@ -1179,7 +1294,7 @@ impl Authority {
         if role != Role::App {
             return ResponseKind::Unauthorized;
         }
-        if !self.dev_pin {
+        if !self.confirmed_sensitive && !self.dev_pin {
             return ResponseKind::NeedsConfirmation {
                 fields: vec!["unlock".to_string()],
             };
@@ -1187,6 +1302,7 @@ impl Authority {
         if !matches!(self.controller.state(), LockState::Unlocked) {
             return ResponseKind::Locked;
         }
+        self.confirmed_sensitive = false;
         match crate::secrets::PinStore::in_dir(&pin_directory()).remove() {
             Ok(()) => {
                 self.pin_hash = None;

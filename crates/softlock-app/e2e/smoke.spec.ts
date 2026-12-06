@@ -326,6 +326,8 @@ test("display mode, live preview, battery floor, heat check, and hardening setti
   await page.getByTestId("harden-power-button").selectOption("default");
 
   await page.getByTestId("save-settings").click();
+  await expect(page.getByTestId("confirm-sensitive-card")).toBeVisible();
+  await page.getByTestId("confirm-sensitive-approve").click();
   await expect(page.getByTestId("settings-saved")).toBeVisible();
   await expect(page.locator("main")).toHaveAttribute("data-display-mode", "dimmed");
   await expect(page.locator("main")).toHaveAttribute("data-dim-percent", "65");
@@ -395,12 +397,60 @@ test("settings app is navigable and operable using keyboard only", async ({ page
   await page.keyboard.press("Space");
   await expect(page.getByTestId("harden-touch-pen")).not.toBeChecked();
 
-  // Save settings with Enter
+  // Save settings with Enter -> hardening change asks for confirmation -> approve with Enter
   await page.getByTestId("save-settings").focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("confirm-sensitive-card")).toBeVisible();
+  await page.getByTestId("confirm-sensitive-approve").focus();
   await page.keyboard.press("Enter");
   await expect(page.getByTestId("settings-saved")).toBeVisible();
   await expect(page.locator("main")).toHaveAttribute("data-display-mode", "transparent");
   await expect(page.locator("main")).toHaveAttribute("data-show-clock", "off");
+});
+
+test("unlock methods screen reorders methods, refuses removing the last method, and shows confirmation step", async ({
+  page,
+}) => {
+  await page.goto("/");
+
+  // Default: only Windows Hello is enabled. Trying to uncheck the last method shows a field error.
+  await expect(page.locator("main")).toHaveAttribute("data-unlock-methods", "windows_hello");
+  await page.getByTestId("unlock-toggle-windows_hello").click();
+  await expect(page.getByTestId("unlock-field-error")).toBeVisible();
+  await expect(page.getByTestId("unlock-toggle-windows_hello")).toBeChecked();
+
+  // Enable Windows account password and move it above Windows Hello.
+  await page.getByTestId("unlock-toggle-os_password").check();
+  await page.getByTestId("unlock-up-os_password").click();
+  await page.getByTestId("save-unlock-methods").click();
+
+  // Confirmation step appears; live config has not changed yet.
+  await expect(page.getByTestId("confirm-sensitive-card")).toBeVisible();
+  await expect(page.locator("main")).toHaveAttribute("data-confirm-pending", "yes");
+  await expect(page.locator("main")).toHaveAttribute("data-unlock-methods", "windows_hello");
+
+  // Accessibility check while confirmation card is visible.
+  const axeResults = await new AxeBuilder({ page })
+    .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+    .analyze();
+  expect(axeResults.violations).toEqual([]);
+
+  // Cancelling leaves the unlock methods unchanged.
+  await page.getByTestId("confirm-sensitive-cancel").click();
+  await expect(page.getByTestId("confirm-error")).toBeVisible();
+  await expect(page.locator("main")).toHaveAttribute("data-unlock-methods", "windows_hello");
+
+  // Reorder again and confirm -> applies the new order.
+  await page.getByTestId("unlock-toggle-os_password").check();
+  await page.getByTestId("unlock-up-os_password").click();
+  await page.getByTestId("save-unlock-methods").click();
+  await expect(page.getByTestId("confirm-sensitive-card")).toBeVisible();
+  await page.getByTestId("confirm-sensitive-approve").click();
+  await expect(page.getByTestId("settings-saved")).toBeVisible();
+  await expect(page.locator("main")).toHaveAttribute(
+    "data-unlock-methods",
+    "os_password,windows_hello",
+  );
 });
 
 function rtfToPlainText(rtf: string): string {

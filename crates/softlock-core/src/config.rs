@@ -550,6 +550,18 @@ impl UserConfig {
         }
         if self.unlock.methods.is_empty() {
             errors.push("unlock.methods: empty".to_string());
+        } else {
+            let mut seen = std::collections::BTreeSet::new();
+            for method in &self.unlock.methods {
+                if !matches!(
+                    method.as_str(),
+                    "windows_hello" | "os_password" | "softlock_pin"
+                ) {
+                    errors.push(format!("unlock.methods: unknown method {method}"));
+                } else if !seen.insert(method.as_str()) {
+                    errors.push(format!("unlock.methods: duplicate method {method}"));
+                }
+            }
         }
         errors
     }
