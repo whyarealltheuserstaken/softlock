@@ -9,6 +9,7 @@ mod brokermsg;
 mod config;
 mod controller;
 mod decision;
+mod diagnostics;
 mod dispatch;
 #[cfg(feature = "test-support")]
 mod fake;
@@ -46,6 +47,10 @@ pub use config::{
 pub use controller::Event;
 pub use controller::{LockController, Rejection};
 pub use decision::{PinAuthority, PinDecision};
+pub use diagnostics::{
+    build_diagnostics_zip, build_stored_zip, read_stored_zip_entries, redact_config_toml,
+    sanitize_service_log,
+};
 #[cfg(feature = "test-support")]
 pub use fake::{ApplyEvent, FakePlatform, journal_is_durable_before_apply};
 pub use heartbeat::{

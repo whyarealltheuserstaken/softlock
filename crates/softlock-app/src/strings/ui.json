@@ -146,5 +146,7 @@
   "wizardTestLockIntro": "Try a quick guided test lock to verify how the lock screen looks and how you unlock it.",
   "wizardTestLockStart": "Start 10-second test lock",
   "wizardTestLockActive": "Test lock is active. Unlock using Windows Hello, your account password, or your backup PIN.",
-  "wizardTestLockDone": "Test lock completed and returned cleanly."
+  "wizardTestLockDone": "Test lock completed and returned cleanly.",
+  "exportDiagnosticsButton": "Export diagnostics",
+  "exportDiagnosticsDone": "Diagnostics exported to {path}"
 }

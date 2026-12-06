@@ -626,6 +626,19 @@ test("wizard step 7 displays reported thermal sources and preselects efficiency 
   expect(axeStep7.violations).toEqual([]);
 });
 
+test("export diagnostics button works from the App and passes accessibility scan", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.getByTestId("export-diagnostics").click();
+  await expect(page.getByTestId("diagnostics-status")).toContainText("softlock-diagnostics.zip");
+
+  const axeResults = await new AxeBuilder({ page })
+    .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+    .analyze();
+  expect(axeResults.violations).toEqual([]);
+});
+
 function rtfToPlainText(rtf: string): string {
   return rtf
     .replace(/\{\\fonttbl[^}]*\{[^}]*\}[^}]*\}/g, "")

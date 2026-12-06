@@ -44,6 +44,45 @@ fn contributing_states_the_open_core_rule_and_the_dco_note() {
     );
 }
 
+#[test]
+fn terms_contains_fail_closed_sentence_and_required_disclaimers() {
+    let terms = read_repo("docs/TERMS.md");
+    assert!(
+        terms.contains(FAIL_CLOSED),
+        "docs/TERMS.md is missing the exact fail-closed sentence"
+    );
+    let lower = terms.to_ascii_lowercase();
+    assert!(
+        lower.contains("not anti-theft"),
+        "docs/TERMS.md must state SoftLock is not anti-theft"
+    );
+    assert!(
+        lower.contains("not a substitute for disk encryption"),
+        "docs/TERMS.md must state SoftLock is not a substitute for disk encryption"
+    );
+}
+
+#[test]
+fn user_guide_has_what_it_doesnt_protect_section_and_recovery_and_service_docs_exist() {
+    let guide = read_repo("docs/USER_GUIDE.md");
+    assert!(
+        guide
+            .to_ascii_lowercase()
+            .contains("what it doesn't protect"),
+        "docs/USER_GUIDE.md must contain a 'What it doesn't protect' section"
+    );
+    let recovery = read_repo("docs/RECOVERY.md");
+    assert!(
+        recovery.contains("Repair SoftLock settings"),
+        "docs/RECOVERY.md must document the Start menu repair command"
+    );
+    let service = read_repo("docs/SERVICE.md");
+    assert!(
+        service.contains(FAIL_CLOSED),
+        "docs/SERVICE.md must contain the exact fail-closed sentence"
+    );
+}
+
 fn read_repo(name: &str) -> String {
     let path = common::repo_root().join(name);
     fs::read_to_string(&path).unwrap_or_else(|error| panic!("missing {}: {error}", path.display()))
