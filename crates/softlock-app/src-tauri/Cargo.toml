@@ -17,6 +17,8 @@ crate-type = ["rlib"]
 tauri-build = { version = "2", features = [] }
 
 [features]
+# Embeds `frontendDist` (`../dist`) into the binary instead of connecting to `devUrl`.
+custom-protocol = ["tauri/custom-protocol"]
 # Test-only. Release builds do not enable this. It lets a seam test point
 # the app at the service's temporary pipe. The product tree leaves it off.
 simulated-physical = []
