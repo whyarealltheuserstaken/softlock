@@ -315,8 +315,14 @@ fn signed_newer_build_installs_and_tampered_manifest_or_artifact_is_refused() {
     let payload = b"FAKE-MSI-BYTES-0.2.0-AUTHENTIC";
 
     // 1. Tampered manifest is refused.
-    let bad_manifest_srv =
-        serve_signed_release(&fixture.stable_kp, UpdateChannel::Stable, "0.2.0", payload, true, false);
+    let bad_manifest_srv = serve_signed_release(
+        &fixture.stable_kp,
+        UpdateChannel::Stable,
+        "0.2.0",
+        payload,
+        true,
+        false,
+    );
     let (m_json, m_sig, a_path, a_sig) =
         download_from_server(&fixture, &bad_manifest_srv, UpdateChannel::Stable);
     let resp = fixture.authority.handle_public(
@@ -334,8 +340,14 @@ fn signed_newer_build_installs_and_tampered_manifest_or_artifact_is_refused() {
     assert!(fixture.installer.calls().is_empty());
 
     // 2. Tampered artifact is refused.
-    let bad_artifact_srv =
-        serve_signed_release(&fixture.stable_kp, UpdateChannel::Stable, "0.2.0", payload, false, true);
+    let bad_artifact_srv = serve_signed_release(
+        &fixture.stable_kp,
+        UpdateChannel::Stable,
+        "0.2.0",
+        payload,
+        false,
+        true,
+    );
     let (m_json, m_sig, a_path, a_sig) =
         download_from_server(&fixture, &bad_artifact_srv, UpdateChannel::Stable);
     let resp = fixture.authority.handle_public(
@@ -353,8 +365,14 @@ fn signed_newer_build_installs_and_tampered_manifest_or_artifact_is_refused() {
     assert!(fixture.installer.calls().is_empty());
 
     // 3. Dev-key signature served on stable channel is refused.
-    let wrong_key_srv =
-        serve_signed_release(&fixture.dev_kp, UpdateChannel::Stable, "0.2.0", payload, false, false);
+    let wrong_key_srv = serve_signed_release(
+        &fixture.dev_kp,
+        UpdateChannel::Stable,
+        "0.2.0",
+        payload,
+        false,
+        false,
+    );
     let (m_json, m_sig, a_path, a_sig) =
         download_from_server(&fixture, &wrong_key_srv, UpdateChannel::Stable);
     let resp = fixture.authority.handle_public(
@@ -372,8 +390,14 @@ fn signed_newer_build_installs_and_tampered_manifest_or_artifact_is_refused() {
     assert!(fixture.installer.calls().is_empty());
 
     // 4. Valid signed newer build installs.
-    let good_srv =
-        serve_signed_release(&fixture.stable_kp, UpdateChannel::Stable, "0.2.0", payload, false, false);
+    let good_srv = serve_signed_release(
+        &fixture.stable_kp,
+        UpdateChannel::Stable,
+        "0.2.0",
+        payload,
+        false,
+        false,
+    );
     let (m_json, m_sig, a_path, a_sig) =
         download_from_server(&fixture, &good_srv, UpdateChannel::Stable);
     let resp = fixture.authority.handle_public(
@@ -398,8 +422,14 @@ fn signed_newer_build_installs_and_tampered_manifest_or_artifact_is_refused() {
 fn install_update_while_locked_returns_locked() {
     let mut fixture = TestFixture::new("locked", "0.1.0");
     let payload = b"FAKE-MSI-BYTES-0.2.0";
-    let srv =
-        serve_signed_release(&fixture.stable_kp, UpdateChannel::Stable, "0.2.0", payload, false, false);
+    let srv = serve_signed_release(
+        &fixture.stable_kp,
+        UpdateChannel::Stable,
+        "0.2.0",
+        payload,
+        false,
+        false,
+    );
     let (m_json, m_sig, a_path, a_sig) =
         download_from_server(&fixture, &srv, UpdateChannel::Stable);
 
@@ -436,8 +466,14 @@ fn install_update_while_locked_returns_locked() {
 fn older_version_is_refused_unless_confirmed_downgrade_flag_is_set() {
     let mut fixture = TestFixture::new("downgrade", "0.2.0");
     let payload = b"FAKE-MSI-BYTES-0.1.0-OLDER";
-    let srv =
-        serve_signed_release(&fixture.stable_kp, UpdateChannel::Stable, "0.1.0", payload, false, false);
+    let srv = serve_signed_release(
+        &fixture.stable_kp,
+        UpdateChannel::Stable,
+        "0.1.0",
+        payload,
+        false,
+        false,
+    );
     let (m_json, m_sig, a_path, a_sig) =
         download_from_server(&fixture, &srv, UpdateChannel::Stable);
 
@@ -453,7 +489,10 @@ fn older_version_is_refused_unless_confirmed_downgrade_flag_is_set() {
             artifact_sig: Some(a_sig.clone()),
         },
     );
-    assert!(matches!(refused, ResponseKind::Invalid { .. }), "{refused:?}");
+    assert!(
+        matches!(refused, ResponseKind::Invalid { .. }),
+        "{refused:?}"
+    );
     assert!(fixture.installer.calls().is_empty());
 
     // With explicit user-confirmed downgrade flag -> installs.

@@ -12,6 +12,24 @@ const TAURI_BRIDGE: IpcBridgeKind = IPC_BRIDGES[1];
 export const MIN_PIN_LEN = 4;
 
 export type LockSourceName = "Hotkey" | "Tray" | "App";
+export type UpdateChannelName = "stable" | "dev";
+
+export interface UpdateView {
+  channel: UpdateChannelName;
+  autoCheck: boolean;
+  status: "idle" | "up-to-date" | "available" | "downgrade" | "installing" | "error";
+  currentVersion: string;
+  availableVersion: string | null;
+  notes: string;
+  isDowngrade: boolean;
+  error: string | null;
+}
+
+export interface FakeUpdateEntry {
+  version: string;
+  notes: string;
+  isDowngrade?: boolean;
+}
 
 export interface OwnerView {
   serviceRunning: boolean;
@@ -30,6 +48,7 @@ export interface OwnerView {
   configHotkey: string;
   configResult: string;
   editing: boolean;
+  update: UpdateView;
 }
 
 /** Same shape as the Tauri `platform_status` command. */
@@ -48,6 +67,10 @@ export interface IpcBridge {
   current(): OwnerView;
   acceptConfig(): OwnerView;
   declineConfig(): OwnerView;
+  checkUpdates(): Promise<OwnerView>;
+  installUpdate(confirmDowngrade: boolean): Promise<OwnerView>;
+  setUpdateChannel(channel: UpdateChannelName): Promise<OwnerView>;
+  setUpdateAutoCheck(autoCheck: boolean): Promise<OwnerView>;
 }
 
 declare global {
@@ -62,6 +85,7 @@ declare global {
     __SOFTLOCK_CONFIG_OFFER__?: (pending: boolean) => void;
     __SOFTLOCK_CONFIG_DISK__?: (document: string) => void;
     __SOFTLOCK_ACCEPT_CONFIG__?: () => void;
+    __SOFTLOCK_UPDATE_FEED__?: Partial<Record<UpdateChannelName, FakeUpdateEntry | null>>;
   }
 }
 
@@ -112,6 +136,16 @@ function emptyView(): OwnerView {
     configHotkey: "Ctrl+Alt+Shift+L",
     configResult: "",
     editing: true,
+    update: {
+      channel: "stable",
+      autoCheck: true,
+      status: "idle",
+      currentVersion: "0.1.0",
+      availableVersion: null,
+      notes: "",
+      isDowngrade: false,
+      error: null,
+    },
   };
 }
 
@@ -331,6 +365,126 @@ class FakeBridge implements IpcBridge {
     return this.view;
   }
 
+  async checkUpdates(): Promise<OwnerView> {
+    if (this.view.locked || !this.view.serviceRunning) {
+      this.view = {
+        ...this.view,
+        update: {
+          ...this.view.update,
+          status: "error",
+          error: "unlock before checking for updates",
+        },
+      };
+      this.emit();
+      return this.view;
+    }
+    const channel = this.view.update.channel;
+    const entry = window.__SOFTLOCK_UPDATE_FEED__?.[channel] ?? null;
+    if (!entry) {
+      this.view = {
+        ...this.view,
+        update: {
+          ...this.view.update,
+          status: "up-to-date",
+          availableVersion: null,
+          notes: "",
+          isDowngrade: false,
+          error: null,
+        },
+      };
+    } else {
+      const isDowngrade = Boolean(entry.isDowngrade);
+      this.view = {
+        ...this.view,
+        update: {
+          ...this.view.update,
+          status: isDowngrade ? "downgrade" : "available",
+          availableVersion: entry.version,
+          notes: entry.notes,
+          isDowngrade,
+          error: null,
+        },
+      };
+    }
+    this.emit();
+    return this.view;
+  }
+
+  async installUpdate(confirmDowngrade: boolean): Promise<OwnerView> {
+    if (this.view.locked || !this.view.serviceRunning) {
+      this.view = {
+        ...this.view,
+        update: {
+          ...this.view.update,
+          status: "error",
+          error: "unlock before installing an update",
+        },
+      };
+      this.emit();
+      return this.view;
+    }
+    if (!this.view.update.availableVersion) {
+      return this.view;
+    }
+    if (this.view.update.isDowngrade && !confirmDowngrade) {
+      this.view = {
+        ...this.view,
+        update: {
+          ...this.view.update,
+          status: "error",
+          error: "downgrade requires explicit confirmation",
+        },
+      };
+      this.emit();
+      return this.view;
+    }
+    this.view = {
+      ...this.view,
+      update: {
+        ...this.view.update,
+        status: "installing",
+        error: null,
+      },
+    };
+    this.emit();
+    return this.view;
+  }
+
+  async setUpdateChannel(channel: UpdateChannelName): Promise<OwnerView> {
+    if (this.view.locked || !this.view.serviceRunning) {
+      return this.view;
+    }
+    this.view = {
+      ...this.view,
+      update: {
+        ...this.view.update,
+        channel,
+        status: "idle",
+        availableVersion: null,
+        notes: "",
+        isDowngrade: false,
+        error: null,
+      },
+    };
+    this.emit();
+    return this.view;
+  }
+
+  async setUpdateAutoCheck(autoCheck: boolean): Promise<OwnerView> {
+    if (this.view.locked || !this.view.serviceRunning) {
+      return this.view;
+    }
+    this.view = {
+      ...this.view,
+      update: {
+        ...this.view.update,
+        autoCheck,
+      },
+    };
+    this.emit();
+    return this.view;
+  }
+
   private emit() {
     for (const listener of this.listeners) {
       listener(this.view);
@@ -464,11 +618,81 @@ class TauriBridge implements IpcBridge {
     return this.view;
   }
 
+  async checkUpdates(): Promise<OwnerView> {
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      const dto = await invoke<UpdateDto>("check_updates");
+      this.applyUpdate(dto);
+    } catch {
+      this.view = failClosed(this.view);
+      this.emit();
+    }
+    return this.view;
+  }
+
+  async installUpdate(confirmDowngrade: boolean): Promise<OwnerView> {
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      const dto = await invoke<UpdateDto>("install_update", {
+        confirmDowngrade,
+      });
+      this.applyUpdate(dto);
+    } catch {
+      this.view = failClosed(this.view);
+      this.emit();
+    }
+    return this.view;
+  }
+
+  async setUpdateChannel(channel: UpdateChannelName): Promise<OwnerView> {
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      const dto = await invoke<UpdateDto>("set_update_channel", { channel });
+      this.applyUpdate(dto);
+    } catch {
+      this.view = failClosed(this.view);
+      this.emit();
+    }
+    return this.view;
+  }
+
+  async setUpdateAutoCheck(autoCheck: boolean): Promise<OwnerView> {
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      const dto = await invoke<UpdateDto>("set_update_auto_check", { autoCheck });
+      this.applyUpdate(dto);
+    } catch {
+      this.view = failClosed(this.view);
+      this.emit();
+    }
+    return this.view;
+  }
+
+  private applyUpdate(dto: UpdateDto) {
+    const channel: UpdateChannelName = dto.channel === "dev" ? "dev" : "stable";
+    this.view = {
+      ...this.view,
+      update: {
+        channel,
+        autoCheck: dto.auto_check,
+        status: dto.status as UpdateView["status"],
+        currentVersion: dto.current_version,
+        availableVersion: dto.available_version,
+        notes: dto.notes,
+        isDowngrade: dto.is_downgrade,
+        error: dto.error,
+      },
+    };
+    this.emit();
+  }
+
   private async refresh() {
     try {
       const { invoke } = await import("@tauri-apps/api/core");
       const dto = await invoke<ViewDto>("owner_view");
       this.apply(dto);
+      const upd = await invoke<UpdateDto>("update_state");
+      this.applyUpdate(upd);
     } catch {
       this.view = failClosed(this.view);
       this.emit();
@@ -530,6 +754,17 @@ interface ViewDto {
   config_errors?: string;
   config_offer?: boolean;
   config_hotkey?: string;
+}
+
+interface UpdateDto {
+  channel: string;
+  auto_check: boolean;
+  status: string;
+  current_version: string;
+  available_version: string | null;
+  notes: string;
+  is_downgrade: boolean;
+  error: string | null;
 }
 
 /** The seam-2 accept path: the service applies the pending document and says Applied. */

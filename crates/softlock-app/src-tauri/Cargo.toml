@@ -41,6 +41,7 @@ softlock-macos = { path = "../../softlock-macos" }
 softlock-windows = { path = "../../softlock-windows" }
 windows = { version = "0.62", features = [
     "Win32_Foundation",
+    "Win32_Networking_WinHttp",
     "Win32_Security",
     "Win32_Storage_FileSystem",
     "Win32_System_Com",

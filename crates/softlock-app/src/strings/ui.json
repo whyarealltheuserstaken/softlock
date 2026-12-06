@@ -15,5 +15,16 @@
   "autostartFailed": "autostart failed",
   "applyConfig": "Apply changes made to the config file?",
   "keepConfig": "Keep the current settings",
-  "configErrors": "The settings file was not applied"
+  "configErrors": "The settings file was not applied",
+  "updatesHeading": "Updates",
+  "updateChannelLabel": "Update channel",
+  "channelStable": "Stable",
+  "channelDev": "Dev",
+  "updateAutoCheckLabel": "Check for updates automatically",
+  "checkForUpdates": "Check for updates",
+  "updateAvailable": "Update available",
+  "updateUpToDate": "Up to date",
+  "updateInstalling": "Installing update",
+  "installUpdate": "Install update",
+  "confirmDowngrade": "I confirm installing an older version"
 }

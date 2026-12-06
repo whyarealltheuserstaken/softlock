@@ -12,6 +12,8 @@ mod pixels;
 mod powercfg;
 
 #[cfg(windows)]
+mod net;
+#[cfg(windows)]
 mod win;
 
 pub use coverage::{ScreenRect, stray, uncovered};
@@ -38,6 +40,8 @@ fn dev_launch_dependencies() {
     let _ = std::any::type_name::<softlock_service::PinChecker>();
 }
 
+#[cfg(windows)]
+pub use net::outbound_connections_for_pids;
 #[cfg(all(windows, feature = "simulated-physical"))]
 pub use win::classify_observed;
 #[cfg(windows)]

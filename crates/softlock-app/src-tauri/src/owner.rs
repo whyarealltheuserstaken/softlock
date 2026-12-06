@@ -272,6 +272,65 @@ pub fn config_hotkey() -> String {
     }
 }
 
+fn update_settings_from_service() -> (softlock_core::UpdateChannel, bool) {
+    current_config()
+        .and_then(|doc| softlock_core::Config::parse(&doc).ok())
+        .map(|cfg| (cfg.update_channel(), cfg.update_auto_check()))
+        .unwrap_or((softlock_core::UpdateChannel::Stable, true))
+}
+
+pub fn update_state() -> crate::updater::UpdateStateDto {
+    let (channel, auto_check) = update_settings_from_service();
+    crate::updater::set_channel_state(channel, auto_check)
+}
+
+pub fn check_updates() -> crate::updater::UpdateStateDto {
+    let (channel, auto_check) = update_settings_from_service();
+    match transact(RequestKind::CheckUpdate) {
+        Ok(ResponseKind::UpToDate | ResponseKind::Available { .. }) => {
+            crate::updater::check_updates_with_base(channel, auto_check, None, None)
+        }
+        Ok(ResponseKind::Locked) => {
+            let mut state = crate::updater::set_channel_state(channel, auto_check);
+            state.status = "error".to_string();
+            state.error = Some("unlock before checking for updates".to_string());
+            state
+        }
+        _ => {
+            let mut state = crate::updater::set_channel_state(channel, auto_check);
+            state.status = "error".to_string();
+            state.error = Some("service is unavailable".to_string());
+            state
+        }
+    }
+}
+
+pub fn install_update(confirm_downgrade: bool) -> crate::updater::UpdateStateDto {
+    crate::updater::download_and_install(confirm_downgrade, transact)
+}
+
+pub fn set_update_settings(
+    channel: Option<softlock_core::UpdateChannel>,
+    auto_check: Option<bool>,
+) -> crate::updater::UpdateStateDto {
+    if current_view().locked() {
+        return update_state();
+    }
+    if let Ok(ResponseKind::Config { toml, revision }) = transact(RequestKind::GetConfig) {
+        let updated = crate::updater::rewrite_updates_toml(&toml, channel, auto_check);
+        if matches!(
+            transact(RequestKind::PutConfig {
+                toml: updated,
+                base_revision: revision,
+            }),
+            Ok(ResponseKind::Applied)
+        ) {
+            return update_state();
+        }
+    }
+    update_state()
+}
+
 fn enqueue_lock(source: LockSource) {
     enqueue(TrayAction::Lock(source));
 }

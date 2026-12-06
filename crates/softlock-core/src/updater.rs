@@ -303,7 +303,12 @@ pub fn verify_install_bundle(
     artifact_bytes: &[u8],
     artifact_sig: Option<&str>,
 ) -> Result<UpdateManifest, UpdateVerifyError> {
-    let manifest = verify_manifest(public_key_b64, expected_channel, manifest_json, manifest_sig)?;
+    let manifest = verify_manifest(
+        public_key_b64,
+        expected_channel,
+        manifest_json,
+        manifest_sig,
+    )?;
     if manifest.version != requested_version {
         return Err(UpdateVerifyError::VersionMismatch {
             requested: requested_version.to_string(),
