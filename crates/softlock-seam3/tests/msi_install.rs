@@ -330,7 +330,6 @@ fn msi_install_lock_refused_uninstall_scm_recovery_and_clean_uninstall() {
     for exe in [
         "softlock-service.exe",
         "softlock-lockhost.exe",
-        "softlock-broker.exe",
         "softlock-app.exe",
     ] {
         assert!(
@@ -370,7 +369,7 @@ fn msi_install_lock_refused_uninstall_scm_recovery_and_clean_uninstall() {
     let set_pin = transact_pipe(
         2,
         &RequestKind::SetPin {
-            pin: softlock_core::Secret::new("2468"),
+            pin: softlock_core::Secret::new("135742"),
         },
     )
     .expect("SetPin");

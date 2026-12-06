@@ -33,6 +33,7 @@
           Name="$(var.ServiceName)"
           DisplayName="$(var.ServiceDisplayName)"
           Description="Background service for $(var.ProductDisplayName)."
+          Arguments="--scm"
           Type="ownProcess"
           Start="auto"
           Account="NT AUTHORITY\LocalSystem"
@@ -56,10 +57,6 @@
 
       <Component Id="LockHostComponent" Guid="4C1D2E3F-8A9B-4C5D-9E6F-2B3C4D5E6F70">
         <File Id="LockHostExe" Source="$(var.BinDir)\softlock-lockhost.exe" KeyPath="yes" />
-      </Component>
-
-      <Component Id="BrokerComponent" Guid="5D2E3F4A-9B0C-4D6E-AF70-3C4D5E6F7081">
-        <File Id="BrokerExe" Source="$(var.BinDir)\softlock-broker.exe" KeyPath="yes" />
       </Component>
 
       <Component Id="AppComponent" Guid="6E3F4A5B-0C1D-4E7F-B081-4D5E6F708192">
@@ -95,7 +92,8 @@
       Id="PrepareUninstall"
       FileRef="ServiceExe"
       ExeCommand="--prepare-uninstall"
-      Execute="immediate"
+      Execute="deferred"
+      Impersonate="no"
       Return="check" />
 
     <!-- Remove the sign-in recovery task, Start Menu repair script, and service data dir after service removal. -->

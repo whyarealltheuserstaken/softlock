@@ -13,7 +13,7 @@ $ErrorActionPreference = "Stop"
 
 $BinDir = (Resolve-Path $BinDir).Path
 $serviceExe = Join-Path $BinDir "softlock-service.exe"
-foreach ($name in @("softlock-service.exe", "softlock-lockhost.exe", "softlock-broker.exe", "softlock-app.exe")) {
+foreach ($name in @("softlock-service.exe", "softlock-lockhost.exe", "softlock-app.exe")) {
     $path = Join-Path $BinDir $name
     if (-not (Test-Path $path)) {
         throw "missing binary: $path"
