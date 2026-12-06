@@ -22,6 +22,7 @@ mod platform;
 mod settings_journal;
 mod state;
 mod transparency;
+mod updater;
 
 pub use backoff::{
     BackoffRecord, BackoffRestore, ClockSample, LockoutPolicy, PasswordGate, PasswordStamp,
@@ -29,8 +30,8 @@ pub use backoff::{
     restore_backoff, stamp_inside_window, unreadable_lockout_policy,
 };
 pub use config::{
-    CONFIG_ERRORS_NAME, CONFIG_FILE_NAME, Config, HotkeyChord, MAX_CONFIG_BYTES, UserConfig,
-    hotkey_in_document, parse_hotkey, published_schema_json, schema_accepts_document,
+    CONFIG_ERRORS_NAME, CONFIG_FILE_NAME, Config, HotkeyChord, MAX_CONFIG_BYTES, UpdateChannel,
+    UserConfig, hotkey_in_document, parse_hotkey, published_schema_json, schema_accepts_document,
 };
 pub use controller::Event;
 pub use controller::{LockController, Rejection};
@@ -97,4 +98,11 @@ pub use state::{
 pub use transparency::{
     ServiceTransparencyDoc, ServiceTransparencySection, service_transparency_doc,
     service_transparency_plain_text, service_transparency_rtf,
+};
+pub use updater::{
+    DEFAULT_DEV_BASE_URL, DEFAULT_STABLE_BASE_URL, DEV_PUBLIC_KEY, MAX_ARTIFACT_BYTES,
+    MAX_MANIFEST_BYTES, STABLE_PUBLIC_KEY, UPDATE_MANIFEST_SCHEMA_VERSION, UpdateDecision,
+    UpdateManifest, UpdateVerifyError, channel_name, channel_public_key, decide_update,
+    default_channel_base_url, manifest_urls, sha256_hex, verify_artifact, verify_install_bundle,
+    verify_manifest, verify_minisign,
 };

@@ -23,6 +23,7 @@ use softlock_core::{
 
 use crate::log::{audit, source_name};
 use crate::platform::{ARM_READY_LIMIT, ArmWait, ServicePlatform};
+use crate::updater::ServiceUpdater;
 
 #[cfg(test)]
 pub(crate) static PASSWORD_LOGON_CALLS: AtomicUsize = AtomicUsize::new(0);
@@ -97,6 +98,7 @@ pub struct Authority {
     /// A logon result that means further password checks cannot be safe for
     /// this lock. Cleared when the next lock starts.
     password_off: Option<u32>,
+    updater: ServiceUpdater,
 }
 
 impl Authority {
@@ -117,7 +119,13 @@ impl Authority {
             password_attempts: Vec::new(),
             password_journal_block: None,
             password_off: None,
+            updater: ServiceUpdater::production(),
         }
+    }
+
+    pub fn with_updater(mut self, updater: ServiceUpdater) -> Self {
+        self.updater = updater;
+        self
     }
 
     /// Copy password attempts the settings journal still has. Called after the
@@ -294,6 +302,23 @@ impl Authority {
         match kind {
             RequestKind::SetPin { pin } => self.set_pin(role, &pin),
             RequestKind::ClearPin => self.clear_pin(role),
+            RequestKind::CheckUpdate => self.check_update(role),
+            RequestKind::InstallUpdate {
+                version,
+                confirm_downgrade,
+                manifest_json,
+                manifest_sig,
+                artifact_path,
+                artifact_sig,
+            } => self.install_update(
+                role,
+                &version,
+                confirm_downgrade,
+                manifest_json.as_deref(),
+                manifest_sig.as_deref(),
+                artifact_path.as_deref(),
+                artifact_sig.as_deref(),
+            ),
             RequestKind::Lock { source, note } => {
                 self.remember_lock(source, note.as_deref());
                 drop(note);
@@ -1061,6 +1086,67 @@ impl Authority {
                 };
                 audit("pin-cleared", &[("result", "rejected"), ("reason", reason)]);
                 ResponseKind::Unsupported
+            }
+        }
+    }
+
+    fn check_update(&self, role: Role) -> ResponseKind {
+        if role != Role::App {
+            audit("update-check", &[("result", "unauthorized")]);
+            return ResponseKind::Unauthorized;
+        }
+        if !matches!(self.controller.state(), LockState::Unlocked) {
+            audit("update-check", &[("result", "locked")]);
+            return ResponseKind::Locked;
+        }
+        audit("update-check", &[("result", "up-to-date")]);
+        ResponseKind::UpToDate
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn install_update(
+        &self,
+        role: Role,
+        version: &str,
+        confirm_downgrade: bool,
+        manifest_json: Option<&str>,
+        manifest_sig: Option<&str>,
+        artifact_path: Option<&str>,
+        artifact_sig: Option<&str>,
+    ) -> ResponseKind {
+        if role != Role::App {
+            audit("update-install", &[("result", "unauthorized")]);
+            return ResponseKind::Unauthorized;
+        }
+        if !matches!(self.controller.state(), LockState::Unlocked) {
+            audit("update-install", &[("result", "locked")]);
+            return ResponseKind::Locked;
+        }
+        let (Some(manifest_json), Some(manifest_sig), Some(artifact_path)) =
+            (manifest_json, manifest_sig, artifact_path)
+        else {
+            audit("update-install", &[("result", "missing-bundle")]);
+            return ResponseKind::Invalid {
+                errors: vec!["missing update manifest or artifact".to_string()],
+            };
+        };
+        let channel = self.controller.config_update_channel();
+        match self.updater.verify_and_install(
+            channel,
+            version,
+            confirm_downgrade,
+            manifest_json,
+            manifest_sig,
+            Path::new(artifact_path),
+            artifact_sig,
+        ) {
+            Ok(_) => {
+                audit("update-install", &[("result", "installing")]);
+                ResponseKind::Installing
+            }
+            Err(err) => {
+                audit("update-install", &[("result", "refused")]);
+                ResponseKind::Invalid { errors: vec![err] }
             }
         }
     }

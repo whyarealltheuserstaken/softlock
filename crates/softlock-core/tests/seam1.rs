@@ -171,6 +171,11 @@ fn sample_requests() -> Vec<RequestKind> {
         RequestKind::CheckUpdate,
         RequestKind::InstallUpdate {
             version: "0.2.0".to_string(),
+            confirm_downgrade: false,
+            manifest_json: None,
+            manifest_sig: None,
+            artifact_path: None,
+            artifact_sig: None,
         },
     ]
 }
@@ -971,6 +976,11 @@ fn ipc_request_kinds_serialize_to_versioned_json_snapshots() {
             "request-install-update",
             RequestKind::InstallUpdate {
                 version: "0.2.0".to_string(),
+                confirm_downgrade: false,
+                manifest_json: None,
+                manifest_sig: None,
+                artifact_path: None,
+                artifact_sig: None,
             },
         ),
     ] {
@@ -1428,6 +1438,11 @@ fn pin_and_confirmation_token_are_redacted_and_unsupported() {
     assert_eq!(controller.last_response(), Some(&ResponseKind::Unsupported));
     controller.handle(public(RequestKind::InstallUpdate {
         version: "0.2.0".to_string(),
+        confirm_downgrade: false,
+        manifest_json: None,
+        manifest_sig: None,
+        artifact_path: None,
+        artifact_sig: None,
     }));
     assert_eq!(controller.last_response(), Some(&ResponseKind::Unsupported));
 }
@@ -2332,7 +2347,14 @@ impl GeneratedRequest {
             Self::ClearPin => RequestKind::ClearPin,
             Self::Subscribe => RequestKind::Subscribe,
             Self::CheckUpdate => RequestKind::CheckUpdate,
-            Self::InstallUpdate { version } => RequestKind::InstallUpdate { version },
+            Self::InstallUpdate { version } => RequestKind::InstallUpdate {
+                version,
+                confirm_downgrade: false,
+                manifest_json: None,
+                manifest_sig: None,
+                artifact_path: None,
+                artifact_sig: None,
+            },
         }
     }
 }
