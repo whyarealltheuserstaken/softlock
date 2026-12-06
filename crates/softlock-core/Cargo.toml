@@ -14,7 +14,7 @@ test-support = []
 [dev-dependencies]
 base64 = "0.22"
 blake2 = "0.10"
-ed25519-dalek = "2"
+ed25519-compact = "2"
 insta = { version = "1.49.0", default-features = false, features = ["json"] }
 proptest = "1.12.0"
 

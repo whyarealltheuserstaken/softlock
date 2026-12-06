@@ -4,7 +4,7 @@
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use blake2::{Blake2b512, Digest as _};
-use ed25519_dalek::{Signer as _, SigningKey};
+use ed25519_compact::{KeyPair, Seed};
 use softlock_core::{
     DEV_PUBLIC_KEY, STABLE_PUBLIC_KEY, UPDATE_MANIFEST_SCHEMA_VERSION, UpdateChannel,
     UpdateDecision, UpdateManifest, UpdateVerifyError, channel_public_key, decide_update,
@@ -13,14 +13,14 @@ use softlock_core::{
 
 struct TestKeypair {
     key_id: [u8; 8],
-    signing: SigningKey,
+    pair: KeyPair,
 }
 
 impl TestKeypair {
     fn from_seed(seed: [u8; 32], key_id: [u8; 8]) -> Self {
         Self {
             key_id,
-            signing: SigningKey::from_bytes(&seed),
+            pair: KeyPair::from_seed(Seed::new(seed)),
         }
     }
 
@@ -28,48 +28,48 @@ impl TestKeypair {
         let mut raw = Vec::with_capacity(42);
         raw.extend_from_slice(b"Ed");
         raw.extend_from_slice(&self.key_id);
-        raw.extend_from_slice(self.signing.verifying_key().as_bytes());
+        raw.extend_from_slice(self.pair.pk.as_ref());
         STANDARD.encode(raw)
     }
 
     fn sign_prehashed(&self, data: &[u8], trusted_comment: &str) -> String {
         let digest = Blake2b512::digest(data);
-        let sig = self.signing.sign(&digest);
+        let sig = self.pair.sk.sign(digest, None);
         let mut sig_line = Vec::with_capacity(74);
         sig_line.extend_from_slice(b"ED");
         sig_line.extend_from_slice(&self.key_id);
-        sig_line.extend_from_slice(&sig.to_bytes());
+        sig_line.extend_from_slice(sig.as_ref());
 
         let mut global_input = Vec::with_capacity(64 + trusted_comment.len());
-        global_input.extend_from_slice(&sig.to_bytes());
+        global_input.extend_from_slice(sig.as_ref());
         global_input.extend_from_slice(trusted_comment.as_bytes());
-        let global_sig = self.signing.sign(&global_input);
+        let global_sig = self.pair.sk.sign(&global_input, None);
 
         format!(
             "untrusted comment: test minisign signature\n{}\ntrusted comment: {}\n{}\n",
             STANDARD.encode(sig_line),
             trusted_comment,
-            STANDARD.encode(global_sig.to_bytes())
+            STANDARD.encode(global_sig.as_ref())
         )
     }
 
     fn sign_legacy(&self, data: &[u8], trusted_comment: &str) -> String {
-        let sig = self.signing.sign(data);
+        let sig = self.pair.sk.sign(data, None);
         let mut sig_line = Vec::with_capacity(74);
         sig_line.extend_from_slice(b"Ed");
         sig_line.extend_from_slice(&self.key_id);
-        sig_line.extend_from_slice(&sig.to_bytes());
+        sig_line.extend_from_slice(sig.as_ref());
 
         let mut global_input = Vec::with_capacity(64 + trusted_comment.len());
-        global_input.extend_from_slice(&sig.to_bytes());
+        global_input.extend_from_slice(sig.as_ref());
         global_input.extend_from_slice(trusted_comment.as_bytes());
-        let global_sig = self.signing.sign(&global_input);
+        let global_sig = self.pair.sk.sign(&global_input, None);
 
         format!(
             "untrusted comment: test legacy minisign signature\n{}\ntrusted comment: {}\n{}\n",
             STANDARD.encode(sig_line),
             trusted_comment,
-            STANDARD.encode(global_sig.to_bytes())
+            STANDARD.encode(global_sig.as_ref())
         )
     }
 }
