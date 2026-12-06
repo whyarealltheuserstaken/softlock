@@ -273,6 +273,14 @@ impl Authority {
         self.controller.returned_to_unlocked()
     }
 
+    pub fn fail_closed_acknowledged(&self) -> bool {
+        self.controller.fail_closed_acknowledged()
+    }
+
+    pub fn set_fail_closed_acknowledged(&mut self, accepted: bool) {
+        self.controller.set_fail_closed_acknowledged(accepted);
+    }
+
     pub fn pin_hash(&self) -> Option<&str> {
         self.pin_hash.as_deref()
     }
@@ -1441,6 +1449,8 @@ impl Authority {
                 guard,
                 overlay,
                 last_fallback,
+                disk_encryption,
+                fail_closed_acknowledged,
                 ..
             } => ResponseKind::Status {
                 state: self.public_state(state),
@@ -1450,6 +1460,8 @@ impl Authority {
                 last_fallback,
                 service_version: Some(env!("CARGO_PKG_VERSION").to_string()),
                 last_self_check_utc_ms: Some(self.last_self_check_utc_ms),
+                disk_encryption,
+                fail_closed_acknowledged,
             },
             ResponseKind::Hello {
                 service_version,

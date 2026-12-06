@@ -1021,6 +1021,8 @@ fn ipc_response_kinds_serialize_to_versioned_json_snapshots() {
                 last_fallback: None,
                 service_version: None,
                 last_self_check_utc_ms: None,
+                disk_encryption: None,
+                fail_closed_acknowledged: None,
             },
         ),
         ("response-accepted", ResponseKind::Accepted),
@@ -2954,6 +2956,8 @@ fn status_response_carries_optional_service_version_and_last_self_check() {
         last_fallback: None,
         service_version: Some("0.1.0".to_string()),
         last_self_check_utc_ms: Some(1_763_635_620_000),
+        disk_encryption: Some(softlock_core::DiskEncryption::On),
+        fail_closed_acknowledged: Some(true),
     };
     let json = softlock_core::message_json(42, &status).expect("status json");
     assert!(json.contains("\"service_version\":\"0.1.0\""), "{json}");
@@ -3268,4 +3272,117 @@ fn pause_policy_excludes_every_protected_and_system_process_with_reason() {
     journal.record(entry.clone());
     assert!(matches_journaled_process(&entry, 50, 1050));
     assert!(!matches_journaled_process(&entry, 50, 9999));
+}
+
+#[test]
+fn disk_encryption_mapping_covers_bitlocker_and_manage_bde_outputs() {
+    use softlock_core::{DiskEncryption, map_bitlocker_protection_status, parse_manage_bde_status};
+
+    assert_eq!(
+        map_bitlocker_protection_status(Some(1), Some(1)),
+        DiskEncryption::On
+    );
+    assert_eq!(
+        map_bitlocker_protection_status(Some(0), Some(0)),
+        DiskEncryption::Off
+    );
+    assert_eq!(
+        map_bitlocker_protection_status(Some(2), Some(1)),
+        DiskEncryption::On
+    );
+    assert_eq!(
+        map_bitlocker_protection_status(Some(2), Some(0)),
+        DiskEncryption::Off
+    );
+    assert_eq!(
+        map_bitlocker_protection_status(Some(2), Some(2)),
+        DiskEncryption::Unknown
+    );
+    assert_eq!(
+        map_bitlocker_protection_status(None, None),
+        DiskEncryption::Unknown
+    );
+    assert!(DiskEncryption::Off.recommends_enabling());
+    assert!(!DiskEncryption::On.recommends_enabling());
+    assert!(!DiskEncryption::Unknown.recommends_enabling());
+
+    let bde_on = "\
+Volume C: [Windows]
+    Size:                 475.80 GB
+    BitLocker Version:    2.0
+    Conversion Status:    Used Space Only Encrypted
+    Percentage Encrypted: 100.0%
+    Protection Status:    Protection On
+";
+    assert_eq!(parse_manage_bde_status(bde_on), DiskEncryption::On);
+
+    let bde_off = "\
+Volume C: [Windows]
+    Conversion Status:    Fully Decrypted
+    Protection Status:    Protection Off
+";
+    assert_eq!(parse_manage_bde_status(bde_off), DiskEncryption::Off);
+
+    let bde_conversion_only = "Conversion Status: Fully Encrypted\n";
+    assert_eq!(
+        parse_manage_bde_status(bde_conversion_only),
+        DiskEncryption::On
+    );
+    assert_eq!(parse_manage_bde_status(""), DiskEncryption::Unknown);
+    assert_eq!(
+        parse_manage_bde_status("ERROR: An error occurred"),
+        DiskEncryption::Unknown
+    );
+}
+
+#[test]
+fn lock_is_refused_until_fail_closed_disclosure_is_acknowledged() {
+    let mut controller = LockController::new(FakePlatform::new());
+    controller.set_fail_closed_acknowledged(false);
+
+    // Non-App role cannot acknowledge
+    controller.handle(Event::Public {
+        role: Role::LockClient,
+        kind: RequestKind::AcknowledgeFailClosed,
+    });
+    assert_eq!(
+        controller.last_response(),
+        Some(&ResponseKind::Unauthorized)
+    );
+    assert!(!controller.fail_closed_acknowledged());
+
+    // Lock is refused until acknowledged
+    controller.handle(Event::Public {
+        role: Role::App,
+        kind: RequestKind::Lock {
+            source: LockSource::App,
+            note: None,
+        },
+    });
+    assert_eq!(
+        controller.last_response(),
+        Some(&ResponseKind::NeedsConfirmation {
+            fields: vec!["fail_closed_disclosure".to_string()],
+        })
+    );
+    assert!(matches!(controller.state(), LockState::Unlocked));
+
+    // App acknowledges disclosure
+    controller.handle(Event::Public {
+        role: Role::App,
+        kind: RequestKind::AcknowledgeFailClosed,
+    });
+    assert_eq!(controller.last_response(), Some(&ResponseKind::Ok));
+    assert!(controller.fail_closed_acknowledged());
+
+    // Now Lock is accepted
+    controller.handle(Event::Public {
+        role: Role::App,
+        kind: RequestKind::Lock {
+            source: LockSource::App,
+            note: None,
+        },
+    });
+    assert_eq!(controller.last_response(), Some(&ResponseKind::Accepted));
+    assert!(matches!(controller.state(), LockState::Locked { .. }));
 }

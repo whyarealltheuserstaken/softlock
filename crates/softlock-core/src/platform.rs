@@ -165,12 +165,74 @@ pub struct PowerCaps {
     pub modern_standby: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum DiskEncryption {
     On,
     Off,
     Unknown,
     Unsupported,
+}
+
+impl DiskEncryption {
+    /// Returns `true` when the setup wizard should recommend enabling BitLocker
+    /// or Windows Device Encryption.
+    pub fn recommends_enabling(self) -> bool {
+        matches!(self, Self::Off)
+    }
+}
+
+/// Maps Windows `Win32_EncryptableVolume` `ProtectionStatus` and
+/// `ConversionStatus` codes into [`DiskEncryption`].
+///
+/// `ProtectionStatus`: 0 = Off, 1 = On, 2 = Unknown.
+/// `ConversionStatus`: 0 = FullyDecrypted, 1 = FullyEncrypted,
+/// 2 = EncryptionInProgress, 3 = DecryptionInProgress,
+/// 4 = EncryptionPaused, 5 = DecryptionPaused.
+pub fn map_bitlocker_protection_status(
+    protection_status: Option<u32>,
+    conversion_status: Option<u32>,
+) -> DiskEncryption {
+    match protection_status {
+        Some(1) => DiskEncryption::On,
+        Some(0) => DiskEncryption::Off,
+        Some(2) | None => match conversion_status {
+            Some(1) => DiskEncryption::On,
+            Some(0) => DiskEncryption::Off,
+            _ => DiskEncryption::Unknown,
+        },
+        _ => DiskEncryption::Unknown,
+    }
+}
+
+/// Parses `manage-bde -status <drive>` output into [`DiskEncryption`].
+/// Recognizes `Protection Status` first, falling back to `Conversion Status`.
+/// Unrecognized or empty output fails safely to [`DiskEncryption::Unknown`].
+pub fn parse_manage_bde_status(output: &str) -> DiskEncryption {
+    let mut conversion_fallback = None;
+    for line in output.lines() {
+        let trimmed = line.trim();
+        let lower = trimmed.to_ascii_lowercase();
+        if let Some(rest) = lower.strip_prefix("protection status:") {
+            let value = rest.trim();
+            if value.contains("protection on") || value == "on" {
+                return DiskEncryption::On;
+            }
+            if value.contains("protection off") || value == "off" {
+                return DiskEncryption::Off;
+            }
+            return DiskEncryption::Unknown;
+        }
+        if let Some(rest) = lower.strip_prefix("conversion status:") {
+            let value = rest.trim();
+            if value.contains("fully encrypted") {
+                conversion_fallback = Some(DiskEncryption::On);
+            } else if value.contains("fully decrypted") {
+                conversion_fallback = Some(DiskEncryption::Off);
+            }
+        }
+    }
+    conversion_fallback.unwrap_or(DiskEncryption::Unknown)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

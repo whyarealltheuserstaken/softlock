@@ -89,6 +89,7 @@ pub use platform::{
     PassthroughTarget, PhysicalInputSink, PlannedChange, Platform, PolicySetting, PolicySettings,
     Power, PowerCaps, PowerError, PromptView, SessionControl, SessionId, SessionInfo, Support,
     UNSUPPORTED_PLATFORM_MESSAGE, UnsupportedPlatform, UserId, Verdict,
+    map_bitlocker_protection_status, parse_manage_bde_status,
 };
 pub use settings_journal::{
     CONFIG_DIR, CONFIG_FILE, CommitFault, DirFacts, DirFault, DirOwner, HeldStart, HostPresence,

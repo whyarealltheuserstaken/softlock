@@ -511,7 +511,8 @@ impl PolicySettings for ServicePlatform {
 
 impl EncryptionStatus for ServicePlatform {
     fn system_volume(&self) -> DiskEncryption {
-        DiskEncryption::Unknown
+        static CACHED: std::sync::OnceLock<DiskEncryption> = std::sync::OnceLock::new();
+        *CACHED.get_or_init(crate::encryption::query_system_volume_encryption)
     }
 }
 

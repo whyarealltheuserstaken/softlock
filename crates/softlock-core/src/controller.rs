@@ -8,8 +8,8 @@ use crate::heartbeat::{ARM_STEP_TIMEOUT, HEARTBEAT_INTERVAL, HEARTBEAT_MISSES_BE
 use crate::ipc::{RequestKind, ResponseKind};
 use crate::journal::Journal;
 use crate::platform::{
-    AwakeGuard, AwakeRequest, Credentials, Hardening, InputGuard, LockScreenLook, Overlay,
-    PhysicalInputSink, Platform, Power, SessionControl, Verdict, standard_hardening_plan,
+    AwakeGuard, AwakeRequest, Credentials, EncryptionStatus, Hardening, InputGuard, LockScreenLook,
+    Overlay, PhysicalInputSink, Platform, Power, SessionControl, Verdict, standard_hardening_plan,
 };
 use crate::state::{
     ArmStep, DisarmStep, FailReason, Fallback, HeartbeatReport, LaunchNonce, LockSource, LockState,
@@ -119,6 +119,7 @@ pub struct LockController<P> {
     last_response: Option<ResponseKind>,
     notifications: VecDeque<Fallback>,
     remote_session_connected: bool,
+    fail_closed_acknowledged: bool,
 }
 
 impl<P: Platform> LockController<P> {
@@ -150,6 +151,7 @@ impl<P: Platform> LockController<P> {
             last_response: None,
             notifications: VecDeque::new(),
             remote_session_connected: false,
+            fail_closed_acknowledged: true,
         }
     }
 
@@ -399,6 +401,14 @@ impl<P: Platform> LockController<P> {
         &self.notifications
     }
 
+    pub fn fail_closed_acknowledged(&self) -> bool {
+        self.fail_closed_acknowledged
+    }
+
+    pub fn set_fail_closed_acknowledged(&mut self, accepted: bool) {
+        self.fail_closed_acknowledged = accepted;
+    }
+
     fn automatic(&self) -> bool {
         #[cfg(feature = "test-support")]
         {
@@ -427,7 +437,7 @@ impl<P: Platform> LockController<P> {
     }
 
     fn on_lock_requested(&mut self, source: LockSource) {
-        if !matches!(self.state, LockState::Unlocked) {
+        if !matches!(self.state, LockState::Unlocked) || !self.fail_closed_acknowledged {
             self.reject("LockRequested");
             return;
         }
@@ -1066,8 +1076,16 @@ impl<P: Platform> LockController<P> {
                 last_fallback: self.notifications.back().copied(),
                 service_version: None,
                 last_self_check_utc_ms: None,
+                disk_encryption: Some(EncryptionStatus::system_volume(&self.platform)),
+                fail_closed_acknowledged: Some(self.fail_closed_acknowledged),
             },
             RequestKind::Lock { source, .. } => {
+                if !self.fail_closed_acknowledged {
+                    self.reject("Lock");
+                    return ResponseKind::NeedsConfirmation {
+                        fields: vec!["fail_closed_disclosure".to_string()],
+                    };
+                }
                 self.start_lock(source);
                 ResponseKind::Accepted
             }
@@ -1129,6 +1147,10 @@ impl<P: Platform> LockController<P> {
             }
             RequestKind::Subscribe => ResponseKind::Accepted,
             RequestKind::ListRunningApps => ResponseKind::RunningApps { apps: Vec::new() },
+            RequestKind::AcknowledgeFailClosed => {
+                self.fail_closed_acknowledged = true;
+                ResponseKind::Ok
+            }
         }
     }
 }
@@ -1172,6 +1194,7 @@ fn request_name(kind: &RequestKind) -> &'static str {
         RequestKind::ClearPin => "ClearPin",
         RequestKind::Subscribe => "Subscribe",
         RequestKind::ListRunningApps => "ListRunningApps",
+        RequestKind::AcknowledgeFailClosed => "AcknowledgeFailClosed",
         RequestKind::CheckUpdate => "CheckUpdate",
         RequestKind::InstallUpdate { .. } => "InstallUpdate",
     }

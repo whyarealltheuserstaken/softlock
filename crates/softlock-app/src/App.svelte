@@ -19,6 +19,7 @@
   import product from "./strings/product-name.json";
   import ui from "./strings/ui.json";
   import { serviceTransparency } from "./strings/transparency";
+  import Wizard from "./Wizard.svelte";
 
   const bridge = createIpcBridge();
   let supported = true;
@@ -29,6 +30,9 @@
   let pin = "";
   let confirmDowngrade = false;
   let unlockFieldError: string | null = null;
+  let wizardOpen =
+    typeof window !== "undefined" &&
+    new URLSearchParams(window.location.search).get("wizard") === "1";
 
   const ALL_UNLOCK_METHODS = ["windows_hello", "os_password", "softlock_pin"] as const;
   type UnlockMethodKey = (typeof ALL_UNLOCK_METHODS)[number];
@@ -287,7 +291,21 @@
     data-confirm-pending={view.pendingConfirmation ? "yes" : "no"}
     data-pause-enabled={view.settings.pause.enabled ? "on" : "off"}
     data-pause-count={view.settings.pause.apps.length}
+    data-fail-closed-ack={view.failClosedAcknowledged ? "yes" : "no"}
+    data-disk-encryption={view.diskEncryption}
   >
+    {#if wizardOpen}
+      <Wizard
+        {bridge}
+        {view}
+        onFinish={() => {
+          wizardOpen = false;
+          view = bridge.current();
+          draft = cloneSettings(view.settings);
+          draftDirty = false;
+        }}
+      />
+    {/if}
     {#if platformMessage}
       <p class="banner platform-status" role="status">{platformMessage}</p>
     {/if}
@@ -327,6 +345,12 @@
           </p>
         {/if}
       </section>
+    {/if}
+
+    {#if view.lockError}
+      <p class="banner error-banner" data-testid="lock-error" role="alert">
+        {view.lockError}
+      </p>
     {/if}
 
     {#if view.configErrors}
@@ -436,6 +460,16 @@
       <div class="actions">
         <button type="button" class="btn primary" data-testid="lock" onclick={lockFromApp}>
           {ui.lock}
+        </button>
+        <button
+          type="button"
+          class="btn"
+          data-testid="open-wizard"
+          onclick={() => {
+            wizardOpen = true;
+          }}
+        >
+          {ui.runWizardButton}
         </button>
       </div>
 
