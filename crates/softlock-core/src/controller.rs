@@ -278,6 +278,11 @@ impl<P: Platform> LockController<P> {
         self.broker_nonce.clone()
     }
 
+    pub fn clear_broker_nonce(&mut self) {
+        self.broker_nonce = None;
+        self.broker_launched = false;
+    }
+
     pub fn next_heartbeat_seq(&self) -> u64 {
         self.last_heartbeat_seq
             .map_or(1, |seq| seq.saturating_add(1))

@@ -850,12 +850,22 @@ fn dispatch_arm_now(authority: &Arc<Mutex<Authority>>, arm: &ArmWait) -> bool {
         arm.unclaim_dispatch();
         return false;
     };
-    let (pin, password) = authority
-        .lock()
-        .unwrap_or_else(|poison| poison.into_inner())
-        .unlock_offers();
+    let (pin, password, hello) = {
+        let guard = authority
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        let (pin, password) = guard.unlock_offers();
+        (pin, password, guard.hello_offered())
+    };
     let methods_id = ARM_MSG_ID.fetch_add(1, Ordering::Relaxed);
-    if let Ok(frame) = encode_service(methods_id, &ServiceToHost::Methods { pin, password }) {
+    if let Ok(frame) = encode_service(
+        methods_id,
+        &ServiceToHost::Methods {
+            pin,
+            password,
+            hello,
+        },
+    ) {
         let _ = tx.send(frame);
     }
     let arm_id = ARM_MSG_ID.fetch_add(1, Ordering::Relaxed);
@@ -932,14 +942,22 @@ fn supervise(
                 *writer.lock().unwrap_or_else(|poison| poison.into_inner()) =
                     Some(child.writer.clone());
                 if arm_again {
-                    let (pin, password) = authority
-                        .lock()
-                        .unwrap_or_else(|poison| poison.into_inner())
-                        .unlock_offers();
+                    let (pin, password, hello) = {
+                        let guard = authority
+                            .lock()
+                            .unwrap_or_else(|poison| poison.into_inner());
+                        let (pin, password) = guard.unlock_offers();
+                        (pin, password, guard.hello_offered())
+                    };
                     let methods_id = ARM_MSG_ID.fetch_add(1, Ordering::Relaxed);
-                    if let Ok(frame) =
-                        encode_service(methods_id, &ServiceToHost::Methods { pin, password })
-                    {
+                    if let Ok(frame) = encode_service(
+                        methods_id,
+                        &ServiceToHost::Methods {
+                            pin,
+                            password,
+                            hello,
+                        },
+                    ) {
                         let _ = child.writer.send(frame);
                     }
                     let arm_id = ARM_MSG_ID.fetch_add(1, Ordering::Relaxed);

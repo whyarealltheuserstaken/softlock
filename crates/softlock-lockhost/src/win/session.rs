@@ -3,7 +3,7 @@
 
 use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{
-    AtomicBool, AtomicI32, AtomicPtr, AtomicU8, AtomicU32, AtomicU64, Ordering,
+    AtomicBool, AtomicI32, AtomicIsize, AtomicPtr, AtomicU8, AtomicU32, AtomicU64, Ordering,
 };
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -55,6 +55,10 @@ pub(crate) enum PipeCommand {
         pin: bool,
         password: bool,
     },
+    StartPassthrough {
+        timeout_ms: u64,
+    },
+    StopPassthrough,
     Backoff {
         ms: u64,
         password_path: bool,
@@ -237,6 +241,30 @@ impl DevLock {
         self.shared.hold_heartbeats.store(true, Ordering::Release);
     }
 
+    /// Test-only: enters credential passthrough targeting a stand-in
+    /// credential window for up to `timeout` (capped at 60 s).
+    #[cfg(feature = "simulated-physical")]
+    pub fn start_test_passthrough(&self, cred_hwnd: isize, timeout: Duration) {
+        let capped = timeout.min(Duration::from_millis(crate::PASSTHROUGH_MAX_MS));
+        self.shared
+            .test_cred_hwnd
+            .store(cred_hwnd, Ordering::Release);
+        *self
+            .shared
+            .passthrough_deadline
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = Some(Instant::now() + capped);
+        self.shared
+            .passthrough_active
+            .store(true, Ordering::Release);
+        refresh_passthrough(&self.shared);
+    }
+
+    #[cfg(feature = "simulated-physical")]
+    pub fn stop_test_passthrough(&self) {
+        stop_passthrough(&self.shared);
+    }
+
     pub fn heartbeat_missed(&self) -> bool {
         self.shared.heartbeat_missed.load(Ordering::Acquire)
     }
@@ -391,6 +419,16 @@ pub(crate) struct Shared {
     pub failing_closed: AtomicBool,
     pub heartbeat_missed: AtomicBool,
     pub emergency_ran: AtomicBool,
+    pub passthrough_active: AtomicBool,
+    pub passthrough_open: AtomicBool,
+    pub pass_has_rect: AtomicBool,
+    pub pass_left: AtomicI32,
+    pub pass_top: AtomicI32,
+    pub pass_right: AtomicI32,
+    pub pass_bottom: AtomicI32,
+    pub passthrough_deadline: Mutex<Option<Instant>>,
+    #[cfg(feature = "simulated-physical")]
+    pub test_cred_hwnd: AtomicIsize,
     pub windows: Mutex<Vec<isize>>,
     pub hook: Mutex<Option<JoinHandle<()>>>,
     pub liveness: Mutex<Option<JoinHandle<()>>>,
@@ -461,6 +499,16 @@ impl Shared {
             failing_closed: AtomicBool::new(false),
             heartbeat_missed: AtomicBool::new(false),
             emergency_ran: AtomicBool::new(false),
+            passthrough_active: AtomicBool::new(false),
+            passthrough_open: AtomicBool::new(false),
+            pass_has_rect: AtomicBool::new(false),
+            pass_left: AtomicI32::new(0),
+            pass_top: AtomicI32::new(0),
+            pass_right: AtomicI32::new(0),
+            pass_bottom: AtomicI32::new(0),
+            passthrough_deadline: Mutex::new(None),
+            #[cfg(feature = "simulated-physical")]
+            test_cred_hwnd: AtomicIsize::new(0),
             windows: Mutex::new(Vec::new()),
             hook: Mutex::new(None),
             liveness: Mutex::new(None),
@@ -578,6 +626,7 @@ fn ui_main(shared: Arc<Shared>, ready: std::sync::mpsc::Sender<Result<Duration, 
         }
         advance_clock(&mut controller, &shared, &mut clock);
         note_controller(&controller, &shared);
+        refresh_passthrough(&shared);
         guard::restore_cursor(&shared);
         if shared.stop.load(Ordering::Acquire) {
             break;
@@ -588,6 +637,10 @@ fn ui_main(shared: Arc<Shared>, ready: std::sync::mpsc::Sender<Result<Duration, 
             Some(PipeCommand::Quit) => service_gone = true,
             Some(PipeCommand::Arm { message, look }) => apply_arm_look(message, look),
             Some(PipeCommand::Methods { pin, password }) => apply_methods(&shared, pin, password),
+            Some(PipeCommand::StartPassthrough { timeout_ms }) => {
+                start_passthrough(&shared, timeout_ms);
+            }
+            Some(PipeCommand::StopPassthrough) => stop_passthrough(&shared),
             Some(PipeCommand::Backoff {
                 ms,
                 password_path,
@@ -1532,6 +1585,7 @@ fn wait_for_arm(shared: &Shared) -> bool {
             }
             Some(PipeCommand::Disarm) => return false,
             Some(PipeCommand::Methods { pin, password }) => apply_methods(shared, pin, password),
+            Some(PipeCommand::StartPassthrough { .. } | PipeCommand::StopPassthrough) => {}
             Some(PipeCommand::Backoff {
                 ms,
                 password_path,
@@ -1576,6 +1630,125 @@ fn apply_simulated_environment(shared: &Shared) {
     #[cfg(not(feature = "simulated-physical"))]
     {
         let _ = shared;
+    }
+}
+
+fn start_passthrough(shared: &Shared, timeout_ms: u64) {
+    let capped = timeout_ms.min(crate::PASSTHROUGH_MAX_MS);
+    *shared
+        .passthrough_deadline
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner()) =
+        Some(Instant::now() + Duration::from_millis(capped));
+    shared.passthrough_active.store(true, Ordering::Release);
+    refresh_passthrough(shared);
+}
+
+fn stop_passthrough(shared: &Shared) {
+    shared.passthrough_active.store(false, Ordering::Release);
+    shared.passthrough_open.store(false, Ordering::Release);
+    shared.pass_has_rect.store(false, Ordering::Release);
+    *shared
+        .passthrough_deadline
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner()) = None;
+    #[cfg(feature = "simulated-physical")]
+    shared.test_cred_hwnd.store(0, Ordering::Release);
+}
+
+fn refresh_passthrough(shared: &Shared) {
+    if !shared.passthrough_active.load(Ordering::Acquire) {
+        shared.passthrough_open.store(false, Ordering::Release);
+        shared.pass_has_rect.store(false, Ordering::Release);
+        return;
+    }
+    let expired = shared
+        .passthrough_deadline
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .is_none_or(|deadline| Instant::now() >= deadline);
+    if expired {
+        stop_passthrough(shared);
+        return;
+    }
+
+    use windows::Win32::Foundation::{CloseHandle, HWND, RECT};
+    use windows::Win32::System::Threading::{
+        OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+        QueryFullProcessImageNameW,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetForegroundWindow, GetWindowRect, GetWindowThreadProcessId,
+    };
+
+    let fg = unsafe { GetForegroundWindow() };
+    if fg.0.is_null() {
+        shared.passthrough_open.store(false, Ordering::Release);
+        shared.pass_has_rect.store(false, Ordering::Release);
+        return;
+    }
+
+    let trusted = {
+        #[cfg(feature = "simulated-physical")]
+        let test_hwnd = shared.test_cred_hwnd.load(Ordering::Acquire);
+        #[cfg(not(feature = "simulated-physical"))]
+        let test_hwnd = 0isize;
+
+        if test_hwnd != 0 {
+            fg == HWND(test_hwnd as *mut std::ffi::c_void)
+        } else {
+            let mut pid = 0u32;
+            unsafe {
+                let _ = GetWindowThreadProcessId(fg, Some(&mut pid));
+            }
+            if pid == 0 {
+                false
+            } else if let Ok(handle) =
+                unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }
+            {
+                let mut buf = [0u16; 512];
+                let mut len = buf.len() as u32;
+                let ok = unsafe {
+                    QueryFullProcessImageNameW(
+                        handle,
+                        PROCESS_NAME_WIN32,
+                        windows::core::PWSTR(buf.as_mut_ptr()),
+                        &mut len,
+                    )
+                }
+                .is_ok();
+                unsafe {
+                    let _ = CloseHandle(handle);
+                }
+                if ok {
+                    let path = String::from_utf16_lossy(&buf[..len as usize]);
+                    let root =
+                        std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_string());
+                    crate::is_trusted_credential_ui_path(&path, &root)
+                } else {
+                    false
+                }
+            } else {
+                false
+            }
+        }
+    };
+
+    if trusted {
+        let mut rect = RECT::default();
+        if unsafe { GetWindowRect(fg, &mut rect) }.is_ok() {
+            shared.pass_left.store(rect.left, Ordering::Release);
+            shared.pass_top.store(rect.top, Ordering::Release);
+            shared.pass_right.store(rect.right, Ordering::Release);
+            shared.pass_bottom.store(rect.bottom, Ordering::Release);
+            shared.pass_has_rect.store(true, Ordering::Release);
+        } else {
+            shared.pass_has_rect.store(false, Ordering::Release);
+        }
+        shared.passthrough_open.store(true, Ordering::Release);
+    } else {
+        shared.passthrough_open.store(false, Ordering::Release);
+        shared.pass_has_rect.store(false, Ordering::Release);
     }
 }
 
@@ -1752,9 +1925,13 @@ fn host_read_loop(mut file: std::fs::File, commands: std::sync::mpsc::Sender<Pip
             }
             Ok(softlock_core::ServiceToHost::Disarm) => Some(PipeCommand::Disarm),
             Ok(softlock_core::ServiceToHost::OsLock) => Some(PipeCommand::OsLock),
-            Ok(softlock_core::ServiceToHost::Methods { pin, password }) => {
+            Ok(softlock_core::ServiceToHost::Methods { pin, password, .. }) => {
                 Some(PipeCommand::Methods { pin, password })
             }
+            Ok(softlock_core::ServiceToHost::StartPassthrough { timeout_ms }) => {
+                Some(PipeCommand::StartPassthrough { timeout_ms })
+            }
+            Ok(softlock_core::ServiceToHost::StopPassthrough) => Some(PipeCommand::StopPassthrough),
             Ok(softlock_core::ServiceToHost::PromptResult {
                 backoff_ms,
                 password_path,

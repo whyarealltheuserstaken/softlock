@@ -949,3 +949,97 @@ fn get_status_reports_service_version_and_last_self_check() {
         other => panic!("expected Status, got {other:?}"),
     }
 }
+
+#[test]
+fn broker_verdict_on_private_pipe_unlocks_and_same_verdict_on_public_pipe_is_rejected() {
+    use softlock_core::{
+        BrokerVerdictKind, HelloAvailability, broker_verdict_frame, decode_broker_frame,
+    };
+
+    let mut authority = fresh();
+    let _host_nonce = lock(&mut authority, LockSource::App);
+    assert!(matches!(authority.state(), LockState::Locked { .. }));
+
+    let broker_nonce = authority
+        .begin_hello_unlock()
+        .expect("broker nonce issued while locked");
+    let frame = broker_verdict_frame(
+        1,
+        BrokerVerdictKind::Verified,
+        HelloAvailability::Available,
+        &broker_nonce,
+    )
+    .expect("broker verdict frame");
+
+    // Sending the exact same verdict frame on the public pipe must be rejected
+    // and must leave the session locked.
+    assert_eq!(
+        authority.handle_public_frame(Role::App, &frame),
+        ResponseKind::Unauthorized
+    );
+    assert!(matches!(authority.state(), LockState::Locked { .. }));
+
+    // A forged nonce on the private broker pipe must also be rejected.
+    let wrong = LaunchNonce::generate().expect("wrong nonce");
+    let forged_frame = broker_verdict_frame(
+        2,
+        BrokerVerdictKind::Verified,
+        HelloAvailability::Available,
+        &wrong,
+    )
+    .expect("forged frame");
+    let forged_msg = decode_broker_frame(&forged_frame).expect("decode forged");
+    assert_eq!(
+        authority.accept_broker(forged_msg),
+        Err(HostFault::ForgedNonce)
+    );
+    assert!(matches!(authority.state(), LockState::Locked { .. }));
+
+    // Delivering the genuine verdict on the private broker pipe unlocks.
+    let genuine = decode_broker_frame(&frame).expect("decode genuine");
+    assert_eq!(authority.accept_broker(genuine), Ok(true));
+    assert_eq!(authority.state(), &LockState::Unlocked);
+
+    // Replaying the consumed nonce must fail.
+    let _host_nonce_2 = lock(&mut authority, LockSource::App);
+    let replay = decode_broker_frame(&frame).expect("decode replay");
+    assert_eq!(authority.accept_broker(replay), Err(HostFault::ForgedNonce));
+    assert!(matches!(authority.state(), LockState::Locked { .. }));
+}
+
+#[test]
+fn broker_not_enrolled_hides_hello_and_never_unlocks() {
+    use softlock_core::{
+        BrokerVerdictKind, HelloAvailability, MethodId, broker_verdict_frame, decode_broker_frame,
+    };
+
+    let mut authority = fresh();
+    let _host_nonce = lock(&mut authority, LockSource::App);
+    assert!(
+        authority
+            .offered_methods()
+            .contains(&MethodId::windows_hello())
+    );
+
+    let broker_nonce = authority.begin_hello_unlock().expect("broker nonce issued");
+    let frame = broker_verdict_frame(
+        3,
+        BrokerVerdictKind::NotEnrolled,
+        HelloAvailability::NotEnrolled,
+        &broker_nonce,
+    )
+    .expect("not enrolled frame");
+    let msg = decode_broker_frame(&frame).expect("decode");
+    assert_eq!(authority.accept_broker(msg), Ok(false));
+    assert!(matches!(authority.state(), LockState::Locked { .. }));
+    assert_eq!(
+        authority.hello_availability(),
+        HelloAvailability::NotEnrolled
+    );
+    assert!(
+        !authority
+            .offered_methods()
+            .contains(&MethodId::windows_hello())
+    );
+    assert!(authority.begin_hello_unlock().is_none());
+}

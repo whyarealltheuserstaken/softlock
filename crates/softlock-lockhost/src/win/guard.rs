@@ -500,18 +500,48 @@ unsafe fn keyboard_event(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
             shared
                 .shift_down
                 .store(down, std::sync::atomic::Ordering::Release);
+            if shared
+                .passthrough_open
+                .load(std::sync::atomic::Ordering::Acquire)
+            {
+                return CallNextHookEx(None, code, wparam, lparam);
+            }
             return LRESULT(1);
         }
         if vk == 0x11 || vk == 0xA2 || vk == 0xA3 {
             shared
                 .ctrl_down
                 .store(down, std::sync::atomic::Ordering::Release);
+            if shared
+                .passthrough_open
+                .load(std::sync::atomic::Ordering::Acquire)
+            {
+                return CallNextHookEx(None, code, wparam, lparam);
+            }
             return LRESULT(1);
         }
         if vk == 0x12 || vk == 0xA4 || vk == 0xA5 {
             shared
                 .alt_down
                 .store(down, std::sync::atomic::Ordering::Release);
+            if shared
+                .passthrough_open
+                .load(std::sync::atomic::Ordering::Acquire)
+            {
+                return CallNextHookEx(None, code, wparam, lparam);
+            }
+            return LRESULT(1);
+        }
+        if shared
+            .passthrough_open
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
+            let shift = shared.shift_down.load(std::sync::atomic::Ordering::Acquire);
+            let ctrl = shared.ctrl_down.load(std::sync::atomic::Ordering::Acquire);
+            let alt = shared.alt_down.load(std::sync::atomic::Ordering::Acquire);
+            if crate::passthrough_allows_key(true, true, false, vk, ctrl, alt, shift) {
+                return CallNextHookEx(None, code, wparam, lparam);
+            }
             return LRESULT(1);
         }
         if vk == 0x14 {
@@ -594,6 +624,26 @@ unsafe fn mouse_event(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
             return forwarded;
         }
         note_physical(shared);
+        if shared
+            .passthrough_open
+            .load(std::sync::atomic::Ordering::Acquire)
+            && shared
+                .pass_has_rect
+                .load(std::sync::atomic::Ordering::Acquire)
+        {
+            let rect = (
+                shared.pass_left.load(std::sync::atomic::Ordering::Acquire),
+                shared.pass_top.load(std::sync::atomic::Ordering::Acquire),
+                shared.pass_right.load(std::sync::atomic::Ordering::Acquire),
+                shared
+                    .pass_bottom
+                    .load(std::sync::atomic::Ordering::Acquire),
+            );
+            if crate::passthrough_allows_mouse(true, true, false, info.pt.x, info.pt.y, Some(rect))
+            {
+                return CallNextHookEx(None, code, wparam, lparam);
+            }
+        }
         // The cursor has already moved by the time this hook runs. Ask the
         // window thread to put it back. The callback itself does not call
         // out to user32.

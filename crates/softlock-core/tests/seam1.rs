@@ -2962,3 +2962,74 @@ fn status_response_carries_optional_service_version_and_last_self_check() {
         "{json}"
     );
 }
+
+#[test]
+fn hello_reported_as_not_enrolled_hides_the_option() {
+    use softlock_core::{HelloAvailability, offered_unlock_methods};
+
+    let configured = vec![
+        "windows_hello".to_string(),
+        "account_password".to_string(),
+        "softlock_pin".to_string(),
+    ];
+
+    let enrolled = offered_unlock_methods(&configured, HelloAvailability::Available, true, true);
+    assert_eq!(
+        enrolled,
+        vec![
+            MethodId::windows_hello(),
+            MethodId::os_password(),
+            MethodId::softlock_pin(),
+        ]
+    );
+
+    let not_enrolled =
+        offered_unlock_methods(&configured, HelloAvailability::NotEnrolled, true, true);
+    assert!(
+        !not_enrolled.contains(&MethodId::windows_hello()),
+        "Windows Hello must be hidden when NotEnrolled: {not_enrolled:?}"
+    );
+    assert_eq!(
+        not_enrolled,
+        vec![MethodId::os_password(), MethodId::softlock_pin()]
+    );
+
+    let unavailable =
+        offered_unlock_methods(&configured, HelloAvailability::Unavailable, false, true);
+    assert_eq!(unavailable, vec![MethodId::os_password()]);
+}
+
+#[test]
+fn broker_verdict_round_trips_on_private_channel_and_fails_public_decode() {
+    use softlock_core::{
+        BrokerToService, BrokerVerdictKind, HelloAvailability, broker_verdict_frame,
+        decode_broker_frame, decode_request_frame,
+    };
+
+    let nonce = LaunchNonce::generate().expect("nonce");
+    let frame = broker_verdict_frame(
+        7,
+        BrokerVerdictKind::Verified,
+        HelloAvailability::Available,
+        &nonce,
+    )
+    .expect("broker verdict frame");
+
+    assert!(
+        decode_request_frame(&frame).is_err(),
+        "BrokerVerdict must never decode on the public pipe"
+    );
+
+    let decoded = decode_broker_frame(&frame).expect("decode private broker verdict");
+    match decoded {
+        BrokerToService::BrokerVerdict {
+            verdict,
+            availability,
+            nonce: got,
+        } => {
+            assert_eq!(verdict, BrokerVerdictKind::Verified);
+            assert_eq!(availability, HelloAvailability::Available);
+            assert!(got.eq_ct(&nonce));
+        }
+    }
+}

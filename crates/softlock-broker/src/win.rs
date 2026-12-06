@@ -1,0 +1,222 @@
+//! Windows Hello consent verifier via `IUserConsentVerifierInterop`.
+//!
+//! Creates a hidden foreground anchor window and explicitly calls
+//! `AllowSetForegroundWindow(ASFW_ANY)` + `SetForegroundWindow` before
+//! requesting verification so `CredentialUIBroker.exe` receives immediate
+//! foreground focus (required for fingerprint sensors on Windows 11, per
+//! Spike #9 findings).
+
+use std::os::windows::io::FromRawHandle;
+use std::time::{Duration, Instant};
+
+use softlock_core::{BrokerVerdictKind, HelloAvailability, PRODUCT_DISPLAY_NAME};
+use windows::Security::Credentials::UI::{
+    UserConsentVerificationResult, UserConsentVerifier, UserConsentVerifierAvailability,
+};
+use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::WinRT::{
+    IUserConsentVerifierInterop, RO_INIT_SINGLETHREADED, RoGetActivationFactory, RoInitialize,
+    RoUninitialize,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    ASFW_ANY, AllowSetForegroundWindow, CreateWindowExW, DefWindowProcW, DestroyWindow,
+    DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, RegisterClassW, SW_SHOW, SetForegroundWindow,
+    ShowWindow, TranslateMessage, WINDOW_EX_STYLE, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
+};
+use windows::core::{HSTRING, PCWSTR, w};
+use windows_future::{AsyncStatus, IAsyncOperation};
+
+use crate::{ConsentOutcome, ConsentVerifier, run_broker_io};
+
+const VERIFY_TIMEOUT: Duration = Duration::from_secs(60);
+
+struct WindowsHelloVerifier;
+
+impl ConsentVerifier for WindowsHelloVerifier {
+    fn verify(&self, reason: &str) -> ConsentOutcome {
+        verify_windows_hello(reason)
+    }
+}
+
+pub fn run_service_broker() -> i32 {
+    let mut read_handle = None;
+    let mut write_handle = None;
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--read" => read_handle = args.next().and_then(|v| v.parse::<usize>().ok()),
+            "--write" => write_handle = args.next().and_then(|v| v.parse::<usize>().ok()),
+            _ => {}
+        }
+    }
+    let (Some(read_handle), Some(write_handle)) = (read_handle, write_handle) else {
+        eprintln!("usage: softlock-broker --service-broker --read HANDLE --write HANDLE");
+        return 2;
+    };
+    let mut read_file =
+        unsafe { std::fs::File::from_raw_handle(read_handle as *mut std::ffi::c_void) };
+    let mut write_file =
+        unsafe { std::fs::File::from_raw_handle(write_handle as *mut std::ffi::c_void) };
+
+    match run_broker_io(&mut read_file, &mut write_file, &WindowsHelloVerifier) {
+        Ok(_) => 0,
+        Err(_) => 1,
+    }
+}
+
+fn verify_windows_hello(reason: &str) -> ConsentOutcome {
+    let initialized = unsafe { RoInitialize(RO_INIT_SINGLETHREADED) }.is_ok();
+    let outcome = verify_inner(reason);
+    if initialized {
+        unsafe { RoUninitialize() };
+    }
+    outcome
+}
+
+fn verify_inner(reason: &str) -> ConsentOutcome {
+    let Ok(avail_op) = UserConsentVerifier::CheckAvailabilityAsync() else {
+        return ConsentOutcome {
+            verdict: BrokerVerdictKind::Unavailable,
+            availability: HelloAvailability::Unavailable,
+        };
+    };
+    let Some(avail) = wait_async(&avail_op, Duration::from_secs(10)) else {
+        return ConsentOutcome {
+            verdict: BrokerVerdictKind::Unavailable,
+            availability: HelloAvailability::Unavailable,
+        };
+    };
+    match avail {
+        UserConsentVerifierAvailability::Available => {}
+        UserConsentVerifierAvailability::DeviceNotPresent
+        | UserConsentVerifierAvailability::NotConfiguredForUser => {
+            return ConsentOutcome {
+                verdict: BrokerVerdictKind::NotEnrolled,
+                availability: HelloAvailability::NotEnrolled,
+            };
+        }
+        _ => {
+            return ConsentOutcome {
+                verdict: BrokerVerdictKind::Unavailable,
+                availability: HelloAvailability::Unavailable,
+            };
+        }
+    }
+
+    let Ok(anchor) = create_anchor_window() else {
+        return ConsentOutcome {
+            verdict: BrokerVerdictKind::Unavailable,
+            availability: HelloAvailability::Available,
+        };
+    };
+    unsafe {
+        let _ = AllowSetForegroundWindow(ASFW_ANY);
+        let _ = ShowWindow(anchor, SW_SHOW);
+        let _ = SetForegroundWindow(anchor);
+    }
+
+    let prompt = if reason.is_empty() {
+        format!("Unlock {PRODUCT_DISPLAY_NAME}")
+    } else {
+        reason.to_string()
+    };
+    let result = request_for_window(anchor, &prompt);
+    unsafe {
+        let _ = DestroyWindow(anchor);
+    }
+
+    match result {
+        Some(UserConsentVerificationResult::Verified) => ConsentOutcome {
+            verdict: BrokerVerdictKind::Verified,
+            availability: HelloAvailability::Available,
+        },
+        Some(UserConsentVerificationResult::Canceled) => ConsentOutcome {
+            verdict: BrokerVerdictKind::Cancelled,
+            availability: HelloAvailability::Available,
+        },
+        Some(UserConsentVerificationResult::DeviceNotPresent)
+        | Some(UserConsentVerificationResult::NotConfiguredForUser) => ConsentOutcome {
+            verdict: BrokerVerdictKind::NotEnrolled,
+            availability: HelloAvailability::NotEnrolled,
+        },
+        _ => ConsentOutcome {
+            verdict: BrokerVerdictKind::Rejected,
+            availability: HelloAvailability::Available,
+        },
+    }
+}
+
+fn request_for_window(hwnd: HWND, message: &str) -> Option<UserConsentVerificationResult> {
+    let class_id = HSTRING::from("Windows.Security.Credentials.UI.UserConsentVerifier");
+    let interop: IUserConsentVerifierInterop = unsafe { RoGetActivationFactory(&class_id) }.ok()?;
+    let text = HSTRING::from(message);
+    let op: IAsyncOperation<UserConsentVerificationResult> =
+        unsafe { interop.RequestVerificationForWindowAsync(hwnd, &text) }.ok()?;
+    wait_async(&op, VERIFY_TIMEOUT)
+}
+
+fn wait_async<T: windows::core::RuntimeType>(
+    op: &IAsyncOperation<T>,
+    timeout: Duration,
+) -> Option<T> {
+    let started = Instant::now();
+    while started.elapsed() < timeout {
+        pump_messages();
+        match op.Status().ok()? {
+            AsyncStatus::Completed => return op.GetResults().ok(),
+            AsyncStatus::Error | AsyncStatus::Canceled => return None,
+            _ => std::thread::sleep(Duration::from_millis(15)),
+        }
+    }
+    let _ = op.Cancel();
+    None
+}
+
+fn pump_messages() {
+    unsafe {
+        let mut msg = MSG::default();
+        while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+}
+
+fn create_anchor_window() -> windows::core::Result<HWND> {
+    let class_name = w!("softlock_broker_anchor");
+    unsafe {
+        let module = GetModuleHandleW(PCWSTR::null())?;
+        let instance = HINSTANCE(module.0);
+        let class = WNDCLASSW {
+            lpfnWndProc: Some(anchor_wnd_proc),
+            hInstance: instance,
+            lpszClassName: class_name,
+            ..WNDCLASSW::default()
+        };
+        let _ = RegisterClassW(&class);
+        CreateWindowExW(
+            WINDOW_EX_STYLE(WS_EX_TOOLWINDOW.0),
+            class_name,
+            w!(""),
+            WS_POPUP,
+            0,
+            0,
+            1,
+            1,
+            None,
+            None,
+            Some(instance),
+            None,
+        )
+    }
+}
+
+unsafe extern "system" fn anchor_wnd_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+}
