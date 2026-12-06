@@ -98,6 +98,13 @@ jobs:
           $ErrorActionPreference = 'Stop'
           cargo test --locked -p softlock-seam3 --test msi_install -- --test-threads=1 --nocapture
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Upload release MSI artifact
+        if: matrix.image == 'windows-2025'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: softlock-release-msi
+          path: target/msi/release.msi
+          retention-days: 14
       - name: Upload MSI test logs on failure
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
