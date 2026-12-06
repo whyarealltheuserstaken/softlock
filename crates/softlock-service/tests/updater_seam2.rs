@@ -113,7 +113,10 @@ impl LocalHttpServer {
             while !stop_flag.load(Ordering::Acquire) {
                 match listener.accept() {
                     Ok((mut stream, _)) => {
+                        // BSD/macOS accepted sockets inherit O_NONBLOCK from the listener.
+                        let _ = stream.set_nonblocking(false);
                         let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                        let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
                         let mut reader = BufReader::new(&stream);
                         let mut request_line = String::new();
                         if reader.read_line(&mut request_line).is_ok() {
