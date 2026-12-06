@@ -1043,3 +1043,60 @@ fn broker_not_enrolled_hides_hello_and_never_unlocks() {
     );
     assert!(authority.begin_hello_unlock().is_none());
 }
+
+#[test]
+fn remote_pass_schema_accepts_types_and_service_refuses_to_enable_in_v1() {
+    let mut authority = fresh();
+
+    // The settings schema accepts the remote_pass types (enabled + policy).
+    let valid_disabled =
+        "schema_version = 1\n\n[remote_pass]\nenabled = false\npolicy = \"hide_desktop\"\n";
+    assert_eq!(
+        authority.handle_public(
+            Role::App,
+            RequestKind::ValidateConfig {
+                toml: valid_disabled.to_string(),
+            },
+        ),
+        ResponseKind::Valid
+    );
+    let valid_pass_through =
+        "schema_version = 1\n\n[remote_pass]\nenabled = true\npolicy = \"pass_through\"\n";
+    assert_eq!(
+        authority.handle_public(
+            Role::App,
+            RequestKind::ValidateConfig {
+                toml: valid_pass_through.to_string(),
+            },
+        ),
+        ResponseKind::Valid
+    );
+
+    // PutConfig refuses to enable remote_pass in v1 and keeps the previous config.
+    let before = authority.handle_public(Role::App, RequestKind::GetConfig);
+    let ResponseKind::Config {
+        toml: before_toml,
+        revision,
+    } = before
+    else {
+        panic!("expected GetConfig");
+    };
+    let put = authority.handle_public(
+        Role::App,
+        RequestKind::PutConfig {
+            toml: valid_pass_through.to_string(),
+            base_revision: revision,
+        },
+    );
+    assert!(
+        matches!(put, ResponseKind::Invalid { .. }),
+        "v1 must refuse to enable remote_pass: {put:?}"
+    );
+    assert_eq!(
+        authority.handle_public(Role::App, RequestKind::GetConfig),
+        ResponseKind::Config {
+            toml: before_toml,
+            revision,
+        }
+    );
+}

@@ -229,6 +229,12 @@ pub trait SessionControl {
     fn console_session(&self) -> SessionId;
     fn os_lock(&mut self, session: SessionId) -> Result<(), OsLockError>;
     fn session_events(&self) -> Receiver<SessionEvent>;
+
+    /// Remote-display detection hook (v1 framework). Always returns `false`
+    /// in v1 production builds; tests may report a fake connected remote session.
+    fn remote_session_connected(&self) -> bool {
+        false
+    }
 }
 
 pub trait Hardening {

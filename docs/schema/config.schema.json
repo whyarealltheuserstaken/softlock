@@ -68,6 +68,17 @@
         }
       ]
     },
+    "remote_pass": {
+      "default": {
+        "enabled": false,
+        "policy": "hide_desktop"
+      },
+      "allOf": [
+        {
+          "$ref": "#/definitions/RemotePassSection"
+        }
+      ]
+    },
     "schema_version": {
       "default": 1,
       "type": "integer",
@@ -279,6 +290,43 @@
         "do_nothing",
         "default"
       ]
+    },
+    "RemotePassPolicy": {
+      "description": "Remote-display pass policy (v1 framework only; not enabled as a v1 feature).",
+      "oneOf": [
+        {
+          "description": "Default: a remote viewer does not see the real desktop.",
+          "type": "string",
+          "enum": [
+            "hide_desktop"
+          ]
+        },
+        {
+          "description": "Reserved for v1.x/v2: pass the remote view through after remote auth.",
+          "type": "string",
+          "enum": [
+            "pass_through"
+          ]
+        }
+      ]
+    },
+    "RemotePassSection": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "default": false,
+          "type": "boolean"
+        },
+        "policy": {
+          "default": "hide_desktop",
+          "allOf": [
+            {
+              "$ref": "#/definitions/RemotePassPolicy"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
     },
     "ScreenDisplay": {
       "type": "string",

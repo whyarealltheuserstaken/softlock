@@ -3033,3 +3033,76 @@ fn broker_verdict_round_trips_on_private_channel_and_fails_public_decode() {
         }
     }
 }
+
+#[test]
+fn remote_session_hook_reports_fake_session_and_policy_defaults_to_hide_desktop_disabled() {
+    use softlock_core::{RemotePassPolicy, RemotePassSection, UserConfig};
+
+    let defaults = UserConfig::default();
+    assert_eq!(defaults.remote_pass, RemotePassSection::default());
+    assert!(!defaults.remote_pass.enabled);
+    assert_eq!(defaults.remote_pass.policy, RemotePassPolicy::HideDesktop);
+
+    let mut platform = FakePlatform::new();
+    platform.set_remote_session_connected(true);
+    let controller = started(platform);
+    assert!(controller.remote_session_connected());
+    assert!(!controller.remote_pass_enabled());
+    assert_eq!(
+        controller.remote_pass_policy(),
+        RemotePassPolicy::HideDesktop
+    );
+
+    let mut event_controller = started(FakePlatform::new());
+    assert!(!event_controller.remote_session_connected());
+    event_controller.handle(Event::RemoteSessionChanged { connected: true });
+    assert!(event_controller.remote_session_connected());
+    assert!(!event_controller.remote_pass_enabled());
+}
+
+#[test]
+fn fake_remote_session_host_crash_or_failed_os_lock_never_ends_unlocked() {
+    // Case 1: Fake connected remote session + killed lock host -> OS lock succeeds -> OsLocked (not Unlocked).
+    let mut platform_ok = FakePlatform::new();
+    platform_ok.set_remote_session_connected(true);
+    let mut controller_ok = started(platform_ok);
+    controller_ok.handle(Event::LockRequested {
+        source: LockSource::App,
+    });
+    assert!(matches!(controller_ok.state(), LockState::Locked { .. }));
+    controller_ok.handle(Event::HostExited);
+    assert!(matches!(
+        controller_ok.state(),
+        LockState::OsLocked {
+            after_fail: Some(FailReason::HostExited)
+        }
+    ));
+    assert!(!controller_ok.returned_to_unlocked());
+
+    // Case 2: Fake connected remote session + killed lock host + both OS-lock attempts failing -> FailingClosed (never Unlocked).
+    let mut platform_fail = FakePlatform::new();
+    platform_fail.set_remote_session_connected(true);
+    platform_fail.fail_os_lock(true);
+    let mut controller_fail = started(platform_fail);
+    controller_fail.handle(Event::LockRequested {
+        source: LockSource::App,
+    });
+    assert!(matches!(controller_fail.state(), LockState::Locked { .. }));
+    controller_fail.handle(Event::HostExited);
+    assert!(matches!(
+        controller_fail.state(),
+        LockState::FailingClosed {
+            reason: FailReason::HostExited
+        }
+    ));
+    assert!(controller_fail.recovery_due());
+    assert!(!controller_fail.returned_to_unlocked());
+
+    // Even a second failed OS-lock attempt keeps FailingClosed and never unlocks.
+    controller_fail.handle(Event::GuardDown);
+    assert!(matches!(
+        controller_fail.state(),
+        LockState::FailingClosed { .. }
+    ));
+    assert!(!controller_fail.returned_to_unlocked());
+}
