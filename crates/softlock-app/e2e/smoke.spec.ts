@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import { expect, test, type Browser } from "@playwright/test";
 import devServer from "../dev-server.json" with { type: "json" };
 import platform from "../src/strings/platform.json" with { type: "json" };
@@ -166,6 +168,39 @@ test("declining a locked file edit keeps the previous hotkey", async ({ page }) 
   await expect(page.locator("main")).toHaveAttribute("data-config-offer", "none");
   await expect(page.locator("main")).toHaveAttribute("data-config-hotkey", "Ctrl+Alt+Shift+L");
 });
+
+test("about the background service page matches the installer transparency RTF", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const about = page.getByTestId("about-service");
+  await expect(about).toBeVisible();
+  const rendered = normalizeText(await about.innerText());
+
+  const rtfPath = path.resolve(
+    import.meta.dirname,
+    "../../../installer/windows/service-transparency.rtf",
+  );
+  const rtf = fs.readFileSync(rtfPath, "utf8");
+  const installerText = normalizeText(rtfToPlainText(rtf));
+
+  expect(rendered).toBe(installerText);
+});
+
+function rtfToPlainText(rtf: string): string {
+  return rtf
+    .replace(/\{\\fonttbl[^}]*\{[^}]*\}[^}]*\}/g, "")
+    .replace(/\\par\b\s?/g, "\n")
+    .replace(/\\u(-?\d+)\?/g, (_, code) => String.fromCharCode(Number(code)))
+    .replace(/\\([\\{}])/g, "$1")
+    .replace(/\\[a-z]+-?\d* ?/g, "")
+    .replace(/[{}]/g, "")
+    .replace(/^- /gm, "");
+}
+
+function normalizeText(text: string): string {
+  return text.replace(/\s+/g, " ").trim();
+}
 
 async function expectUnsupported(browser: Browser) {
   const context = await browser.newContext({ baseURL: origin });

@@ -332,6 +332,26 @@ pub enum RepairAction {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UninstallAction {
+    Allow,
+    Refuse,
+}
+
+/// Uninstall is refused whenever the running service reports any non-Unlocked
+/// state, or when a persisted journal still says locked or OS-held.
+pub fn uninstall_action(running: Option<ProductState>, journal_locked: bool) -> UninstallAction {
+    if let Some(state) = running
+        && state != ProductState::Unlocked
+    {
+        return UninstallAction::Refuse;
+    }
+    if journal_locked {
+        return UninstallAction::Refuse;
+    }
+    UninstallAction::Allow
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DirOwner {
     System,
     Administrators,

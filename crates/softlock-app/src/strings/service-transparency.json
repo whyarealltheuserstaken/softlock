@@ -1,0 +1,48 @@
+{
+  "title": "About the background service",
+  "intro": "{serviceDisplayName} is a small background service that runs as LocalSystem so {productName} can lock the screen, block physical input, and keep your software running safely.",
+  "failClosed": "If {productName} fails while locked, it switches to the real Windows lock, and your agents will pause until you sign in.",
+  "sections": [
+    {
+      "id": "what-it-is",
+      "heading": "What the background service does",
+      "body": "{serviceDisplayName} owns the lock state, starts the lock screen in your desktop session, watches its health, and restores every Windows setting when you unlock or after a crash or power loss.",
+      "items": []
+    },
+    {
+      "id": "why-admin",
+      "heading": "Why it needs administrator rights",
+      "body": "A normal app cannot block physical input headed to elevated windows or change Windows lockdown policies. Running the guard as LocalSystem closes those loopholes and lets the service recover your settings automatically at the next startup.",
+      "items": []
+    },
+    {
+      "id": "changes-while-locked",
+      "heading": "What it changes while locked",
+      "body": "Before changing any Windows setting, {serviceDisplayName} records the original value in a crash-safe journal and restores it exactly on unlock or recovery:",
+      "items": [
+        "Ctrl+Alt+Del options: hides Task Manager, Lock, Change password, Sign out, Switch user, and Shut down while locked.",
+        "User Account Control: requires administrator credentials on the secure desktop and denies standard-user elevation prompts while locked.",
+        "Input loopholes: blocks physical keyboard and mouse input, and can disable touch, pen, game controllers, and accessibility input tools while locked.",
+        "Display and notifications: covers every monitor with a capture-excluded lock screen and suppresses toast banners while locked.",
+        "Power and safety: keeps the computer awake within your battery and heat limits, ignores power-button taps while locked, and can pause apps you chose."
+      ]
+    },
+    {
+      "id": "never-does",
+      "heading": "What it never does",
+      "body": "{serviceDisplayName} stays local and minimal:",
+      "items": [
+        "No network connections except optional update checks, which you can turn off.",
+        "No telemetry, analytics, or crash uploads.",
+        "No reading, indexing, or copying your personal files.",
+        "No unlock command on its public interface: nothing outside the lock screen can unlock your computer."
+      ]
+    },
+    {
+      "id": "how-to-remove",
+      "heading": "How to remove it",
+      "body": "Uninstall {productName} normally from Windows Settings -> Apps. Uninstall is refused while the computer is locked. While unlocked, uninstall reverts every journal, stops and removes {serviceDisplayName}, and removes all installed files, startup entries, and recovery tasks. An administrator can also run \"Repair {productName} settings\" from the Start menu after an unexpected shutdown.",
+      "items": []
+    }
+  ]
+}

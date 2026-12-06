@@ -671,6 +671,105 @@ pub fn repair_main() -> i32 {
     }
 }
 
+/// MSI uninstall guard (runs before `StopServices`). Refuses while the product
+/// reports any non-Unlocked state or while a durable journal still says locked
+/// or OS-held; otherwise reverts any leftover journal entries.
+/// Immediate MSI pre-check scheduled before `InstallValidate` so Windows
+/// Restart Manager never shuts down the running Lock Host while locked.
+/// Runs before elevation, so journal verification stays in
+/// [`prepare_uninstall_main`] (deferred LocalSystem before `StopServices`).
+pub fn guard_uninstall_locked_main() -> i32 {
+    let running = crate::windows::running_product_state();
+    if softlock_core::uninstall_action(running, false) == softlock_core::UninstallAction::Refuse {
+        crate::audit("uninstall", &[("result", "refused"), ("reason", "locked")]);
+        eprintln!("uninstall refused while {PRODUCT_DISPLAY_NAME} is locked");
+        return 2;
+    }
+    0
+}
+
+pub fn prepare_uninstall_main() -> i32 {
+    let running = crate::windows::running_product_state();
+    let journal_locked = match load_journal() {
+        Ok(None) => false,
+        Ok(Some(text)) => match parse_document(text.as_bytes()) {
+            Ok(doc) => doc.says_locked() || doc.os_confirmed,
+            Err(_) => {
+                crate::audit(
+                    "uninstall",
+                    &[("result", "refused"), ("reason", "malformed-journal")],
+                );
+                eprintln!(
+                    "uninstall refused: {PRODUCT_DISPLAY_NAME} journal could not be verified"
+                );
+                return 2;
+            }
+        },
+        Err(_) => {
+            crate::audit(
+                "uninstall",
+                &[("result", "refused"), ("reason", "unreadable-journal")],
+            );
+            eprintln!("uninstall refused: {PRODUCT_DISPLAY_NAME} journal could not be read");
+            return 2;
+        }
+    };
+    if softlock_core::uninstall_action(running, journal_locked)
+        == softlock_core::UninstallAction::Refuse
+    {
+        crate::audit("uninstall", &[("result", "refused"), ("reason", "locked")]);
+        eprintln!("uninstall refused while {PRODUCT_DISPLAY_NAME} is locked");
+        return 2;
+    }
+    if let Ok(mut engine) = SettingsEngine::open()
+        && let Err(reason) = engine.repair_leftover()
+    {
+        crate::audit("uninstall", &[("result", "failed"), ("reason", reason)]);
+        eprintln!("uninstall revert failed: {reason}");
+        return 1;
+    }
+    0
+}
+
+/// MSI deferred cleanup (runs as LocalSystem after `DeleteServices` and before
+/// `RemoveFiles`). Removes the sign-in recovery scheduled task, the Start Menu
+/// repair script, and the LocalSystem service data directory so uninstall
+/// leaves nothing behind.
+pub fn cleanup_uninstall_main() -> i32 {
+    let task = format!("{SERVICE_NAME}-restore");
+    let mut delete_task = Command::new(r"C:\Windows\System32\schtasks.exe");
+    delete_task.args(["/Delete", "/TN", &task, "/F"]);
+    let _ = command_status(&mut delete_task);
+
+    let programs = PathBuf::from(r"C:\ProgramData\Microsoft\Windows\Start Menu\Programs");
+    if menu_directory_is_plain(&programs) {
+        let script = programs.join(format!("{}.cmd", repair_entry_name()));
+        if script.exists() && matches!(crate::secrets::is_reparse_point(&script), Ok(false)) {
+            let _ = std::fs::remove_file(&script);
+        }
+    }
+
+    let data_dir = crate::service_data_directory();
+    if data_dir.exists() && matches!(crate::secrets::is_reparse_point(&data_dir), Ok(false)) {
+        let _ = std::fs::remove_dir_all(&data_dir);
+    }
+
+    if let Ok(config_path) = crate::taskmgr::owner_config_file()
+        && let Some(config_dir) = config_path.parent()
+        && config_dir.exists()
+        && matches!(crate::secrets::is_reparse_point(config_dir), Ok(false))
+    {
+        for name in [softlock_core::CONFIG_FILE_NAME, "config-errors.txt"] {
+            let file = config_dir.join(name);
+            if file.exists() && matches!(crate::secrets::is_reparse_point(&file), Ok(false)) {
+                let _ = std::fs::remove_file(&file);
+            }
+        }
+        let _ = std::fs::remove_dir(config_dir);
+    }
+    0
+}
+
 pub fn register_sign_in_recovery() {
     let Ok(exe) = std::env::current_exe() else {
         crate::audit("settings", &[("result", "failed"), ("reason", "exe")]);

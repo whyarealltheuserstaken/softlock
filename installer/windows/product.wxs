@@ -1,0 +1,127 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui"
+     xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
+
+  <Package
+    Name="$(var.ProductDisplayName)"
+    Manufacturer="$(var.ProductDisplayName)"
+    Version="$(var.ProductVersion)"
+    UpgradeCode="6B3F0E9A-4C6D-4B8E-9A2D-8F1E3C5A7B91"
+    Scope="perMachine"
+    InstallerVersion="500">
+
+    <MajorUpgrade DowngradeErrorMessage="A newer version of [ProductName] is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <!-- Plain-language service transparency page shared with the App's About page. -->
+    <WixVariable Id="WixUILicenseRtf" Value="$(var.TransparencyRtf)" />
+    <ui:WixUI Id="WixUI_Minimal" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="$(var.ProductDisplayName)" />
+    </StandardDirectory>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="ApplicationProgramsFolder" Name="$(var.ProductDisplayName)" />
+    </StandardDirectory>
+
+    <ComponentGroup Id="ProductComponents" Directory="INSTALLFOLDER">
+      <Component Id="ServiceComponent" Guid="2A9E4C1B-7D3F-4E5A-8B6C-1D2E3F4A5B6C">
+        <File Id="ServiceExe" Source="$(var.BinDir)\softlock-service.exe" KeyPath="yes" />
+        <!-- Omitting Account runs the service as LocalSystem in Windows Installer. -->
+        <ServiceInstall
+          Id="AgentServiceInstall"
+          Name="$(var.ServiceName)"
+          DisplayName="$(var.ServiceDisplayName)"
+          Description="Background service for $(var.ProductDisplayName)."
+          Arguments="--scm"
+          Type="ownProcess"
+          Start="auto"
+          ErrorControl="normal"
+          Vital="yes">
+          <util:ServiceConfig
+            FirstFailureActionType="restart"
+            SecondFailureActionType="restart"
+            ThirdFailureActionType="restart"
+            RestartServiceDelayInSeconds="1"
+            ResetPeriodInDays="1" />
+        </ServiceInstall>
+        <ServiceControl
+          Id="AgentServiceControl"
+          Name="$(var.ServiceName)"
+          Start="install"
+          Stop="both"
+          Remove="uninstall"
+          Wait="yes" />
+      </Component>
+
+      <Component Id="LockHostComponent" Guid="4C1D2E3F-8A9B-4C5D-9E6F-2B3C4D5E6F70">
+        <File Id="LockHostExe" Source="$(var.BinDir)\softlock-lockhost.exe" KeyPath="yes" />
+      </Component>
+
+      <Component Id="AppComponent" Guid="6E3F4A5B-0C1D-4E7F-B081-4D5E6F708192">
+        <File Id="AppExe" Source="$(var.BinDir)\softlock-app.exe" KeyPath="yes" />
+        <RegistryValue
+          Root="HKLM"
+          Key="SOFTWARE\Microsoft\Windows\CurrentVersion\Run"
+          Name="$(var.ProductDisplayName)"
+          Type="string"
+          Value="&quot;[INSTALLFOLDER]softlock-app.exe&quot;" />
+      </Component>
+    </ComponentGroup>
+
+    <Component Id="ApplicationShortcut" Directory="ApplicationProgramsFolder" Guid="7F4A5B6C-1D2E-4F80-C192-5E6F708192A3">
+      <Shortcut
+        Id="ApplicationStartMenuShortcut"
+        Name="$(var.ProductDisplayName)"
+        Description="$(var.ProductDisplayName)"
+        Target="[INSTALLFOLDER]softlock-app.exe"
+        WorkingDirectory="INSTALLFOLDER" />
+      <RemoveFolder Id="CleanUpShortCut" Directory="ApplicationProgramsFolder" On="uninstall" />
+      <RegistryValue
+        Root="HKLM"
+        Key="Software\$(var.ServiceName)\Installer"
+        Name="installed"
+        Type="integer"
+        Value="1"
+        KeyPath="yes" />
+    </Component>
+
+    <!-- Refuse uninstall BEFORE InstallValidate so Windows Restart Manager never touches the running Lock Host while locked. -->
+    <CustomAction
+      Id="GuardUninstallLocked"
+      FileRef="ServiceExe"
+      ExeCommand="--guard-uninstall-locked"
+      Execute="immediate"
+      Return="check" />
+
+    <!-- Refuse uninstall while locked (including journal check as LocalSystem) and revert leftover journals before stopping the service. -->
+    <CustomAction
+      Id="PrepareUninstall"
+      FileRef="ServiceExe"
+      ExeCommand="--prepare-uninstall"
+      Execute="deferred"
+      Impersonate="no"
+      Return="check" />
+
+    <!-- Remove the sign-in recovery task, Start Menu repair script, and service data dir after service removal. -->
+    <CustomAction
+      Id="CleanupUninstall"
+      FileRef="ServiceExe"
+      ExeCommand="--cleanup-uninstall"
+      Execute="deferred"
+      Impersonate="no"
+      Return="ignore" />
+
+    <InstallExecuteSequence>
+      <Custom Action="GuardUninstallLocked" Before="InstallValidate" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+      <Custom Action="PrepareUninstall" Before="StopServices" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+      <Custom Action="CleanupUninstall" Before="RemoveFiles" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+    </InstallExecuteSequence>
+
+    <Feature Id="MainFeature" Title="$(var.ProductDisplayName)" Level="1">
+      <ComponentGroupRef Id="ProductComponents" />
+      <ComponentRef Id="ApplicationShortcut" />
+    </Feature>
+  </Package>
+</Wix>

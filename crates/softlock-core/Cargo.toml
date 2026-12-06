@@ -82,3 +82,6 @@ name = "macos_x86_slice"
 
 [[test]]
 name = "linux_hardware_suite"
+
+[[test]]
+name = "transparency"

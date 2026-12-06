@@ -1,0 +1,30 @@
+{\rtf1\ansi\ansicpg1252\deff0{\fonttbl{\f0\fswiss Segoe UI;}}
+\viewkind4\uc1\pard\f0\fs20
+{\b\fs24 About the background service}\par\par
+SoftLock Agent is a small background service that runs as LocalSystem so SoftLock can lock the screen, block physical input, and keep your software running safely.\par\par
+{\b If SoftLock fails while locked, it switches to the real Windows lock, and your agents will pause until you sign in.}\par
+\par
+{\b\fs22 What the background service does}\par
+SoftLock Agent owns the lock state, starts the lock screen in your desktop session, watches its health, and restores every Windows setting when you unlock or after a crash or power loss.\par
+\par
+{\b\fs22 Why it needs administrator rights}\par
+A normal app cannot block physical input headed to elevated windows or change Windows lockdown policies. Running the guard as LocalSystem closes those loopholes and lets the service recover your settings automatically at the next startup.\par
+\par
+{\b\fs22 What it changes while locked}\par
+Before changing any Windows setting, SoftLock Agent records the original value in a crash-safe journal and restores it exactly on unlock or recovery:\par
+- Ctrl+Alt+Del options: hides Task Manager, Lock, Change password, Sign out, Switch user, and Shut down while locked.\par
+- User Account Control: requires administrator credentials on the secure desktop and denies standard-user elevation prompts while locked.\par
+- Input loopholes: blocks physical keyboard and mouse input, and can disable touch, pen, game controllers, and accessibility input tools while locked.\par
+- Display and notifications: covers every monitor with a capture-excluded lock screen and suppresses toast banners while locked.\par
+- Power and safety: keeps the computer awake within your battery and heat limits, ignores power-button taps while locked, and can pause apps you chose.\par
+\par
+{\b\fs22 What it never does}\par
+SoftLock Agent stays local and minimal:\par
+- No network connections except optional update checks, which you can turn off.\par
+- No telemetry, analytics, or crash uploads.\par
+- No reading, indexing, or copying your personal files.\par
+- No unlock command on its public interface: nothing outside the lock screen can unlock your computer.\par
+\par
+{\b\fs22 How to remove it}\par
+Uninstall SoftLock normally from Windows Settings -> Apps. Uninstall is refused while the computer is locked. While unlocked, uninstall reverts every journal, stops and removes SoftLock Agent, and removes all installed files, startup entries, and recovery tasks. An administrator can also run "Repair SoftLock settings" from the Start menu after an unexpected shutdown.\par
+}
