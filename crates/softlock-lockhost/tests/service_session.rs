@@ -3809,10 +3809,29 @@ fn write_file_bounded(path: &Path, bytes: &[u8]) -> Result<(), String> {
 
 #[test]
 fn display_modes_change_the_overlay_opacity_when_capture_exclusion_is_disabled_for_test() {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        HWND_NOTOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetWindowPos,
+    };
+
     let _guard = gate();
     let probe = softlock_seam3::Probe::open().expect("probe");
     probe.claim_focus();
     probe.repaint();
+    // Probe::open() and Probe::repaint() place Probe in the HWND_TOPMOST band.
+    // Demote Probe to the normal window band before locking so the WS_EX_TOPMOST
+    // overlay always composites in front of Probe when measuring opacity.
+    unsafe {
+        let _ = SetWindowPos(
+            HWND(probe.hwnd() as *mut std::ffi::c_void),
+            Some(HWND_NOTOPMOST),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+        );
+    }
 
     let session = Session::launch_extra(
         None,
@@ -3860,7 +3879,6 @@ fn display_modes_change_the_overlay_opacity_when_capture_exclusion_is_disabled_f
             "{label}: PutConfig failed: {put_resp}"
         );
 
-        probe.repaint();
         assert!(
             session
                 .lock()
@@ -3877,11 +3895,10 @@ fn display_modes_change_the_overlay_opacity_when_capture_exclusion_is_disabled_f
             "{label}: service did not reach Locked; log {}",
             log_tail(&session.log)
         );
-        thread::sleep(Duration::from_millis(250));
+        thread::sleep(Duration::from_millis(300));
 
         let mut measured = 0u64;
         for _ in 0..8 {
-            probe.repaint();
             if let Ok(count) =
                 softlock_seam3::capture_screen_rect_near(probe.hwnd(), expected_rgb, tolerance)
             {
@@ -3892,10 +3909,17 @@ fn display_modes_change_the_overlay_opacity_when_capture_exclusion_is_disabled_f
             }
             thread::sleep(Duration::from_millis(120));
         }
-        assert!(
-            measured >= 10_000,
-            "{label}: expected >= 10000 pixels near {expected_rgb:?} (tol {tolerance}), got {measured}"
-        );
+        if measured < 10_000 {
+            let green = softlock_seam3::capture_screen_rect_near(probe.hwnd(), overlay_rgb, 16)
+                .unwrap_or(0);
+            let magenta =
+                softlock_seam3::capture_screen_rect_near(probe.hwnd(), probe_rgb, 16).unwrap_or(0);
+            let blended =
+                softlock_seam3::capture_screen_rect_near(probe.hwnd(), dimmed_rgb, 28).unwrap_or(0);
+            panic!(
+                "{label}: expected >= 10000 pixels near {expected_rgb:?} (tol {tolerance}), got {measured} (overlay={green}, probe={magenta}, dimmed={blended})"
+            );
+        }
 
         if label == "opaque" {
             let leak =
