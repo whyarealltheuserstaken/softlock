@@ -22,6 +22,8 @@ pub struct Config {
     document: String,
     hotkey: String,
     message: String,
+    update_channel: UpdateChannel,
+    update_auto_check: bool,
 }
 
 impl Config {
@@ -45,6 +47,14 @@ impl Config {
         &self.message
     }
 
+    pub fn update_channel(&self) -> UpdateChannel {
+        self.update_channel
+    }
+
+    pub fn update_auto_check(&self) -> bool {
+        self.update_auto_check
+    }
+
     pub fn parse(toml: &str) -> Result<Self, Vec<String>> {
         if toml.trim().is_empty() {
             return Err(vec!["empty config".to_string()]);
@@ -66,6 +76,8 @@ impl Config {
             schema_version: u64::from(document.schema_version),
             hotkey: document.lock.hotkey.clone(),
             message: document.lock.message.clone(),
+            update_channel: document.updates.channel,
+            update_auto_check: document.updates.auto_check,
             document: toml.to_string(),
         })
     }
@@ -104,6 +116,14 @@ impl ConfigStore {
 
     pub fn message(&self) -> &str {
         self.config.message()
+    }
+
+    pub fn update_channel(&self) -> UpdateChannel {
+        self.config.update_channel()
+    }
+
+    pub fn update_auto_check(&self) -> bool {
+        self.config.update_auto_check()
     }
 
     /// The file already on disk when the service starts is revision 1.

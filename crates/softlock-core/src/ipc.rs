@@ -47,7 +47,21 @@ pub enum RequestKind {
     CheckUpdate,
     InstallUpdate {
         version: String,
+        #[serde(default, skip_serializing_if = "is_false")]
+        confirm_downgrade: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        manifest_json: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        manifest_sig: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        artifact_path: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        artifact_sig: Option<String>,
     },
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

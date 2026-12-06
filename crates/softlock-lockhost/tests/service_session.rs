@@ -2467,6 +2467,135 @@ fn app_subscribe_shows_locked_then_unlocked_after_the_pin() {
 }
 
 #[test]
+fn with_auto_check_off_a_full_lock_unlock_cycle_makes_no_outbound_connection() {
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicBool;
+
+    let _guard = gate();
+    let session = Session::start(None, true);
+    let probe = Probe::open().expect("probe");
+    probe.claim_focus();
+
+    // Turn auto_check off via PutConfig so no update check runs.
+    let initial_cfg = softlock_core::Config::initial().document().to_string();
+    let no_auto = initial_cfg.replace("auto_check = true", "auto_check = false");
+    let put_req = softlock_core::message_json(
+        101,
+        &softlock_core::RequestKind::PutConfig {
+            toml: no_auto,
+            base_revision: 1,
+        },
+    )
+    .expect("put config json");
+    let applied = session.transact(&put_req).expect("apply auto_check=false");
+    assert!(applied.contains("Applied"), "PutConfig failed: {applied}");
+
+    let stored = session.set_pin().expect("set pin");
+    assert!(stored.contains("Ok"), "pin was not stored: {stored}");
+
+    let status_path = session.pin_dir.join("no-net-status.txt");
+    let owner_child = spawn_owner(&session, &status_path);
+    let owner_pid = owner_child.id();
+    let _owner = KillChild(Some(owner_child));
+    let service_pid = session.child.id();
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_flag = Arc::clone(&stop);
+    let observed = Arc::new(Mutex::new(Vec::<String>::new()));
+    let observed_bg = Arc::clone(&observed);
+    let monitor = thread::spawn(move || {
+        while !stop_flag.load(Ordering::Acquire) {
+            let mut pids = vec![service_pid, owner_pid];
+            pids.extend(lock_host_pids());
+            let conns = softlock_seam3::outbound_connections_for_pids(&pids);
+            if !conns.is_empty() {
+                let mut log = observed_bg.lock().unwrap();
+                for conn in conns {
+                    if !log.contains(&conn) {
+                        log.push(conn);
+                    }
+                }
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+    });
+
+    assert!(
+        wait_for(Duration::from_secs(20), || {
+            status_file(&status_path).contains("service=running")
+        }),
+        "the app did not subscribe: {}",
+        status_file(&status_path)
+    );
+    let before = status_seq(&status_file(&status_path));
+    let locked = session.lock().expect("lock");
+    assert!(
+        locked.contains("Accepted"),
+        "lock was not accepted: {locked}"
+    );
+    assert!(
+        wait_for(Duration::from_secs(15), || {
+            let text = status_file(&status_path);
+            status_seq(&text) > before && text.contains("state=Locked")
+        }),
+        "subscribe did not show the lock: {}",
+        status_file(&status_path)
+    );
+    let before_unlock = status_seq(&status_file(&status_path));
+    type_pin(session.extra);
+    assert!(
+        wait_for(Duration::from_secs(30), || {
+            let text = status_file(&status_path);
+            status_seq(&text) > before_unlock && text.contains("state=Unlocked")
+        }),
+        "the pin did not return the app to unlocked: {}",
+        status_file(&status_path)
+    );
+
+    stop.store(true, Ordering::Release);
+    let _ = monitor.join();
+    let connections = observed.lock().unwrap().clone();
+    assert!(
+        connections.is_empty(),
+        "outbound network connections observed with auto_check off: {connections:?}"
+    );
+}
+
+fn lock_host_pids() -> Vec<u32> {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+        TH32CS_SNAPPROCESS,
+    };
+
+    let Ok(snap) = (unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }) else {
+        return Vec::new();
+    };
+    let mut entry = PROCESSENTRY32W {
+        dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+        ..Default::default()
+    };
+    let mut pids = Vec::new();
+    let mut ok = unsafe { Process32FirstW(snap, &mut entry).is_ok() };
+    while ok {
+        let len = entry
+            .szExeFile
+            .iter()
+            .position(|&c| c == 0)
+            .unwrap_or(entry.szExeFile.len());
+        let name = String::from_utf16_lossy(&entry.szExeFile[..len]);
+        if name.eq_ignore_ascii_case("softlock-lockhost.exe") {
+            pids.push(entry.th32ProcessID);
+        }
+        ok = unsafe { Process32NextW(snap, &mut entry).is_ok() };
+    }
+    unsafe {
+        let _ = CloseHandle(snap);
+    }
+    pids
+}
+
+#[test]
 fn app_quitting_leaves_the_service_running_for_a_lock_client() {
     let _guard = gate();
     let install = std::env::temp_dir().join(format!("softlock-app-inst-{}", std::process::id()));

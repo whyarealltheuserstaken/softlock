@@ -27,6 +27,7 @@ mod settings;
 mod subscribe;
 #[cfg(windows)]
 mod taskmgr;
+mod updater;
 
 #[cfg(windows)]
 mod windows;
@@ -53,6 +54,7 @@ pub use secrets::PinStore;
 pub use subscribe::{
     SUBSCRIBE_PER_PROCESS_CAP, SUBSCRIBE_TOTAL_CAP, SubscriberSlot, SubscriberSlots,
 };
+pub use updater::{MsiExecInstaller, ServiceUpdater, UpdateInstaller};
 
 #[cfg(windows)]
 pub use config_file::{owner_lock_rights, owner_right_denied, owner_write_denied};

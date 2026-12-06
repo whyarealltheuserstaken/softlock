@@ -1,0 +1,143 @@
+name: Dev release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Dev SemVer version (for example 0.1.0-dev.1)"
+        required: true
+        type: string
+      notes:
+        description: "Release notes shown in the updater prompt"
+        required: false
+        default: "Development channel build."
+        type: string
+  push:
+    tags:
+      - 'v*-dev.*'
+
+permissions:
+  contents: write
+
+jobs:
+  publish-dev:
+    name: build and sign dev MSI
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master 2026-11-15
+        with:
+          toolchain: 1.100.0
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: release-dev
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: crates/softlock-app/package-lock.json
+      - name: Require dev minisign secret key
+        shell: pwsh
+        env:
+          DEV_MINISIGN_SECRET_KEY: ${{ secrets.DEV_MINISIGN_SECRET_KEY }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ([string]::IsNullOrWhiteSpace($env:DEV_MINISIGN_SECRET_KEY)) {
+            throw 'DEV_MINISIGN_SECRET_KEY secret is not configured. The stable signing key is never stored in CI.'
+          }
+      - name: Install WiX 5 and minisign
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          dotnet tool install --global wix --version 5.0.2
+          $env:PATH = "$env:USERPROFILE\.dotnet\tools;$env:PATH"
+          wix extension add -g WixToolset.UI.wixext/5.0.2 WixToolset.Util.wixext/5.0.2
+          choco install -y minisign --no-progress
+      - name: Build front end
+        working-directory: crates/softlock-app
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci
+          npm run build
+      - name: Build release binaries, scan, and package MSI
+        shell: pwsh
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:PATH = "$env:USERPROFILE\.dotnet\tools;$env:PATH"
+          $version = if ($env:INPUT_VERSION) { $env:INPUT_VERSION } else { $env:GITHUB_REF_NAME -replace '^v', '' }
+          $msiVersion = ($version -split '-')[0] + '.0'
+          cargo build --release --locked -p softlock-service -p softlock-lockhost -p softlock-app
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:SOFTLOCK_RELEASE_SCAN_DIR = "$PWD\target\release"
+          cargo test --locked -p softlock-lockhost --test release_binary -- --nocapture product_release_binaries
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force -Path target\release-dev | Out-Null
+          $msiPath = "target\release-dev\softlock-$version.msi"
+          .\installer\windows\build-msi.ps1 -BinDir target\release -OutPath $msiPath -Version $msiVersion
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "MSI_PATH=$msiPath" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Sign dev MSI and manifest with dev minisign key
+        shell: pwsh
+        env:
+          DEV_MINISIGN_SECRET_KEY: ${{ secrets.DEV_MINISIGN_SECRET_KEY }}
+          DEV_MINISIGN_PASSWORD: ${{ secrets.DEV_MINISIGN_PASSWORD }}
+          RELEASE_NOTES: ${{ inputs.notes || 'Development channel build.' }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $keyPath = Join-Path $env:RUNNER_TEMP 'dev.minisign.key'
+          [System.IO.File]::WriteAllText($keyPath, $env:DEV_MINISIGN_SECRET_KEY, (New-Object System.Text.UTF8Encoding $false))
+          try {
+            $pass = if ($env:DEV_MINISIGN_PASSWORD) { $env:DEV_MINISIGN_PASSWORD } else { '' }
+            $msiPath = $env:MSI_PATH
+            $msiName = Split-Path -Leaf $msiPath
+            $sha = (Get-FileHash -Algorithm SHA256 -Path $msiPath).Hash.ToLowerInvariant()
+            $pass | minisign -S -s $keyPath -m $msiPath -t "channel:dev version:$($env:VERSION) file:$msiName"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $msiSig = Get-Content -Raw -Path "$msiPath.minisig"
+            $manifest = [ordered]@{
+              schema_version = 1
+              channel = "dev"
+              version = $env:VERSION
+              notes = $env:RELEASE_NOTES
+              published_at = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+              artifact_url = "https://github.com/$($env:GITHUB_REPOSITORY)/releases/download/dev-latest/$msiName"
+              artifact_sha256 = $sha
+              artifact_minisig = $msiSig
+            } | ConvertTo-Json -Depth 4
+            $manifestPath = "target\release-dev\manifest-dev.json"
+            [System.IO.File]::WriteAllText($manifestPath, $manifest, (New-Object System.Text.UTF8Encoding $false))
+            $pass | minisign -S -s $keyPath -m $manifestPath -t "channel:dev version:$($env:VERSION)"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+            Remove-Item -Force -ErrorAction SilentlyContinue $keyPath
+          }
+      - name: Publish dev-latest GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $msiPath = $env:MSI_PATH
+          gh release create dev-latest `
+            $msiPath `
+            "$msiPath.minisig" `
+            "target\release-dev\manifest-dev.json" `
+            "target\release-dev\manifest-dev.json.minisig" `
+            --prerelease `
+            --title "Dev channel ($($env:VERSION))" `
+            --notes "Signed dev channel update manifest and MSI." `
+            --clobber
+          if ($LASTEXITCODE -ne 0) {
+            gh release upload dev-latest `
+              $msiPath `
+              "$msiPath.minisig" `
+              "target\release-dev\manifest-dev.json" `
+              "target\release-dev\manifest-dev.json.minisig" `
+              --clobber
+          }

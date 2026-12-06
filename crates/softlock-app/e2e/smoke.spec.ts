@@ -187,6 +187,46 @@ test("about the background service page matches the installer transparency RTF",
   expect(rendered).toBe(installerText);
 });
 
+test("updater prompt shows release notes, supports channel switching, and requires downgrade confirmation", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.evaluate(() => {
+    window.__SOFTLOCK_UPDATE_FEED__ = {
+      stable: { version: "0.2.0", notes: "Signed stable release notes" },
+      dev: { version: "0.0.9-dev.1", notes: "Older dev build notes", isDowngrade: true },
+    };
+  });
+
+  await expect(page.locator("main")).toHaveAttribute("data-update-channel", "stable");
+  await page.getByTestId("check-updates").click();
+  await expect(page.getByTestId("update-prompt")).toBeVisible();
+  await expect(page.getByTestId("update-heading")).toHaveText("Update available");
+  await expect(page.getByTestId("update-version")).toHaveText("0.2.0");
+  await expect(page.getByTestId("update-notes")).toHaveText("Signed stable release notes");
+  await page.getByTestId("install-update").click();
+  await expect(page.getByTestId("update-status")).toHaveText("Installing update");
+
+  await page.getByTestId("update-channel").selectOption("dev");
+  await expect(page.locator("main")).toHaveAttribute("data-update-channel", "dev");
+  await page.getByTestId("check-updates").click();
+  await expect(page.getByTestId("update-version")).toHaveText("0.0.9-dev.1");
+  await expect(page.getByTestId("update-notes")).toHaveText("Older dev build notes");
+  await expect(page.getByTestId("install-update")).toBeDisabled();
+  await page.getByTestId("confirm-downgrade").check();
+  await expect(page.getByTestId("install-update")).toBeEnabled();
+  await page.getByTestId("install-update").click();
+  await expect(page.getByTestId("update-status")).toHaveText("Installing update");
+
+  await page.getByTestId("update-auto-check").uncheck();
+  await expect(page.locator("main")).toHaveAttribute("data-update-auto-check", "off");
+
+  await page.evaluate(() => window.__SOFTLOCK_PUSH_STATE__?.("Locked"));
+  await expect(page.getByTestId("update-channel")).toBeDisabled();
+  await expect(page.getByTestId("update-auto-check")).toBeDisabled();
+  await expect(page.getByTestId("check-updates")).toBeDisabled();
+});
+
 function rtfToPlainText(rtf: string): string {
   return rtf
     .replace(/\{\\fonttbl[^}]*\{[^}]*\}[^}]*\}/g, "")

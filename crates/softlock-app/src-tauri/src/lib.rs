@@ -2,6 +2,7 @@ mod actions;
 mod client;
 #[cfg(windows)]
 mod owner;
+mod updater;
 
 #[cfg(all(
     windows,
@@ -227,6 +228,84 @@ fn decline_config() -> OwnerViewDto {
 }
 
 #[tauri::command]
+fn update_state() -> updater::UpdateStateDto {
+    #[cfg(windows)]
+    {
+        owner::update_state()
+    }
+    #[cfg(not(windows))]
+    {
+        updater::current_state()
+    }
+}
+
+#[tauri::command]
+fn check_updates() -> updater::UpdateStateDto {
+    #[cfg(windows)]
+    {
+        owner::check_updates()
+    }
+    #[cfg(not(windows))]
+    {
+        let mut state = updater::current_state();
+        state.status = "error".to_string();
+        state.error = Some("updates run on Windows".to_string());
+        state
+    }
+}
+
+#[tauri::command]
+fn install_update(confirm_downgrade: bool) -> updater::UpdateStateDto {
+    #[cfg(windows)]
+    {
+        owner::install_update(confirm_downgrade)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = confirm_downgrade;
+        let mut state = updater::current_state();
+        state.status = "error".to_string();
+        state.error = Some("updates run on Windows".to_string());
+        state
+    }
+}
+
+#[tauri::command]
+fn set_update_channel(channel: String) -> updater::UpdateStateDto {
+    let parsed = updater::parse_channel(&channel);
+    #[cfg(windows)]
+    {
+        if let Some(ch) = parsed {
+            return owner::set_update_settings(Some(ch), None);
+        }
+        owner::update_state()
+    }
+    #[cfg(not(windows))]
+    {
+        if let Some(ch) = parsed {
+            let cur = updater::current_state();
+            return updater::set_channel_state(ch, cur.auto_check);
+        }
+        updater::current_state()
+    }
+}
+
+#[tauri::command]
+fn set_update_auto_check(auto_check: bool) -> updater::UpdateStateDto {
+    #[cfg(windows)]
+    {
+        owner::set_update_settings(None, Some(auto_check))
+    }
+    #[cfg(not(windows))]
+    {
+        let cur = updater::current_state();
+        let ch =
+            updater::parse_channel(&cur.channel).unwrap_or(softlock_core::UpdateChannel::Stable);
+        updater::set_channel_state(ch, auto_check)
+    }
+}
+
+#[tauri::command]
 fn quit_app(app: tauri::AppHandle) {
     #[cfg(windows)]
     if owner::request_quit() {
@@ -269,6 +348,11 @@ pub fn run() {
             set_pin,
             accept_config,
             decline_config,
+            update_state,
+            check_updates,
+            install_update,
+            set_update_channel,
+            set_update_auto_check,
             quit_app
         ])
         .run(tauri::generate_context!())

@@ -320,6 +320,14 @@ impl<P: Platform> LockController<P> {
         self.config.message()
     }
 
+    pub fn config_update_channel(&self) -> crate::config::UpdateChannel {
+        self.config.update_channel()
+    }
+
+    pub fn config_update_auto_check(&self) -> bool {
+        self.config.update_auto_check()
+    }
+
     pub fn last_response(&self) -> Option<&ResponseKind> {
         self.last_response.as_ref()
     }
