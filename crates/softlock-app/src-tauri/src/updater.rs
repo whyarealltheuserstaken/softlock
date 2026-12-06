@@ -43,6 +43,7 @@ impl Default for UpdateStateDto {
     }
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 #[derive(Clone, Debug)]
 struct CachedUpdate {
     channel: UpdateChannel,
@@ -89,6 +90,7 @@ pub fn parse_channel(name: &str) -> Option<UpdateChannel> {
 
 /// Checks the configured channel manifest. Never called automatically when
 /// `auto_check` is false.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn check_updates_with_base(
     channel: UpdateChannel,
     auto_check: bool,
@@ -186,6 +188,7 @@ pub fn check_updates_with_base(
 }
 
 /// Downloads the cached update artifact and sends `InstallUpdate` via `send`.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn download_and_install(
     confirm_downgrade: bool,
     send: impl FnOnce(RequestKind) -> Result<ResponseKind, String>,
@@ -264,6 +267,7 @@ pub fn download_and_install(
 
 /// Updates `[updates]` fields (`channel` and/or `auto_check`) in a TOML config
 /// string while keeping every other section intact.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn rewrite_updates_toml(
     toml_doc: &str,
     channel: Option<UpdateChannel>,
@@ -470,6 +474,7 @@ pub fn fetch_url_bytes(url: &str, max_bytes: usize) -> Result<Vec<u8>, String> {
 }
 
 #[cfg(not(windows))]
+#[allow(dead_code)]
 pub fn fetch_url_bytes(_url: &str, _max_bytes: usize) -> Result<Vec<u8>, String> {
     Err("updates run on Windows".to_string())
 }
