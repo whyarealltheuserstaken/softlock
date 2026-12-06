@@ -503,6 +503,129 @@ test("pause picker defaults to Efficiency, shows Suspend warning, shows unpausab
   expect(axeResults.violations).toEqual([]);
 });
 
+test("first-run wizard walks all 10 steps, enforces fail-closed checkbox, checks encryption, and applies config", async ({
+  page,
+}) => {
+  await page.goto("/?wizard=1");
+  await expect(page.getByTestId("setup-wizard")).toBeVisible();
+  await expect(page.getByTestId("wizard-progress")).toHaveText("Step 1 of 10");
+
+  // Locking is refused before the fail-closed checkbox is accepted.
+  await page.getByTestId("lock").click();
+  await expect(page.locator("main")).toHaveAttribute("data-locked", "off");
+  await expect(page.getByTestId("wizard-lock-error")).toContainText("fail-closed");
+
+  // Step 1 -> Step 2 (Background service & admin rights)
+  await page.getByTestId("wizard-next").click();
+  await expect(page.getByTestId("wizard-progress")).toHaveText("Step 2 of 10");
+
+  // Step 2 -> Step 3 (Fail-closed disclosure)
+  await page.getByTestId("wizard-next").click();
+  await expect(page.getByTestId("wizard-progress")).toHaveText("Step 3 of 10");
+  await expect(page.getByTestId("wizard-next")).toBeDisabled();
+  await page.getByTestId("wizard-fail-closed-checkbox").check();
+  await expect(page.getByTestId("wizard-next")).toBeEnabled();
+
+  // Step 3 -> Step 4 (Unlock methods)
+  await page.getByTestId("wizard-next").click();
+  await expect(page.getByTestId("wizard-progress")).toHaveText("Step 4 of 10");
+  await expect(page.getByTestId("wizard-hello-status")).toContainText("Windows Hello");
+  await page.getByTestId("wizard-pin-input").fill("8472");
+  await page.getByTestId("wizard-set-pin").click();
+  await expect(page.getByTestId("wizard-pin-saved")).toBeVisible();
+
+  // Step 4 -> Step 5 (Hotkey)
+  await page.getByTestId("wizard-next").click();
+  await expect(page.getByTestId("wizard-progress")).toHaveText("Step 5 of 10");
+  await page.getByTestId("wizard-hotkey").fill("Ctrl+Alt+Shift+K");
+
+  // Step 5 -> Step 6 (Display mode + live preview)
+  await page.getByTestId("wizard-next").click();
+  await expect(page.getByTestId("wizard-progress")).toHaveText("Step 6 of 10");
+  await page.getByTestId("wizard-display-dimmed").check();
+  await page.getByTestId("wizard-preview").click();
+  await expect(page.locator("main")).toHaveAttribute("data-preview-count", "1");
+
+  // Step 6 -> Step 7 (Keep awake, heat-check status, optional pause picker skipped)
+  await page.getByTestId("wizard-next").click();
+  await expect(page.getByTestId("wizard-progress")).toHaveText("Step 7 of 10");
+  await expect(page.getByTestId("wizard-battery-floor")).toHaveValue("15");
+  await page.getByTestId("wizard-battery-floor").fill("20");
+  await expect(page.getByTestId("wizard-thermal-status")).toContainText(
+    "doesn't report its temperature",
+  );
+  await expect(page.getByTestId("wizard-pause-enabled")).not.toBeChecked();
+
+  // Step 7 -> Step 8 (Takeover options all start off)
+  await page.getByTestId("wizard-next").click();
+  await expect(page.getByTestId("wizard-progress")).toHaveText("Step 8 of 10");
+  await expect(page.getByTestId("wizard-takeover-winl")).not.toBeChecked();
+  await expect(page.getByTestId("wizard-takeover-idle")).not.toBeChecked();
+  await expect(page.getByTestId("wizard-takeover-lid")).not.toBeChecked();
+
+  // Step 8 -> Step 9 (Disk-encryption check: Off, On, Unknown)
+  await page.getByTestId("wizard-next").click();
+  await expect(page.getByTestId("wizard-progress")).toHaveText("Step 9 of 10");
+  await page.evaluate(() => window.__SOFTLOCK_STATUS__?.({ diskEncryption: "off" }));
+  await expect(page.getByTestId("wizard-encryption-status")).toContainText("recommend");
+  await page.evaluate(() => window.__SOFTLOCK_STATUS__?.({ diskEncryption: "on" }));
+  await expect(page.getByTestId("wizard-encryption-status")).toContainText("turned on");
+  await page.evaluate(() => window.__SOFTLOCK_STATUS__?.({ diskEncryption: "unknown" }));
+  await expect(page.getByTestId("wizard-encryption-status")).toContainText("could not be checked");
+
+  // Step 9 -> Step 10 (Guided 10-second test lock)
+  await page.getByTestId("wizard-next").click();
+  await expect(page.getByTestId("wizard-progress")).toHaveText("Step 10 of 10");
+  const axeStep10 = await new AxeBuilder({ page })
+    .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+    .analyze();
+  expect(axeStep10.violations).toEqual([]);
+
+  await page.getByTestId("wizard-test-lock").click();
+  await expect(page.locator("main")).toHaveAttribute("data-locked", "on");
+  await page.evaluate(() => window.__SOFTLOCK_PUSH_STATE__?.("Unlocked"));
+  await expect(page.getByTestId("wizard-test-lock-status")).toContainText("completed");
+
+  await page.getByTestId("wizard-finish").click();
+  await expect(page.getByTestId("setup-wizard")).toHaveCount(0);
+  await expect(page.locator("main")).toHaveAttribute("data-config-hotkey", "Ctrl+Alt+Shift+K");
+  await expect(page.locator("main")).toHaveAttribute("data-display-mode", "dimmed");
+  await expect(page.locator("main")).toHaveAttribute("data-battery-floor", "20");
+  await expect(page.locator("main")).toHaveAttribute("data-pause-enabled", "off");
+  await expect(page.locator("main")).toHaveAttribute("data-pause-count", "0");
+  await expect(page.locator("main")).toHaveAttribute("data-fail-closed-ack", "yes");
+});
+
+test("wizard step 7 displays reported thermal sources and preselects efficiency in pause picker", async ({
+  page,
+}) => {
+  await page.goto("/?wizard=1");
+  await page.evaluate(() =>
+    window.__SOFTLOCK_STATUS__?.({
+      thermalSources: ["ACPI\\ThermalZone\\TZ00"],
+      failClosedAcknowledged: true,
+    }),
+  );
+  // Advance to step 7
+  for (let i = 1; i < 7; i++) {
+    if (i === 3) {
+      await page.getByTestId("wizard-fail-closed-checkbox").check();
+    }
+    await page.getByTestId("wizard-next").click();
+  }
+  await expect(page.getByTestId("wizard-progress")).toHaveText("Step 7 of 10");
+  await expect(page.getByTestId("wizard-thermal-status")).toContainText("ACPI\\ThermalZone\\TZ00");
+
+  // Picking an app preselects efficiency mode
+  await page.getByTestId("wizard-pause-app-chat-app").check();
+  await expect(page.getByTestId("wizard-pause-mode-chat-app")).toHaveValue("efficiency");
+
+  const axeStep7 = await new AxeBuilder({ page })
+    .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+    .analyze();
+  expect(axeStep7.violations).toEqual([]);
+});
+
 function rtfToPlainText(rtf: string): string {
   return rtf
     .replace(/\{\\fonttbl[^}]*\{[^}]*\}[^}]*\}/g, "")

@@ -511,7 +511,7 @@ impl PolicySettings for ServicePlatform {
 
 impl EncryptionStatus for ServicePlatform {
     fn system_volume(&self) -> DiskEncryption {
-        DiskEncryption::Unknown
+        crate::encryption::cached_system_volume_encryption()
     }
 }
 

@@ -66,7 +66,7 @@ pub fn denied(
                 Some(ResponseKind::Unauthorized)
             }
         }
-        RequestKind::ListRunningApps => {
+        RequestKind::ListRunningApps | RequestKind::AcknowledgeFailClosed => {
             if role != Role::App {
                 Some(ResponseKind::Unauthorized)
             } else if writable {

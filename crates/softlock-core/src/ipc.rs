@@ -5,7 +5,7 @@ use serde_json::{Map, Value};
 use zeroize::Zeroize;
 
 use crate::pause::{PauseSummary, RunningAppCandidate};
-use crate::platform::{GuardHealth, OverlayHealth};
+use crate::platform::{DiskEncryption, GuardHealth, OverlayHealth};
 use crate::state::{Fallback, LockSource, Secret, StateName};
 
 pub const IPC_VERSION: u64 = 1;
@@ -46,6 +46,7 @@ pub enum RequestKind {
     ClearPin,
     Subscribe,
     ListRunningApps,
+    AcknowledgeFailClosed,
     CheckUpdate,
     InstallUpdate {
         version: String,
@@ -84,6 +85,10 @@ pub enum ResponseKind {
         service_version: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         last_self_check_utc_ms: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        disk_encryption: Option<DiskEncryption>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fail_closed_acknowledged: Option<bool>,
     },
     Accepted,
     AlreadyLocked,

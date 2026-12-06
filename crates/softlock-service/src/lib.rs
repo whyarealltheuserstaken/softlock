@@ -8,6 +8,7 @@ mod authority;
 mod clock;
 #[cfg(windows)]
 mod config_file;
+pub mod encryption;
 #[cfg(windows)]
 mod journal_store;
 #[cfg(feature = "live-fail-closed")]

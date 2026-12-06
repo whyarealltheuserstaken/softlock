@@ -286,6 +286,8 @@ mod tests {
             last_fallback: None,
             service_version: Some("0.1.0".to_string()),
             last_self_check_utc_ms: Some(1_763_635_600_000),
+            disk_encryption: Some(softlock_core::DiskEncryption::On),
+            fail_closed_acknowledged: Some(true),
         };
         let json = message_json(7, &status).unwrap();
         let frame = encode_frame(&json).unwrap();

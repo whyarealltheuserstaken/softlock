@@ -17,6 +17,7 @@ export type ScreenDisplayMode = "opaque" | "dimmed" | "transparent";
 export type TriStateValue = "auto" | "always" | "never";
 export type HeatCheckMode = "auto" | "off";
 export type PowerButtonMode = "do_nothing" | "default";
+export type DiskEncryptionStatus = "on" | "off" | "unknown" | "unsupported";
 
 export interface UserSettings {
   schema_version: number;
@@ -87,6 +88,9 @@ export interface FakeStatusPatch {
   lastSelfCheckUtcMs?: number | null;
   thermalSources?: string[];
   powerFallbackNotice?: string;
+  diskEncryption?: DiskEncryptionStatus;
+  failClosedAcknowledged?: boolean;
+  helloDetected?: boolean;
 }
 
 export interface RunningAppCandidate {
@@ -131,6 +135,10 @@ export interface OwnerView {
   confirmError: string | null;
   runningApps: RunningAppCandidate[];
   pauseSummary: PauseSummaryView | null;
+  diskEncryption: DiskEncryptionStatus;
+  failClosedAcknowledged: boolean;
+  helloDetected: boolean;
+  lockError: string | null;
   update: UpdateView;
 }
 
@@ -153,6 +161,7 @@ export interface IpcBridge {
   saveSettings(settings: UserSettings): Promise<OwnerView>;
   confirmSensitiveChange(approved?: boolean): Promise<OwnerView>;
   cancelSensitiveConfirmation(): OwnerView;
+  acknowledgeFailClosed(): Promise<OwnerView>;
   openPreview(look: UserSettings["lock"]): Promise<OwnerView>;
   checkUpdates(): Promise<OwnerView>;
   installUpdate(confirmDowngrade: boolean): Promise<OwnerView>;
@@ -367,6 +376,10 @@ function emptyView(): OwnerView {
       },
     ],
     pauseSummary: null,
+    diskEncryption: "unknown",
+    failClosedAcknowledged: true,
+    helloDetected: true,
+    lockError: null,
     update: {
       channel: "stable",
       autoCheck: true,
@@ -459,6 +472,14 @@ class FakeBridge implements IpcBridge {
           patch.powerFallbackNotice !== undefined
             ? patch.powerFallbackNotice
             : this.view.powerFallbackNotice,
+        diskEncryption:
+          patch.diskEncryption !== undefined ? patch.diskEncryption : this.view.diskEncryption,
+        failClosedAcknowledged:
+          patch.failClosedAcknowledged !== undefined
+            ? patch.failClosedAcknowledged
+            : this.view.failClosedAcknowledged,
+        helloDetected:
+          patch.helloDetected !== undefined ? patch.helloDetected : this.view.helloDetected,
       };
       this.emit();
     };
@@ -468,6 +489,12 @@ class FakeBridge implements IpcBridge {
     };
     if (window.__SOFTLOCK_RUNNING_APPS__) {
       this.view = { ...this.view, runningApps: window.__SOFTLOCK_RUNNING_APPS__ };
+    }
+    if (
+      typeof window !== "undefined" &&
+      new URLSearchParams(window.location.search).get("wizard") === "1"
+    ) {
+      this.view = { ...this.view, failClosedAcknowledged: false };
     }
   }
 
@@ -489,6 +516,14 @@ class FakeBridge implements IpcBridge {
       this.emit();
       return this.view;
     }
+    if (!this.view.failClosedAcknowledged) {
+      this.view = {
+        ...this.view,
+        lockError: ui.wizardFailClosedRequired,
+      };
+      this.emit();
+      return this.view;
+    }
     const sources = this.view.sources ? `${this.view.sources},${source}` : source;
     this.view = {
       ...this.view,
@@ -498,7 +533,18 @@ class FakeBridge implements IpcBridge {
       editing: false,
       lockSource: source,
       sources,
+      lockError: null,
       serviceStop: false,
+    };
+    this.emit();
+    return this.view;
+  }
+
+  async acknowledgeFailClosed(): Promise<OwnerView> {
+    this.view = {
+      ...this.view,
+      failClosedAcknowledged: true,
+      lockError: null,
     };
     this.emit();
     return this.view;
@@ -1093,6 +1139,12 @@ class TauriBridge implements IpcBridge {
     this.view = { ...this.view, quit: true, serviceStop: false };
     this.emit();
     void import("@tauri-apps/api/core").then(({ invoke }) => invoke("quit_app"));
+    return this.view;
+  }
+
+  async acknowledgeFailClosed(): Promise<OwnerView> {
+    this.view = { ...this.view, failClosedAcknowledged: true, lockError: null };
+    this.emit();
     return this.view;
   }
 

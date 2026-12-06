@@ -198,6 +198,8 @@ fn get_status_snapshots_source_and_health() {
         let mut status = authority.handle_public(Role::LockClient, RequestKind::GetStatus);
         if let ResponseKind::Status {
             last_self_check_utc_ms,
+            disk_encryption,
+            fail_closed_acknowledged,
             ..
         } = &mut status
         {
@@ -205,7 +207,14 @@ fn get_status_snapshots_source_and_health() {
                 last_self_check_utc_ms.is_some_and(|ts| ts > 0),
                 "GetStatus must include last_self_check_utc_ms"
             );
+            assert!(
+                disk_encryption.is_some(),
+                "GetStatus must include disk_encryption"
+            );
+            assert_eq!(*fail_closed_acknowledged, Some(true));
             *last_self_check_utc_ms = Some(1);
+            *disk_encryption = None;
+            *fail_closed_acknowledged = None;
         }
         rows.push(status);
     }
@@ -1383,4 +1392,62 @@ fn list_running_apps_pause_config_and_pause_summary_work_at_seam2() {
     authority.record_pause_summary(summary.clone());
     assert_eq!(authority.take_pause_summary(), Some(summary));
     assert_eq!(authority.take_pause_summary(), None);
+}
+
+#[test]
+fn service_refuses_lock_until_fail_closed_checkbox_accepted_and_reports_encryption() {
+    use softlock_core::DiskEncryption;
+
+    let mut authority = fresh();
+    authority.set_fail_closed_acknowledged(false);
+
+    // Status reports disk_encryption and fail_closed_acknowledged = false
+    let ResponseKind::Status {
+        disk_encryption,
+        fail_closed_acknowledged,
+        ..
+    } = authority.handle_public(Role::App, RequestKind::GetStatus)
+    else {
+        panic!("expected GetStatus");
+    };
+    assert!(
+        matches!(
+            disk_encryption,
+            Some(DiskEncryption::On | DiskEncryption::Off | DiskEncryption::Unknown)
+        ),
+        "expected On/Off/Unknown, got {disk_encryption:?}"
+    );
+    assert_eq!(fail_closed_acknowledged, Some(false));
+
+    // Lock is refused until fail-closed disclosure is accepted
+    assert_eq!(
+        authority.handle_public(
+            Role::App,
+            RequestKind::Lock {
+                source: LockSource::App,
+                note: None,
+            },
+        ),
+        ResponseKind::NeedsConfirmation {
+            fields: vec!["fail_closed_disclosure".to_string()],
+        }
+    );
+    assert_eq!(authority.state(), &LockState::Unlocked);
+
+    // Non-App role cannot acknowledge
+    assert_eq!(
+        authority.handle_public(Role::LockClient, RequestKind::AcknowledgeFailClosed),
+        ResponseKind::Unauthorized
+    );
+
+    // App accepts fail-closed disclosure
+    assert_eq!(
+        authority.handle_public(Role::App, RequestKind::AcknowledgeFailClosed),
+        ResponseKind::Ok
+    );
+    assert!(authority.fail_closed_acknowledged());
+
+    // Now Lock succeeds and guided unlock returns cleanly to Unlocked
+    let _host = lock(&mut authority, LockSource::App);
+    assert!(matches!(authority.state(), LockState::Locked { .. }));
 }
