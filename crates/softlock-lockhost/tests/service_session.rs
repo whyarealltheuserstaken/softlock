@@ -2659,22 +2659,35 @@ fn a_closed_subscriber_frees_its_stream_slot() {
     let _guard = gate();
     let session = Session::start(None, true);
     let mut held = Vec::new();
-    for index in 0..8 {
+    for index in 0..softlock_service::SUBSCRIBE_PER_PROCESS_CAP as u64 {
         held.push(subscribe_live(&session, index));
     }
-    let extra = open_pipe(&session.pipe).expect("ninth pipe");
-    write_all(extra, &subscribe_frame(90)).expect("ninth subscribe");
-    let accepted = read_frame(extra).expect("ninth accepted");
-    let accepted = String::from_utf8_lossy(&accepted);
+    let extra = open_pipe(&session.pipe).expect("extra pipe");
+    write_all(extra, &subscribe_frame(90)).expect("extra subscribe");
+    let busy = read_frame_deadline(extra, Duration::from_secs(2)).expect("extra busy reply");
+    let busy = String::from_utf8_lossy(&busy);
     assert!(
-        accepted.contains("Accepted"),
-        "the extra subscriber was not answered: {accepted}"
+        busy.contains("\"kind\":\"Busy\""),
+        "exceeding the per-process subscribe cap did not return Busy: {busy}"
     );
-    let closed = read_frame_deadline(extra, Duration::from_secs(2));
     assert!(
-        closed.is_err(),
-        "the ninth subscriber stayed open past the cap: {closed:?}"
+        !busy.contains("Accepted"),
+        "exceeding the per-process subscribe cap returned Accepted: {busy}"
     );
+
+    // Another process (the owner app) must not be starved by this process's cap.
+    let status_path = session.pin_dir.join("owner-cap-status.txt");
+    let owner = KillChild(Some(spawn_owner(&session, &status_path)));
+    assert!(
+        wait_for(Duration::from_secs(20), || {
+            let text = status_file(&status_path);
+            text.contains("service=running") && text.contains("state=Unlocked")
+        }),
+        "another process hitting its subscribe cap starved the app: {}",
+        status_file(&status_path)
+    );
+    drop(owner);
+
     for handle in held {
         unsafe {
             let _ = windows::Win32::Foundation::CloseHandle(handle);

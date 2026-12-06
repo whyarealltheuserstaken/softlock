@@ -24,6 +24,7 @@ mod present_physical;
 mod secrets;
 #[cfg(windows)]
 mod settings;
+mod subscribe;
 #[cfg(windows)]
 mod taskmgr;
 
@@ -49,6 +50,9 @@ pub use platform::{ArmWait, OsLock, ServicePlatform};
 #[cfg(any(feature = "simulated-physical", feature = "live-fail-closed"))]
 pub use present_physical::marker_bytes as present_physical_marker_bytes;
 pub use secrets::PinStore;
+pub use subscribe::{
+    SUBSCRIBE_PER_PROCESS_CAP, SUBSCRIBE_TOTAL_CAP, SubscriberSlot, SubscriberSlots,
+};
 
 #[cfg(windows)]
 pub use config_file::{owner_lock_rights, owner_right_denied, owner_write_denied};

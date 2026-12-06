@@ -785,3 +785,48 @@ fn lock_with_note(authority: &mut Authority) -> LaunchNonce {
     );
     nonce
 }
+
+#[test]
+fn one_client_hitting_its_subscribe_cap_does_not_starve_another_process() {
+    let slots = softlock_service::SubscriberSlots::default_caps();
+    let mut held = Vec::new();
+    for _ in 0..softlock_service::SUBSCRIBE_PER_PROCESS_CAP {
+        held.push(slots.acquire(1001).expect("slot within per-process cap"));
+    }
+    assert!(
+        slots.acquire(1001).is_none(),
+        "same process exceeded its per-process subscribe cap"
+    );
+    let other = slots
+        .acquire(2002)
+        .expect("a second process must not be starved by the first");
+    assert_eq!(slots.active_for_process(1001), held.len());
+    assert_eq!(slots.active_for_process(2002), 1);
+    assert_eq!(slots.active_total(), held.len() + 1);
+
+    drop(held.pop());
+    let reacquired = slots
+        .acquire(1001)
+        .expect("dropping a slot frees capacity for that process");
+    drop(reacquired);
+    drop(held);
+    drop(other);
+    assert_eq!(slots.active_total(), 0);
+    assert_eq!(slots.active_for_process(1001), 0);
+    assert_eq!(slots.active_for_process(2002), 0);
+}
+
+#[test]
+fn subscribe_slots_enforce_the_global_ceiling_across_processes() {
+    let slots = softlock_service::SubscriberSlots::new(2, 3);
+    let a = slots.acquire(1).expect("pid 1 slot 1");
+    let b = slots.acquire(1).expect("pid 1 slot 2");
+    assert!(slots.acquire(1).is_none(), "per-process cap");
+    let c = slots.acquire(2).expect("pid 2 slot 1");
+    assert!(slots.acquire(3).is_none(), "global ceiling");
+    drop(c);
+    let d = slots.acquire(3).expect("slot freed globally");
+    assert_eq!(slots.active_total(), 3);
+    drop((a, b, d));
+    assert_eq!(slots.active_total(), 0);
+}
