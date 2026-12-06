@@ -22,7 +22,8 @@ use windows::Win32::System::Threading::{
     GetCurrentThread, GetCurrentThreadId, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY, VK_F24,
+    INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYEVENTF_KEYUP, MOUSEEVENTF_MOVE,
+    MOUSEINPUT, SendInput, VIRTUAL_KEY, VK_F24,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, GetCursorPos, GetMessageW, KBDLLHOOKSTRUCT, LLKHF_INJECTED, LLKHF_UP,
@@ -38,8 +39,10 @@ use crate::classify::{HookInput, InputClass, classify};
 use super::queue::{KIND_CLICK, KIND_KEY, KIND_WHEEL, RawEvent};
 use super::session::{SESSION, Shared};
 
-/// `dwExtraInfo` on the no-op liveness marker. Not the simulated-physical nonce.
+/// `dwExtraInfo` on the no-op keyboard liveness marker. Not the simulated-physical nonce.
 const LIVENESS_EXTRA: u64 = 0x50F7_10C5_A11E_0001;
+/// 32-bit `dwExtraInfo` on the no-op mouse liveness marker (`WH_MOUSE_LL` delivers low 32 bits).
+const MOUSE_LIVENESS_EXTRA: u32 = 0x50F7_A11E;
 const LIVENESS_PERIOD: Duration = Duration::from_millis(250);
 /// Our own deadline after the marker is injected. This is not a Windows
 /// hook-removal budget.
@@ -163,21 +166,29 @@ fn liveness_loop(shared: Arc<Shared>) {
             seen = now;
             continue;
         }
-        let before = shared
+        let before_key = shared
             .marker_seen
             .load(std::sync::atomic::Ordering::Acquire);
+        let before_mouse = shared
+            .mouse_marker_seen
+            .load(std::sync::atomic::Ordering::Acquire);
         inject_marker();
+        inject_mouse_marker();
         let deadline = Instant::now() + LIVENESS_DEADLINE;
         let mut observed = false;
         while Instant::now() < deadline {
             if shared.stop.load(std::sync::atomic::Ordering::Acquire) {
                 return;
             }
-            if shared
+            let key_ok = shared
                 .marker_seen
                 .load(std::sync::atomic::Ordering::Acquire)
-                != before
-            {
+                != before_key;
+            let mouse_ok = shared
+                .mouse_marker_seen
+                .load(std::sync::atomic::Ordering::Acquire)
+                != before_mouse;
+            if key_ok && mouse_ok {
                 observed = true;
                 break;
             }
@@ -263,6 +274,25 @@ fn inject_marker() {
     let inputs = [key_event(VK_F24.0, false), key_event(VK_F24.0, true)];
     unsafe {
         let _ = SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
+    }
+}
+
+fn inject_mouse_marker() {
+    let input = INPUT {
+        r#type: INPUT_MOUSE,
+        Anonymous: INPUT_0 {
+            mi: MOUSEINPUT {
+                dx: 0,
+                dy: 0,
+                mouseData: 0,
+                dwFlags: MOUSEEVENTF_MOVE,
+                time: 0,
+                dwExtraInfo: MOUSE_LIVENESS_EXTRA as usize,
+            },
+        },
+    };
+    unsafe {
+        let _ = SendInput(&[input], std::mem::size_of::<INPUT>() as i32);
     }
 }
 
@@ -524,11 +554,26 @@ unsafe fn mouse_event(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
             panic!("lock host hook callback");
         }
         let info = &*(lparam.0 as *const MSLLHOOKSTRUCT);
+        let message = wparam.0 as u32;
+        let injected = info.flags & LLMHF_INJECTED != 0;
+        if injected && message == WM_MOUSEMOVE && (info.dwExtraInfo as u32) == MOUSE_LIVENESS_EXTRA
+        {
+            #[cfg(feature = "simulated-physical")]
+            let ignore = shared
+                .ignore_liveness_marker
+                .load(std::sync::atomic::Ordering::Acquire);
+            #[cfg(not(feature = "simulated-physical"))]
+            let ignore = false;
+            if !ignore {
+                shared
+                    .mouse_marker_seen
+                    .fetch_add(1, std::sync::atomic::Ordering::Release);
+            }
+            return LRESULT(1);
+        }
         shared
             .last_event
             .fetch_add(1, std::sync::atomic::Ordering::Release);
-        let message = wparam.0 as u32;
-        let injected = info.flags & LLMHF_INJECTED != 0;
         let extra = mouse_extra(info, injected);
         if !blocks(injected, extra) {
             let forwarded = CallNextHookEx(None, code, wparam, lparam);

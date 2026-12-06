@@ -33,7 +33,22 @@ pub enum InputClass {
     SimulatedPhysical,
 }
 
-/// Classifies one hook event. Without the test feature, injected events stay injected.
+/// Microsoft's documented `dwExtraInfo` prefix for mouse events synthesized
+/// from touch, pen, or Precision Touchpad gestures (`MI_WP_SIGNATURE`).
+/// Windows marks those events with `LLMHF_INJECTED`, so checking only the
+/// injected flag lets trackpad taps and two-finger scrolls bypass the guard
+/// (observed on Henry's Windows 11 26300 laptop during Spike #9).
+pub const MI_WP_SIGNATURE: u64 = 0xFF51_5700;
+const MI_WP_SIGNATURE_MASK: u64 = 0xFFFF_FF00;
+
+/// True when `dwExtraInfo` carries Windows' touch/pen/Precision Touchpad
+/// synthesized-mouse signature (`MI_WP_SIGNATURE`).
+pub fn is_touch_or_pen_synthesized(extra_info: u64) -> bool {
+    (extra_info & MI_WP_SIGNATURE_MASK) == MI_WP_SIGNATURE
+}
+
+/// Classifies one hook event. Without the test feature, injected events stay injected,
+/// except Windows touch/pen/Precision Touchpad synthesized events which are physical.
 pub fn classify(input: HookInput) -> InputClass {
     #[cfg(feature = "simulated-physical")]
     {
@@ -54,6 +69,9 @@ pub fn classify(input: HookInput) -> InputClass {
             || input.extra_info == (PRESENT_PHYSICAL_EXTRA & 0xFFFF_FFFF))
     {
         let _ = present_physical_marker();
+        return InputClass::Physical;
+    }
+    if input.injected && is_touch_or_pen_synthesized(input.extra_info) {
         return InputClass::Physical;
     }
     if input.injected {
@@ -205,6 +223,33 @@ mod tests {
         for vk in [0x41u16, 0x0D, 0x09, 0x7C, 0xA5, 0xB8, 0xBA] {
             assert!(!swallowed_even_if_injected(vk), "vk 0x{vk:02X} blocked");
         }
+    }
+
+    #[test]
+    fn touch_pen_and_precision_touchpad_synthesized_events_are_physical() {
+        for extra in [
+            super::MI_WP_SIGNATURE,
+            super::MI_WP_SIGNATURE | 0x80,
+            super::MI_WP_SIGNATURE | 0x01,
+            0xFFFF_FFFF_FF51_5780,
+        ] {
+            assert_eq!(
+                classify(HookInput {
+                    injected: true,
+                    extra_info: extra,
+                }),
+                InputClass::Physical,
+                "MI_WP_SIGNATURE 0x{extra:X} must be swallowed as physical"
+            );
+        }
+        assert_eq!(
+            classify(HookInput {
+                injected: true,
+                extra_info: 0,
+            }),
+            InputClass::Injected,
+            "normal agent SendInput with extra_info=0 must stay injected"
+        );
     }
 
     #[cfg(not(feature = "simulated-physical"))]
