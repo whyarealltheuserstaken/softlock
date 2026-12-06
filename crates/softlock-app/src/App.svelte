@@ -471,7 +471,22 @@
         >
           {ui.runWizardButton}
         </button>
+        <button
+          type="button"
+          class="btn"
+          data-testid="export-diagnostics"
+          onclick={async () => {
+            view = await bridge.exportDiagnostics();
+          }}
+        >
+          {ui.exportDiagnosticsButton}
+        </button>
       </div>
+      {#if view.diagnosticsPath}
+        <p class="save-confirm" role="status" data-testid="diagnostics-status">
+          {ui.exportDiagnosticsDone.replace("{path}", view.diagnosticsPath)}
+        </p>
+      {/if}
 
       <form
         class="inline-form"

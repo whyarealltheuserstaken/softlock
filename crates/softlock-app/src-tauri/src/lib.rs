@@ -418,6 +418,15 @@ fn open_preview(request: PreviewRequest) -> PreviewOutcome {
 }
 
 #[tauri::command]
+fn export_diagnostics() -> Result<String, String> {
+    let config_toml = softlock_core::Config::initial().document().to_string();
+    let zip = softlock_core::build_diagnostics_zip(env!("CARGO_PKG_VERSION"), &config_toml, "");
+    let path = std::env::temp_dir().join("softlock-diagnostics.zip");
+    std::fs::write(&path, zip).map_err(|err| err.to_string())?;
+    Ok(path.display().to_string())
+}
+
+#[tauri::command]
 fn quit_app(app: tauri::AppHandle) {
     #[cfg(windows)]
     if owner::request_quit() {
@@ -468,6 +477,7 @@ pub fn run() {
             get_settings,
             save_settings,
             open_preview,
+            export_diagnostics,
             quit_app
         ])
         .run(tauri::generate_context!())

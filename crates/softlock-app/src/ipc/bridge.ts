@@ -139,6 +139,7 @@ export interface OwnerView {
   failClosedAcknowledged: boolean;
   helloDetected: boolean;
   lockError: string | null;
+  diagnosticsPath: string | null;
   update: UpdateView;
 }
 
@@ -162,6 +163,7 @@ export interface IpcBridge {
   confirmSensitiveChange(approved?: boolean): Promise<OwnerView>;
   cancelSensitiveConfirmation(): OwnerView;
   acknowledgeFailClosed(): Promise<OwnerView>;
+  exportDiagnostics(): Promise<OwnerView>;
   openPreview(look: UserSettings["lock"]): Promise<OwnerView>;
   checkUpdates(): Promise<OwnerView>;
   installUpdate(confirmDowngrade: boolean): Promise<OwnerView>;
@@ -380,6 +382,7 @@ function emptyView(): OwnerView {
     failClosedAcknowledged: true,
     helloDetected: true,
     lockError: null,
+    diagnosticsPath: null,
     update: {
       channel: "stable",
       autoCheck: true,
@@ -545,6 +548,15 @@ class FakeBridge implements IpcBridge {
       ...this.view,
       failClosedAcknowledged: true,
       lockError: null,
+    };
+    this.emit();
+    return this.view;
+  }
+
+  async exportDiagnostics(): Promise<OwnerView> {
+    this.view = {
+      ...this.view,
+      diagnosticsPath: "softlock-diagnostics.zip",
     };
     this.emit();
     return this.view;
@@ -1145,6 +1157,19 @@ class TauriBridge implements IpcBridge {
   async acknowledgeFailClosed(): Promise<OwnerView> {
     this.view = { ...this.view, failClosedAcknowledged: true, lockError: null };
     this.emit();
+    return this.view;
+  }
+
+  async exportDiagnostics(): Promise<OwnerView> {
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      const path = await invoke<string>("export_diagnostics");
+      this.view = { ...this.view, diagnosticsPath: path };
+      this.emit();
+    } catch {
+      this.view = { ...this.view, diagnosticsPath: null };
+      this.emit();
+    }
     return this.view;
   }
 
