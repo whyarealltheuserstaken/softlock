@@ -72,6 +72,7 @@ pub struct FakePlatform {
     overlay_shown: bool,
     power_held: bool,
     os_locks: u32,
+    remote_session_connected: bool,
 }
 
 impl Default for FakePlatform {
@@ -98,6 +99,7 @@ impl FakePlatform {
             overlay_shown: false,
             power_held: false,
             os_locks: 0,
+            remote_session_connected: false,
         }
     }
 
@@ -139,6 +141,10 @@ impl FakePlatform {
 
     pub fn fail_os_lock(&mut self, fail: bool) {
         self.os_lock_fails = fail;
+    }
+
+    pub fn set_remote_session_connected(&mut self, connected: bool) {
+        self.remote_session_connected = connected;
     }
 
     /// Changes settings without a durable journal. The order check must fail.
@@ -290,6 +296,10 @@ impl SessionControl for FakePlatform {
     fn session_events(&self) -> std::sync::mpsc::Receiver<SessionEvent> {
         let (_sender, receiver) = std::sync::mpsc::channel();
         receiver
+    }
+
+    fn remote_session_connected(&self) -> bool {
+        self.remote_session_connected
     }
 }
 

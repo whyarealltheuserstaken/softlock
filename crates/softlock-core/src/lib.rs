@@ -37,9 +37,9 @@ pub use brokermsg::{
 };
 pub use config::{
     CONFIG_ERRORS_NAME, CONFIG_FILE_NAME, Config, HardeningSection, HeatCheck, HotkeyChord,
-    KeepAwakeSection, LockSection, MAX_CONFIG_BYTES, NetworkSection, PowerButton, ScreenDisplay,
-    TriState, UpdateChannel, UserConfig, hotkey_in_document, parse_hotkey, published_schema_json,
-    schema_accepts_document,
+    KeepAwakeSection, LockSection, MAX_CONFIG_BYTES, NetworkSection, PowerButton, RemotePassPolicy,
+    RemotePassSection, ScreenDisplay, TriState, UpdateChannel, UserConfig, hotkey_in_document,
+    parse_hotkey, published_schema_json, schema_accepts_document,
 };
 pub use controller::Event;
 pub use controller::{LockController, Rejection};

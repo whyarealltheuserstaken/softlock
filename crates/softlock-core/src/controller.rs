@@ -3,7 +3,7 @@
 use std::collections::VecDeque;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use crate::config::{ConfigError, ConfigStore};
+use crate::config::{ConfigError, ConfigStore, RemotePassPolicy};
 use crate::heartbeat::{ARM_STEP_TIMEOUT, HEARTBEAT_INTERVAL, HEARTBEAT_MISSES_BEFORE_FAILURE};
 use crate::ipc::{RequestKind, ResponseKind};
 use crate::journal::Journal;
@@ -81,6 +81,10 @@ pub enum Event {
     /// The service monotonic clock says the saved delay has elapsed.
     /// The failure count stays. This is not an unlock.
     BackoffElapsed,
+    /// Remote-display detection hook (v1 framework only).
+    RemoteSessionChanged {
+        connected: bool,
+    },
 }
 
 pub struct LockController<P> {
@@ -114,6 +118,7 @@ pub struct LockController<P> {
     awake: Option<AwakeGuard>,
     last_response: Option<ResponseKind>,
     notifications: VecDeque<Fallback>,
+    remote_session_connected: bool,
 }
 
 impl<P: Platform> LockController<P> {
@@ -144,6 +149,7 @@ impl<P: Platform> LockController<P> {
             awake: None,
             last_response: None,
             notifications: VecDeque::new(),
+            remote_session_connected: false,
         }
     }
 
@@ -186,6 +192,9 @@ impl<P: Platform> LockController<P> {
                 }
             }
             Event::BackoffElapsed => self.on_backoff_elapsed(),
+            Event::RemoteSessionChanged { connected } => {
+                self.remote_session_connected = connected;
+            }
         }
     }
 
@@ -215,6 +224,22 @@ impl<P: Platform> LockController<P> {
 
     pub fn os_lock_attempts(&self) -> u32 {
         self.os_lock_attempts
+    }
+
+    /// True when the remote-display detection hook (or the platform hook)
+    /// reports a connected remote session. Always false in v1 production builds.
+    pub fn remote_session_connected(&self) -> bool {
+        self.remote_session_connected || self.platform.remote_session_connected()
+    }
+
+    /// Configured remote-pass policy. Defaults to hiding the real desktop.
+    pub fn remote_pass_policy(&self) -> RemotePassPolicy {
+        self.config.remote_pass_policy()
+    }
+
+    /// v1 never enables remote-display pass-through as a shipped feature.
+    pub fn remote_pass_enabled(&self) -> bool {
+        false
     }
 
     pub fn visited(&self) -> &VecDeque<LockState> {
@@ -1043,6 +1068,15 @@ impl<P: Platform> LockController<P> {
                 if !fields.is_empty() {
                     self.reject(name);
                     return ResponseKind::NeedsConfirmation { fields };
+                }
+                if let Ok(parsed) = crate::config::Config::parse(&toml)
+                    && (parsed.parsed().remote_pass.enabled
+                        || parsed.parsed().remote_pass.policy != RemotePassPolicy::HideDesktop)
+                {
+                    self.reject(name);
+                    return ResponseKind::Invalid {
+                        errors: vec!["remote_pass: not enabled in v1".to_string()],
+                    };
                 }
                 match self.config.apply(toml, base_revision) {
                     Ok(()) => ResponseKind::Applied,

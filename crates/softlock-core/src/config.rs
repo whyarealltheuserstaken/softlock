@@ -61,6 +61,10 @@ impl Config {
         self.parsed.updates.auto_check
     }
 
+    pub fn remote_pass_policy(&self) -> RemotePassPolicy {
+        self.parsed.remote_pass.policy
+    }
+
     pub fn parse(toml: &str) -> Result<Self, Vec<String>> {
         if toml.trim().is_empty() {
             return Err(vec!["empty config".to_string()]);
@@ -133,6 +137,10 @@ impl ConfigStore {
         self.config.update_auto_check()
     }
 
+    pub fn remote_pass_policy(&self) -> RemotePassPolicy {
+        self.config.remote_pass_policy()
+    }
+
     /// The file already on disk when the service starts is revision 1.
     /// Loading it is not a user edit, so the revision does not move. A later
     /// `PutConfig` still has to name that revision.
@@ -169,6 +177,7 @@ pub struct UserConfig {
     pub takeover: TakeoverSection,
     pub hardening: HardeningSection,
     pub updates: UpdatesSection,
+    pub remote_pass: RemotePassSection,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -295,6 +304,24 @@ pub enum UpdateChannel {
     Dev,
 }
 
+/// Remote-display pass policy (v1 framework only; not enabled as a v1 feature).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RemotePassPolicy {
+    /// Default: a remote viewer does not see the real desktop.
+    #[default]
+    HideDesktop,
+    /// Reserved for v1.x/v2: pass the remote view through after remote auth.
+    PassThrough,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, default)]
+pub struct RemotePassSection {
+    pub enabled: bool,
+    pub policy: RemotePassPolicy,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HotkeyChord {
     pub control: bool,
@@ -316,6 +343,7 @@ impl Default for UserConfig {
             takeover: TakeoverSection::default(),
             hardening: HardeningSection::default(),
             updates: UpdatesSection::default(),
+            remote_pass: RemotePassSection::default(),
         }
     }
 }
@@ -472,6 +500,13 @@ impl UserConfig {
             "updates".to_string(),
             toml::Value::try_from(&self.updates).map_err(|_| vec!["invalid config".to_string()])?,
         );
+        if self.remote_pass != RemotePassSection::default() {
+            table.insert(
+                "remote_pass".to_string(),
+                toml::Value::try_from(&self.remote_pass)
+                    .map_err(|_| vec!["invalid config".to_string()])?,
+            );
+        }
         let encoded = toml::to_string_pretty(&toml::Value::Table(table))
             .map_err(|_| vec!["invalid config".to_string()])?;
         Config::parse(&encoded)?;
