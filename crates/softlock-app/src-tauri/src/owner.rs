@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use softlock_core::{LockSource, MAX_CONFIG_BYTES, RequestKind, ResponseKind, Secret};
 use tauri::{AppHandle, Emitter};
-use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{CloseHandle, GetLastError, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Storage::FileSystem::{
     CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_SHARE_READ,
     FILE_SHARE_WRITE, OPEN_EXISTING,
@@ -48,10 +48,15 @@ pub const CMD_LOCK: usize = 10;
 pub const CMD_QUIT: usize = 11;
 pub const CMD_HARD_LOCK: usize = 12;
 
+const HOTKEY_UNKNOWN: u8 = 0;
+const HOTKEY_REGISTERED: u8 = 1;
+const HOTKEY_FAILED: u8 = 2;
+
 static VIEW: OnceLock<Mutex<OwnerView>> = OnceLock::new();
 static WINDOW: AtomicIsize = AtomicIsize::new(0);
 static QUIT: AtomicBool = AtomicBool::new(false);
-static HOTKEY_OK: AtomicBool = AtomicBool::new(true);
+static HOTKEY_STATE: AtomicU8 = AtomicU8::new(HOTKEY_UNKNOWN);
+static HOTKEY_ERROR: AtomicU32 = AtomicU32::new(0);
 static HOTKEY_LABEL: Mutex<String> = Mutex::new(String::new());
 static AUTOSTART_CODE: AtomicU32 = AtomicU32::new(0);
 static WATCH_THREAD: AtomicU32 = AtomicU32::new(0);
@@ -512,7 +517,7 @@ fn replace_registered_hotkey(previous: &actions::Hotkey, next: &actions::Hotkey)
         let _ = UnregisterHotKey(Some(hwnd), 1);
     }
     if register_hotkey(hwnd, next) {
-        HOTKEY_OK.store(true, Ordering::Release);
+        HOTKEY_STATE.store(HOTKEY_REGISTERED, Ordering::Release);
         return true;
     }
     *CONFIG_ERRORS
@@ -520,15 +525,19 @@ fn replace_registered_hotkey(previous: &actions::Hotkey, next: &actions::Hotkey)
         .unwrap_or_else(|poison| poison.into_inner()) =
         "the new hotkey could not be registered".to_string();
     let restored = register_hotkey(hwnd, previous);
-    HOTKEY_OK.store(
-        restored || register_hotkey(hwnd, previous),
+    HOTKEY_STATE.store(
+        if restored || register_hotkey(hwnd, previous) {
+            HOTKEY_REGISTERED
+        } else {
+            HOTKEY_FAILED
+        },
         Ordering::Release,
     );
     false
 }
 
 fn register_hotkey(hwnd: HWND, hotkey: &actions::Hotkey) -> bool {
-    unsafe {
+    let ok = unsafe {
         RegisterHotKey(
             Some(hwnd),
             1,
@@ -536,6 +545,17 @@ fn register_hotkey(hwnd: HWND, hotkey: &actions::Hotkey) -> bool {
             u32::from(hotkey.virtual_key),
         )
         .is_ok()
+    };
+    let err = if ok { 0 } else { unsafe { GetLastError().0 } };
+    HOTKEY_ERROR.store(err, Ordering::Release);
+    ok
+}
+
+fn hotkey_status_label(state: u8) -> &'static str {
+    match state {
+        HOTKEY_REGISTERED => "ok",
+        HOTKEY_FAILED => "failed",
+        _ => "unknown",
     }
 }
 
@@ -984,7 +1004,7 @@ fn notice_text() -> String {
     if !fallback.is_empty() {
         parts.push(fallback);
     }
-    if !HOTKEY_OK.load(Ordering::Acquire) {
+    if HOTKEY_STATE.load(Ordering::Acquire) == HOTKEY_FAILED {
         parts.push(ui_text("hotkeyUnavailable"));
     }
     if let Some(notice) = actions::autostart_failure_notice(AUTOSTART_CODE.load(Ordering::Acquire))
@@ -999,17 +1019,15 @@ fn write_status(view: &OwnerView) {
         return;
     };
     let seq = STATUS_SEQ.fetch_add(1, Ordering::Relaxed) + 1;
-    let hotkey = if HOTKEY_OK.load(Ordering::Acquire) {
-        "ok"
-    } else {
-        "failed"
-    };
+    let hotkey = hotkey_status_label(HOTKEY_STATE.load(Ordering::Acquire));
+    let hotkey_err = HOTKEY_ERROR.load(Ordering::Acquire);
     let label = HOTKEY_LABEL
         .lock()
         .unwrap_or_else(|poison| poison.into_inner())
         .clone();
     let mut text = status_text(view);
     text.push_str(&format!("hotkey={hotkey}\n"));
+    text.push_str(&format!("hotkey_err={hotkey_err}\n"));
     text.push_str(&format!("chord={label}\n"));
     text.push_str(&format!("notice={}\n", notice_text()));
     text.push_str(&format!("seq={seq}\n"));
@@ -1116,7 +1134,14 @@ fn window_loop() -> i32 {
     *HOTKEY_LABEL
         .lock()
         .unwrap_or_else(|poison| poison.into_inner()) = label;
-    HOTKEY_OK.store(registered, Ordering::Release);
+    HOTKEY_STATE.store(
+        if registered {
+            HOTKEY_REGISTERED
+        } else {
+            HOTKEY_FAILED
+        },
+        Ordering::Release,
+    );
     add_tray(hwnd);
     publish(&current_view());
     let mut message = MSG::default();
@@ -1129,6 +1154,9 @@ fn window_loop() -> i32 {
             let _ = TranslateMessage(&message);
             DispatchMessageW(&message);
         }
+    }
+    unsafe {
+        let _ = UnregisterHotKey(Some(hwnd), 1);
     }
     remove_tray(hwnd);
     WINDOW.store(0, Ordering::Release);
@@ -1579,5 +1607,32 @@ mod owner_file_tests {
             let _ = UnregisterHotKey(Some(blocker), 2);
         }
         WINDOW.store(0, Ordering::Release);
+    }
+
+    #[test]
+    fn hotkey_state_is_unknown_until_registration_finishes() {
+        use super::{
+            HOTKEY_FAILED, HOTKEY_REGISTERED, HOTKEY_STATE, HOTKEY_UNKNOWN, hotkey_status_label,
+            notice_text,
+        };
+        let previous = HOTKEY_STATE.swap(HOTKEY_UNKNOWN, Ordering::AcqRel);
+        assert_eq!(hotkey_status_label(HOTKEY_UNKNOWN), "unknown");
+        assert!(
+            !notice_text().contains("hotkey unavailable"),
+            "unknown hotkey state must not report unavailable"
+        );
+        HOTKEY_STATE.store(HOTKEY_FAILED, Ordering::Release);
+        assert_eq!(hotkey_status_label(HOTKEY_FAILED), "failed");
+        assert!(
+            notice_text().contains("hotkey unavailable"),
+            "failed hotkey state must report unavailable"
+        );
+        HOTKEY_STATE.store(HOTKEY_REGISTERED, Ordering::Release);
+        assert_eq!(hotkey_status_label(HOTKEY_REGISTERED), "ok");
+        assert!(
+            !notice_text().contains("hotkey unavailable"),
+            "registered hotkey state must not report unavailable"
+        );
+        HOTKEY_STATE.store(previous, Ordering::Release);
     }
 }

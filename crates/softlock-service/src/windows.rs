@@ -759,48 +759,64 @@ fn poll_stop(authority: &Arc<Mutex<Authority>>) {
     }
 }
 
+static ARM_MSG_ID: AtomicU64 = AtomicU64::new(10);
+const WEDGED_CHECK_INTERVAL: Duration = Duration::from_millis(200);
+
+/// Sends `Methods` and `Arm` to the live Lock Host immediately when an arm wait
+/// is pending and has not yet been dispatched. Returns `true` if sent.
+fn dispatch_arm_now(authority: &Arc<Mutex<Authority>>, arm: &ArmWait) -> bool {
+    if !arm.claim_dispatch() {
+        return false;
+    }
+    let sender = HOST_TX
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .clone();
+    let Some(tx) = sender else {
+        arm.unclaim_dispatch();
+        return false;
+    };
+    let (pin, password) = authority
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .unlock_offers();
+    let methods_id = ARM_MSG_ID.fetch_add(1, Ordering::Relaxed);
+    if let Ok(frame) = encode_service(methods_id, &ServiceToHost::Methods { pin, password }) {
+        let _ = tx.send(frame);
+    }
+    let arm_id = ARM_MSG_ID.fetch_add(1, Ordering::Relaxed);
+    if let Some(frame) = arm_frame(authority, arm_id)
+        && tx.send(frame).is_ok()
+    {
+        return true;
+    }
+    arm.unclaim_dispatch();
+    false
+}
+
 fn supervise(
     authority: Arc<Mutex<Authority>>,
     writer: Arc<Mutex<Option<std::sync::mpsc::Sender<Vec<u8>>>>>,
     host: Arc<Mutex<Option<HostChild>>>,
     arm: ArmWait,
 ) {
-    let mut arm_sent = false;
-    let mut next_id = 10u64;
+    let mut last_wedged_check = Instant::now() - WEDGED_CHECK_INTERVAL;
     while !STOP.load(Ordering::Acquire) {
-        if arm.is_waiting() && !arm_sent {
-            let (pin, password) = authority
-                .lock()
-                .unwrap_or_else(|poison| poison.into_inner())
-                .unlock_offers();
-            next_id = next_id.saturating_add(1);
-            if let Ok(frame) = encode_service(next_id, &ServiceToHost::Methods { pin, password })
-                && let Some(tx) = writer
-                    .lock()
-                    .unwrap_or_else(|poison| poison.into_inner())
-                    .clone()
-            {
-                let _ = tx.send(frame);
-            }
-            next_id = next_id.saturating_add(1);
-            if let Some(frame) = arm_frame(&authority, next_id)
-                && let Some(tx) = writer
-                    .lock()
-                    .unwrap_or_else(|poison| poison.into_inner())
-                    .clone()
-            {
-                let _ = tx.send(frame);
-                arm_sent = true;
-            }
+        if arm.is_waiting() {
+            let _ = dispatch_arm_now(&authority, &arm);
         }
-        if !arm.is_waiting() {
-            arm_sent = false;
+        let check_wedged = last_wedged_check.elapsed() >= WEDGED_CHECK_INTERVAL;
+        if check_wedged {
+            last_wedged_check = Instant::now();
         }
         let alive = {
             let mut held = host.lock().unwrap_or_else(|poison| poison.into_inner());
             // A suspended host still looks alive to WaitForSingleObject and can
             // keep a session call blocked. End it before the disconnect.
-            if held.as_ref().is_some_and(HostChild::wedged)
+            // Throttle the system-wide thread snapshot to 200 ms so it does not
+            // contend with Lock Host arming.
+            if check_wedged
+                && held.as_ref().is_some_and(HostChild::wedged)
                 && let Some(child) = held.take()
             {
                 let _ = child.stop();
@@ -817,7 +833,6 @@ fn supervise(
             // The host that was spawned for the disconnected session is not
             // the next lock's host. The following iteration starts a new one.
             arm.failed();
-            arm_sent = false;
             if let Some(child) = host
                 .lock()
                 .unwrap_or_else(|poison| poison.into_inner())
@@ -826,12 +841,12 @@ fn supervise(
                 let _ = child.stop();
             }
             *writer.lock().unwrap_or_else(|poison| poison.into_inner()) = None;
+            forget_host_writer();
         }
         drain_os_lock(&authority);
         if !signed_in && let HostAction::Respawn { arm: arm_again } = action {
             // The previous wait must not stay Waiting across this process.
             arm.failed();
-            arm_sent = false;
             if let Some(child) = host
                 .lock()
                 .unwrap_or_else(|poison| poison.into_inner())
@@ -847,16 +862,15 @@ fn supervise(
                         .lock()
                         .unwrap_or_else(|poison| poison.into_inner())
                         .unlock_offers();
-                    next_id = next_id.saturating_add(1);
+                    let methods_id = ARM_MSG_ID.fetch_add(1, Ordering::Relaxed);
                     if let Ok(frame) =
-                        encode_service(next_id, &ServiceToHost::Methods { pin, password })
+                        encode_service(methods_id, &ServiceToHost::Methods { pin, password })
                     {
                         let _ = child.writer.send(frame);
                     }
-                    next_id = next_id.saturating_add(1);
-                    if let Some(frame) = arm_frame(&authority, next_id) {
+                    let arm_id = ARM_MSG_ID.fetch_add(1, Ordering::Relaxed);
+                    if let Some(frame) = arm_frame(&authority, arm_id) {
                         let _ = child.writer.send(frame);
-                        arm_sent = true;
                     }
                 }
                 *host.lock().unwrap_or_else(|poison| poison.into_inner()) = Some(child);
@@ -1622,6 +1636,7 @@ fn serve_client(pipe: HANDLE, authority: &Arc<Mutex<Authority>>) {
                 let confirmed = if arm.is_ready() {
                     true
                 } else if arm.is_waiting() {
+                    let _ = dispatch_arm_now(authority, &arm);
                     arm.wait_ready()
                 } else {
                     false

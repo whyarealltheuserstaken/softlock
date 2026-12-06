@@ -1539,13 +1539,50 @@ fn freeze(image: &str) -> Result<(), String> {
     }
 }
 
+const NT_STATUS_DLL_INIT_FAILED: i32 = 0xC000_0142_u32 as i32;
+const NT_STATUS_PROCESS_IS_TERMINATING: i32 = 0xC000_010A_u32 as i32;
+const WIN_STILL_ACTIVE: u32 = 259;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SuspendDecision {
+    Suspended,
+    WaitForExit,
+    RetryLoader,
+    Failed(i32),
+}
+
+fn classify_suspend_result(
+    status: i32,
+    exit_code: Option<u32>,
+    same_pid_listed: bool,
+) -> SuspendDecision {
+    if status == 0 || !same_pid_listed {
+        return SuspendDecision::Suspended;
+    }
+    if status == NT_STATUS_PROCESS_IS_TERMINATING {
+        return SuspendDecision::WaitForExit;
+    }
+    if status == NT_STATUS_DLL_INIT_FAILED {
+        if matches!(exit_code, Some(code) if code != WIN_STILL_ACTIVE) {
+            return SuspendDecision::WaitForExit;
+        }
+        return SuspendDecision::RetryLoader;
+    }
+    SuspendDecision::Failed(status)
+}
+
 fn suspend_pid(image: &str, pid: u32) -> Result<(), String> {
+    use windows::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
+    use windows::Win32::System::Threading::{
+        GetExitCodeProcess, OpenProcess, PROCESS_ACCESS_RIGHTS, PROCESS_QUERY_LIMITED_INFORMATION,
+        PROCESS_SYNCHRONIZE, WaitForSingleObject,
+    };
+    const PROCESS_SUSPEND_RESUME: u32 = 0x0800;
+    let access = PROCESS_ACCESS_RIGHTS(
+        PROCESS_SUSPEND_RESUME | PROCESS_QUERY_LIMITED_INFORMATION.0 | PROCESS_SYNCHRONIZE.0,
+    );
     unsafe {
-        let opened = windows::Win32::System::Threading::OpenProcess(
-            windows::Win32::System::Threading::PROCESS_ACCESS_RIGHTS(0x0800),
-            false,
-            pid,
-        );
+        let opened = OpenProcess(access, false, pid);
         let Ok(process) = opened else {
             return if image_pid(image) == Some(pid) {
                 Err(format!("open {image}"))
@@ -1553,32 +1590,80 @@ fn suspend_pid(image: &str, pid: u32) -> Result<(), String> {
                 Ok(())
             };
         };
-        // Suspending a process that is still inside the loader returns
-        // STATUS_DLL_INIT_FAILED. The host is alive; the call can succeed
-        // once that init finishes.
-        // STATUS_DLL_INIT_FAILED: still inside the loader.
-        // STATUS_PROCESS_IS_TERMINATING: already leaving, so there is
-        // nothing left to freeze.
-        const DLL_INIT_FAILED: i32 = 0xC000_0142_u32 as i32;
-        const PROCESS_IS_TERMINATING: i32 = 0xC000_010A_u32 as i32;
-        let deadline = Instant::now() + Duration::from_secs(2);
-        let mut status = NtSuspendProcess(process.0);
-        let mut tries = 1u32;
-        while status == DLL_INIT_FAILED && tries < 40 && Instant::now() < deadline {
-            thread::sleep(Duration::from_millis(50));
-            status = NtSuspendProcess(process.0);
-            tries += 1;
-        }
-        let _ = windows::Win32::Foundation::CloseHandle(process);
-        if status == 0
-            || image_pid(image) != Some(pid)
-            || (status == PROCESS_IS_TERMINATING && image_pid(image) != Some(pid))
-        {
-            Ok(())
-        } else {
-            Err(format!("suspend {image} returned {status}"))
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut last_status;
+        loop {
+            last_status = NtSuspendProcess(process.0);
+            let mut code = 0u32;
+            let exit_code = GetExitCodeProcess(process, &mut code).ok().map(|()| code);
+            let listed = image_pid(image) == Some(pid);
+            match classify_suspend_result(last_status, exit_code, listed) {
+                SuspendDecision::Suspended => {
+                    let _ = CloseHandle(process);
+                    return Ok(());
+                }
+                SuspendDecision::WaitForExit => {
+                    let waited = WaitForSingleObject(process, 5000);
+                    let _ = CloseHandle(process);
+                    if waited == WAIT_OBJECT_0 || image_pid(image) != Some(pid) {
+                        return Ok(());
+                    }
+                    return Err(format!(
+                        "suspend {image} returned {last_status:#x} and process did not exit"
+                    ));
+                }
+                SuspendDecision::RetryLoader => {
+                    if Instant::now() >= deadline {
+                        let _ = CloseHandle(process);
+                        return Err(format!(
+                            "suspend {image} stayed at STATUS_DLL_INIT_FAILED ({last_status:#x}, exit={exit_code:?})"
+                        ));
+                    }
+                    thread::sleep(Duration::from_millis(50));
+                }
+                SuspendDecision::Failed(code) => {
+                    let _ = CloseHandle(process);
+                    return Err(format!("suspend {image} returned {code:#x}"));
+                }
+            }
         }
     }
+}
+
+#[test]
+fn suspend_classification_handles_exiting_and_loader_states() {
+    assert_eq!(
+        classify_suspend_result(0, Some(WIN_STILL_ACTIVE), true),
+        SuspendDecision::Suspended
+    );
+    assert_eq!(
+        classify_suspend_result(NT_STATUS_DLL_INIT_FAILED, Some(WIN_STILL_ACTIVE), false),
+        SuspendDecision::Suspended
+    );
+    assert_eq!(
+        classify_suspend_result(
+            NT_STATUS_PROCESS_IS_TERMINATING,
+            Some(WIN_STILL_ACTIVE),
+            true
+        ),
+        SuspendDecision::WaitForExit
+    );
+    assert_eq!(
+        classify_suspend_result(
+            NT_STATUS_DLL_INIT_FAILED,
+            Some(NT_STATUS_DLL_INIT_FAILED as u32),
+            true
+        ),
+        SuspendDecision::WaitForExit
+    );
+    assert_eq!(
+        classify_suspend_result(NT_STATUS_DLL_INIT_FAILED, Some(WIN_STILL_ACTIVE), true),
+        SuspendDecision::RetryLoader
+    );
+    assert_eq!(
+        classify_suspend_result(-5, Some(WIN_STILL_ACTIVE), true),
+        SuspendDecision::Failed(-5)
+    );
 }
 
 fn image_running(image: &str) -> bool {

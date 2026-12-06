@@ -2340,7 +2340,12 @@ fn changing_the_hotkey_makes_the_new_hotkey_lock() {
     assert!(
         wait_for(Duration::from_secs(20), || {
             let text = status_file(&status_path);
-            text.contains("hotkey=ok") && text.contains("chord=Ctrl+Alt+Shift+K")
+            if text.contains("hotkey=failed") {
+                panic!("the app failed to register the saved hotkey:\n{text}");
+            }
+            text.contains("hotkey=ok")
+                && text.contains("service=running")
+                && text.contains("chord=Ctrl+Alt+Shift+K")
         }),
         "the app did not register the saved hotkey: {}",
         status_file(&status_path)
@@ -2373,8 +2378,11 @@ fn global_hotkey_locks_and_the_probe_confirms() {
     let _owner = KillChild(Some(spawn_owner(&session, &status_path)));
     assert!(
         wait_for(Duration::from_secs(20), || {
-            status_file(&status_path).contains("hotkey=ok")
-                && status_file(&status_path).contains("service=running")
+            let text = status_file(&status_path);
+            if text.contains("hotkey=failed") {
+                panic!("the app failed to register the hotkey:\n{text}");
+            }
+            text.contains("hotkey=ok") && text.contains("service=running")
         }),
         "the app did not register the hotkey: {}",
         status_file(&status_path)
