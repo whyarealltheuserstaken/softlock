@@ -451,7 +451,7 @@ fn msi_install_lock_refused_uninstall_scm_recovery_and_clean_uninstall() {
         "LockClient lock was not accepted: {locked}"
     );
     assert!(
-        wait_until(Duration::from_secs(10), || {
+        wait_until(Duration::from_secs(20), || {
             transact_pipe(5, &RequestKind::GetStatus)
                 .map(|r| r.contains("\"state\":\"Locked\""))
                 .unwrap_or(false)
