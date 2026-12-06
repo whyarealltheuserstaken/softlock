@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use zeroize::Zeroize;
 
 use crate::ipc::{IPC_VERSION, IpcError, MAX_FRAME, encode_frame, message_json};
-use crate::platform::{GuardHealth, OverlayHealth};
+use crate::platform::{GuardHealth, LockScreenLook, OverlayHealth};
 use crate::state::{LaunchNonce, Secret};
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -20,6 +20,8 @@ pub enum ServiceToHost {
     Arm {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         message: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        look: Option<LockScreenLook>,
     },
     /// Which secret fields the prompt may offer. Password is the account
     /// password. PIN is this product's PIN, and only when a hash is stored.

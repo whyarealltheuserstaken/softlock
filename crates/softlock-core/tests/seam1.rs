@@ -1019,6 +1019,8 @@ fn ipc_response_kinds_serialize_to_versioned_json_snapshots() {
                 guard: healthy_guard(),
                 overlay: healthy_overlay(),
                 last_fallback: None,
+                service_version: None,
+                last_self_check_utc_ms: None,
             },
         ),
         ("response-accepted", ResponseKind::Accepted),
@@ -2887,4 +2889,76 @@ fn startup_recovery_recheck_reverts_when_logon_ended_and_stays_fail_closed_on_sa
             reason: FailReason::HostExited
         }
     ));
+}
+
+#[test]
+fn lock_screen_look_maps_every_display_mode_and_round_trips_toml() {
+    use softlock_core::{
+        Config, DisplayMode, HeatCheck, LockScreenLook, PowerButton, ScreenDisplay, TriState,
+        UserConfig, published_schema_json, schema_accepts_document,
+    };
+
+    let schema = published_schema_json();
+    for (display, dim_percent, expected_mode) in [
+        (ScreenDisplay::Opaque, 50, DisplayMode::Opaque),
+        (
+            ScreenDisplay::Dimmed,
+            65,
+            DisplayMode::Dimmed { percent: 65 },
+        ),
+        (ScreenDisplay::Transparent, 50, DisplayMode::Transparent),
+    ] {
+        let mut cfg = UserConfig::default();
+        cfg.lock.display = display;
+        cfg.lock.dim_percent = dim_percent;
+        cfg.lock.message = "Agent build running".to_string();
+        cfg.lock.show_clock = false;
+        cfg.keep_awake.battery_floor_percent = 25;
+        cfg.keep_awake.keep_display_on = TriState::Always;
+        cfg.keep_awake.heat_check = HeatCheck::Off;
+        cfg.hardening.power_button = PowerButton::Default;
+
+        let toml = cfg.to_toml_document().expect("valid config toml");
+        schema_accepts_document(&schema, &toml).expect("published schema accepts generated toml");
+        let parsed = Config::parse(&toml).expect("parse generated toml");
+        assert_eq!(parsed.parsed(), &cfg);
+        assert_eq!(
+            parsed.lock_screen_look(),
+            LockScreenLook {
+                display: expected_mode,
+                message: Some("Agent build running".to_string()),
+                show_clock: false,
+            }
+        );
+    }
+
+    let mut bad_dim = UserConfig::default();
+    bad_dim.lock.display = ScreenDisplay::Dimmed;
+    bad_dim.lock.dim_percent = 95;
+    assert!(bad_dim.to_toml_document().is_err());
+
+    let mut bad_floor = UserConfig::default();
+    bad_floor.keep_awake.battery_floor_percent = 3;
+    assert!(bad_floor.to_toml_document().is_err());
+    bad_floor.keep_awake.battery_floor_percent = 55;
+    assert!(bad_floor.to_toml_document().is_err());
+}
+
+#[test]
+fn status_response_carries_optional_service_version_and_last_self_check() {
+    let status = ResponseKind::Status {
+        state: StateName::Unlocked,
+        lock_source: None,
+        guard: healthy_guard(),
+        overlay: healthy_overlay(),
+        last_fallback: None,
+        service_version: Some("0.1.0".to_string()),
+        last_self_check_utc_ms: Some(1_763_635_620_000),
+    };
+    let json = softlock_core::message_json(42, &status).expect("status json");
+    assert!(json.contains("\"service_version\":\"0.1.0\""), "{json}");
+    assert!(
+        json.contains("\"last_self_check_utc_ms\":1763635620000"),
+        "{json}"
+    );
 }

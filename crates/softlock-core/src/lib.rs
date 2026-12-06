@@ -30,8 +30,10 @@ pub use backoff::{
     restore_backoff, stamp_inside_window, unreadable_lockout_policy,
 };
 pub use config::{
-    CONFIG_ERRORS_NAME, CONFIG_FILE_NAME, Config, HotkeyChord, MAX_CONFIG_BYTES, UpdateChannel,
-    UserConfig, hotkey_in_document, parse_hotkey, published_schema_json, schema_accepts_document,
+    CONFIG_ERRORS_NAME, CONFIG_FILE_NAME, Config, HardeningSection, HeatCheck, HotkeyChord,
+    KeepAwakeSection, LockSection, MAX_CONFIG_BYTES, NetworkSection, PowerButton, ScreenDisplay,
+    TriState, UpdateChannel, UserConfig, hotkey_in_document, parse_hotkey, published_schema_json,
+    schema_accepts_document,
 };
 pub use controller::Event;
 pub use controller::{LockController, Rejection};
@@ -67,11 +69,11 @@ pub use pin::{
     hash_softlock_pin, verify_softlock_pin,
 };
 pub use platform::{
-    AwakeGuard, AwakeRequest, CapabilityReport, Credentials, DiskEncryption, EncryptionStatus,
-    GuardError, GuardHealth, HardenError, Hardening, HardeningConfig, HardeningPlan, InputGuard,
-    LockScreenLook, OsLockError, Overlay, OverlayError, OverlayHealth, PassthroughTarget,
-    PhysicalInputSink, PlannedChange, Platform, PolicySetting, PolicySettings, Power, PowerCaps,
-    PowerError, PromptView, SessionControl, SessionId, SessionInfo, Support,
+    AwakeGuard, AwakeRequest, CapabilityReport, Credentials, DiskEncryption, DisplayMode,
+    EncryptionStatus, GuardError, GuardHealth, HardenError, Hardening, HardeningConfig,
+    HardeningPlan, InputGuard, LockScreenLook, OsLockError, Overlay, OverlayError, OverlayHealth,
+    PassthroughTarget, PhysicalInputSink, PlannedChange, Platform, PolicySetting, PolicySettings,
+    Power, PowerCaps, PowerError, PromptView, SessionControl, SessionId, SessionInfo, Support,
     UNSUPPORTED_PLATFORM_MESSAGE, UnsupportedPlatform, UserId, Verdict,
 };
 pub use settings_journal::{

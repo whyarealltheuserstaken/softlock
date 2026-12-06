@@ -7,7 +7,10 @@ mod power;
 mod probe;
 mod registry;
 
-pub use capture::{CaptureMethod, MethodCapture, capture_marker, capture_near, window_pixels};
+pub use capture::{
+    CaptureMethod, MethodCapture, capture_marker, capture_near, capture_screen_rect_near,
+    window_pixels,
+};
 pub use devices::{DeviceInfo, snapshot_devices};
 pub use display::{
     AttachedOutput, OsIdentity, ResolutionChange, attach_output, change_primary_resolution,

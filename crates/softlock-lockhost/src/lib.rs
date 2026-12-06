@@ -33,7 +33,8 @@ pub use dev_marker::dev_launch_marker_bytes;
 pub use live_marker::marker_bytes as live_fail_closed_marker_bytes;
 #[cfg(windows)]
 pub use win::{
-    DevConfig, DevError, DevLock, OVERLAY_MARKER, current_session_id, disconnect_session,
+    DevConfig, DevError, DevLock, OVERLAY_MARKER, current_session_id, dimmed_alpha,
+    disconnect_session, preview_window_title, run_preview,
 };
 
 /// Private-channel entry point. The service spawns this process.

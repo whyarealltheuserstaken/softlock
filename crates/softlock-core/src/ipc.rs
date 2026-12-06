@@ -78,6 +78,10 @@ pub enum ResponseKind {
         guard: GuardHealth,
         overlay: OverlayHealth,
         last_fallback: Option<Fallback>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        service_version: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        last_self_check_utc_ms: Option<u64>,
     },
     Accepted,
     AlreadyLocked,

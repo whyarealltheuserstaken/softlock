@@ -13,6 +13,57 @@ export const MIN_PIN_LEN = 4;
 
 export type LockSourceName = "Hotkey" | "Tray" | "App";
 export type UpdateChannelName = "stable" | "dev";
+export type ScreenDisplayMode = "opaque" | "dimmed" | "transparent";
+export type TriStateValue = "auto" | "always" | "never";
+export type HeatCheckMode = "auto" | "off";
+export type PowerButtonMode = "do_nothing" | "default";
+
+export interface UserSettings {
+  schema_version: number;
+  lock: {
+    hotkey: string;
+    message: string;
+    show_clock: boolean;
+    display: ScreenDisplayMode;
+    dim_percent: number;
+  };
+  unlock: {
+    methods: string[];
+    softlock_pin_enabled: boolean;
+  };
+  keep_awake: {
+    enabled: boolean;
+    keep_display_on: TriStateValue;
+    battery_floor_percent: number;
+    heat_check: HeatCheckMode;
+  };
+  pause: {
+    enabled: boolean;
+    apps: Array<{ path: string; mode: "efficiency" | "suspend" }>;
+  };
+  network: {
+    keep_online: boolean;
+    notify_on_drop: boolean;
+  };
+  takeover: {
+    win_l: boolean;
+    idle_lock: boolean;
+    idle_minutes: number;
+    lid_close: boolean;
+  };
+  hardening: {
+    disable_touch_pen: boolean;
+    disable_game_controllers: boolean;
+    uac_require_credentials: boolean;
+    suppress_notifications: boolean;
+    stop_accessibility_input: boolean;
+    power_button: PowerButtonMode;
+  };
+  updates: {
+    channel: UpdateChannelName;
+    auto_check: boolean;
+  };
+}
 
 export interface UpdateView {
   channel: UpdateChannelName;
@@ -31,14 +82,27 @@ export interface FakeUpdateEntry {
   isDowngrade?: boolean;
 }
 
+export interface FakeStatusPatch {
+  serviceVersion?: string | null;
+  lastSelfCheckUtcMs?: number | null;
+  thermalSources?: string[];
+  powerFallbackNotice?: string;
+}
+
 export interface OwnerView {
   serviceRunning: boolean;
   locked: boolean;
   state: string;
   lockSource: string | null;
   sources: string;
+  serviceVersion: string | null;
+  lastSelfCheckUtcMs: number | null;
+  thermalSources: string[];
+  powerFallbackNotice: string;
   setPinCount: number;
   hardLockCount: number;
+  previewCount: number;
+  previewError: string | null;
   quit: boolean;
   serviceStop: boolean;
   fieldError: string | null;
@@ -48,6 +112,8 @@ export interface OwnerView {
   configHotkey: string;
   configResult: string;
   editing: boolean;
+  settings: UserSettings;
+  settingsSaved: boolean;
   update: UpdateView;
 }
 
@@ -67,6 +133,8 @@ export interface IpcBridge {
   current(): OwnerView;
   acceptConfig(): OwnerView;
   declineConfig(): OwnerView;
+  saveSettings(settings: UserSettings): Promise<OwnerView>;
+  openPreview(look: UserSettings["lock"]): Promise<OwnerView>;
   checkUpdates(): Promise<OwnerView>;
   installUpdate(confirmDowngrade: boolean): Promise<OwnerView>;
   setUpdateChannel(channel: UpdateChannelName): Promise<OwnerView>;
@@ -86,7 +154,77 @@ declare global {
     __SOFTLOCK_CONFIG_DISK__?: (document: string) => void;
     __SOFTLOCK_ACCEPT_CONFIG__?: () => void;
     __SOFTLOCK_UPDATE_FEED__?: Partial<Record<UpdateChannelName, FakeUpdateEntry | null>>;
+    __SOFTLOCK_STATUS__?: (patch: FakeStatusPatch) => void;
   }
+}
+
+export function defaultSettings(): UserSettings {
+  return {
+    schema_version: 1,
+    lock: {
+      hotkey: "Ctrl+Alt+Shift+L",
+      message: "",
+      show_clock: true,
+      display: "opaque",
+      dim_percent: 50,
+    },
+    unlock: {
+      methods: ["windows_hello"],
+      softlock_pin_enabled: false,
+    },
+    keep_awake: {
+      enabled: true,
+      keep_display_on: "auto",
+      battery_floor_percent: 15,
+      heat_check: "auto",
+    },
+    pause: {
+      enabled: false,
+      apps: [],
+    },
+    network: {
+      keep_online: true,
+      notify_on_drop: true,
+    },
+    takeover: {
+      win_l: false,
+      idle_lock: false,
+      idle_minutes: 10,
+      lid_close: false,
+    },
+    hardening: {
+      disable_touch_pen: true,
+      disable_game_controllers: true,
+      uac_require_credentials: true,
+      suppress_notifications: true,
+      stop_accessibility_input: true,
+      power_button: "do_nothing",
+    },
+    updates: {
+      channel: "stable",
+      auto_check: true,
+    },
+  };
+}
+
+export function cloneSettings(settings: UserSettings): UserSettings {
+  return {
+    schema_version: settings.schema_version,
+    lock: { ...settings.lock },
+    unlock: {
+      ...settings.unlock,
+      methods: [...settings.unlock.methods],
+    },
+    keep_awake: { ...settings.keep_awake },
+    pause: {
+      enabled: settings.pause.enabled,
+      apps: settings.pause.apps.map((app) => ({ ...app })),
+    },
+    network: { ...settings.network },
+    takeover: { ...settings.takeover },
+    hardening: { ...settings.hardening },
+    updates: { ...settings.updates },
+  };
 }
 
 export function formatLocalClock(atUtcMs: number): string {
@@ -118,6 +256,29 @@ export function pinErrorText(code: string | null): string | null {
   return null;
 }
 
+function validateSettingsClient(settings: UserSettings): string[] {
+  const errors: string[] = [];
+  if (!/^Ctrl\+Alt\+Shift\+[A-Za-z0-9]$/.test(settings.lock.hotkey)) {
+    errors.push("lock.hotkey: unsupported chord");
+  }
+  if ([...settings.lock.message].length > 200 || /[\u0000-\u001f\u007f]/.test(settings.lock.message)) {
+    errors.push("lock.message: unsupported");
+  }
+  if (
+    settings.lock.display === "dimmed" &&
+    (settings.lock.dim_percent < 10 || settings.lock.dim_percent > 90)
+  ) {
+    errors.push("lock.dim_percent: out of range");
+  }
+  if (
+    settings.keep_awake.battery_floor_percent < 5 ||
+    settings.keep_awake.battery_floor_percent > 50
+  ) {
+    errors.push("keep_awake.battery_floor_percent: out of range");
+  }
+  return errors;
+}
+
 function emptyView(): OwnerView {
   return {
     serviceRunning: true,
@@ -125,8 +286,14 @@ function emptyView(): OwnerView {
     state: "Unlocked",
     lockSource: null,
     sources: "",
+    serviceVersion: "0.1.0",
+    lastSelfCheckUtcMs: Date.UTC(2026, 10, 20, 12, 0, 0),
+    thermalSources: [],
+    powerFallbackNotice: "",
     setPinCount: 0,
     hardLockCount: 0,
+    previewCount: 0,
+    previewError: null,
     quit: false,
     serviceStop: false,
     fieldError: null,
@@ -136,6 +303,8 @@ function emptyView(): OwnerView {
     configHotkey: "Ctrl+Alt+Shift+L",
     configResult: "",
     editing: true,
+    settings: defaultSettings(),
+    settingsSaved: false,
     update: {
       channel: "stable",
       autoCheck: true,
@@ -165,7 +334,7 @@ class FakeBridge implements IpcBridge {
   readonly kind = FAKE_BRIDGE;
   private view = emptyView();
   private listeners = new Set<(view: OwnerView) => void>();
-  private effective = "hotkey = \"Ctrl+Alt+Shift+L\"\n";
+  private effective = 'hotkey = "Ctrl+Alt+Shift+L"\n';
   private pending: string | null = null;
 
   constructor() {
@@ -189,7 +358,7 @@ class FakeBridge implements IpcBridge {
       this.emit();
     };
     window.__SOFTLOCK_CONFIG_ERRORS__ = (errors: string) => {
-      this.view = { ...this.view, configErrors: errors };
+      this.view = { ...this.view, configErrors: errors, settingsSaved: false };
       this.emit();
     };
     window.__SOFTLOCK_CONFIG_OFFER__ = (pending: boolean) => {
@@ -208,7 +377,26 @@ class FakeBridge implements IpcBridge {
         serviceRunning: true,
         locked: false,
         state: "Unlocked",
+        editing: !this.view.configOffer,
         notice: fallbackNotice(atUtcMs, reason),
+      };
+      this.emit();
+    };
+    window.__SOFTLOCK_STATUS__ = (patch: FakeStatusPatch) => {
+      this.view = {
+        ...this.view,
+        serviceVersion:
+          patch.serviceVersion !== undefined ? patch.serviceVersion : this.view.serviceVersion,
+        lastSelfCheckUtcMs:
+          patch.lastSelfCheckUtcMs !== undefined
+            ? patch.lastSelfCheckUtcMs
+            : this.view.lastSelfCheckUtcMs,
+        thermalSources:
+          patch.thermalSources !== undefined ? [...patch.thermalSources] : this.view.thermalSources,
+        powerFallbackNotice:
+          patch.powerFallbackNotice !== undefined
+            ? patch.powerFallbackNotice
+            : this.view.powerFallbackNotice,
       };
       this.emit();
     };
@@ -288,6 +476,63 @@ class FakeBridge implements IpcBridge {
     return this.view;
   }
 
+  async saveSettings(settings: UserSettings): Promise<OwnerView> {
+    if (this.view.locked || !this.view.serviceRunning) {
+      this.view = {
+        ...this.view,
+        configErrors: ui.lockedBanner,
+        settingsSaved: false,
+      };
+      this.emit();
+      return this.view;
+    }
+    const errors = validateSettingsClient(settings);
+    if (errors.length > 0) {
+      this.view = {
+        ...this.view,
+        configErrors: errors.join("\n"),
+        settingsSaved: false,
+      };
+      this.emit();
+      return this.view;
+    }
+    const next = cloneSettings(settings);
+    this.effective = `hotkey = "${next.lock.hotkey}"\n`;
+    this.view = {
+      ...this.view,
+      settings: next,
+      configHotkey: next.lock.hotkey,
+      configErrors: "",
+      configResult: "Applied",
+      settingsSaved: true,
+      update: {
+        ...this.view.update,
+        channel: next.updates.channel,
+        autoCheck: next.updates.auto_check,
+      },
+    };
+    this.emit();
+    return this.view;
+  }
+
+  async openPreview(_look: UserSettings["lock"]): Promise<OwnerView> {
+    if (this.view.locked || !this.view.serviceRunning) {
+      this.view = {
+        ...this.view,
+        previewError: ui.lockedBanner,
+      };
+      this.emit();
+      return this.view;
+    }
+    this.view = {
+      ...this.view,
+      previewCount: this.view.previewCount + 1,
+      previewError: null,
+    };
+    this.emit();
+    return this.view;
+  }
+
   acceptConfig(): OwnerView {
     this.acceptOnService();
     return this.view;
@@ -310,11 +555,16 @@ class FakeBridge implements IpcBridge {
     } else {
       this.effective = document;
       this.pending = null;
+      const hotkey = hotkeyOf(document);
       this.view = {
         ...this.view,
         configOffer: false,
         editing: true,
-        configHotkey: hotkeyOf(document),
+        configHotkey: hotkey,
+        settings: {
+          ...this.view.settings,
+          lock: { ...this.view.settings.lock, hotkey },
+        },
       };
     }
     this.emit();
@@ -332,12 +582,17 @@ class FakeBridge implements IpcBridge {
     }
     this.effective = applied.document;
     this.pending = null;
+    const hotkey = hotkeyOf(this.effective);
     this.view = {
       ...this.view,
       configOffer: false,
       editing: true,
-      configHotkey: hotkeyOf(this.effective),
+      configHotkey: hotkey,
       configResult: applied.kind,
+      settings: {
+        ...this.view.settings,
+        lock: { ...this.view.settings.lock, hotkey },
+      },
     };
     this.emit();
   }
@@ -456,6 +711,10 @@ class FakeBridge implements IpcBridge {
     }
     this.view = {
       ...this.view,
+      settings: {
+        ...this.view.settings,
+        updates: { ...this.view.settings.updates, channel },
+      },
       update: {
         ...this.view.update,
         channel,
@@ -476,6 +735,10 @@ class FakeBridge implements IpcBridge {
     }
     this.view = {
       ...this.view,
+      settings: {
+        ...this.view.settings,
+        updates: { ...this.view.settings.updates, auto_check: autoCheck },
+      },
       update: {
         ...this.view.update,
         autoCheck,
@@ -565,6 +828,48 @@ class TauriBridge implements IpcBridge {
     return this.view;
   }
 
+  async saveSettings(settings: UserSettings): Promise<OwnerView> {
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      const outcome = await invoke<SettingsSaveDto>("save_settings", { settings });
+      this.view = {
+        ...this.view,
+        settings: outcome.settings,
+        configHotkey: outcome.settings.lock.hotkey,
+        configErrors: outcome.errors.join("\n"),
+        configResult: outcome.applied ? "Applied" : "",
+        settingsSaved: outcome.applied,
+      };
+    } catch {
+      this.view = failClosed(this.view);
+    }
+    this.emit();
+    return this.view;
+  }
+
+  async openPreview(look: UserSettings["lock"]): Promise<OwnerView> {
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      const outcome = await invoke<PreviewDto>("open_preview", {
+        request: {
+          display: look.display,
+          dim_percent: look.dim_percent,
+          show_clock: look.show_clock,
+          message: look.message,
+        },
+      });
+      this.view = {
+        ...this.view,
+        previewCount: outcome.opened ? this.view.previewCount + 1 : this.view.previewCount,
+        previewError: outcome.error,
+      };
+    } catch {
+      this.view = { ...this.view, previewError: "Could not launch preview" };
+    }
+    this.emit();
+    return this.view;
+  }
+
   acceptConfig(): OwnerView {
     if (this.view.locked || !this.view.configOffer) {
       this.emit();
@@ -588,8 +893,9 @@ class TauriBridge implements IpcBridge {
       const { invoke } = await import("@tauri-apps/api/core");
       const dto = await invoke<ViewDto>("accept_config");
       this.apply(dto);
+      const settings = await invoke<UserSettings>("get_settings");
       if (!this.view.locked && !this.view.configOffer) {
-        this.view = { ...this.view, configResult: "Applied" };
+        this.view = { ...this.view, settings, configResult: "Applied" };
         this.emit();
       }
     } catch {
@@ -691,6 +997,9 @@ class TauriBridge implements IpcBridge {
       const { invoke } = await import("@tauri-apps/api/core");
       const dto = await invoke<ViewDto>("owner_view");
       this.apply(dto);
+      const settings = await invoke<UserSettings>("get_settings");
+      this.view = { ...this.view, settings };
+      this.emit();
       const upd = await invoke<UpdateDto>("update_state");
       this.applyUpdate(upd);
     } catch {
@@ -726,6 +1035,8 @@ class TauriBridge implements IpcBridge {
       state: dto.service_running ? dto.state : "Locked",
       lockSource: source,
       sources,
+      serviceVersion: dto.service_version ?? this.view.serviceVersion,
+      lastSelfCheckUtcMs: dto.last_self_check_utc_ms ?? this.view.lastSelfCheckUtcMs,
       serviceStop: false,
       notice: dto.notice ?? this.view.notice,
       configErrors: dto.config_errors ?? this.view.configErrors,
@@ -750,10 +1061,23 @@ interface ViewDto {
   lock_source: string | null;
   status_line: string;
   service_line: string;
+  service_version?: string | null;
+  last_self_check_utc_ms?: number | null;
   notice?: string;
   config_errors?: string;
   config_offer?: boolean;
   config_hotkey?: string;
+}
+
+interface SettingsSaveDto {
+  applied: boolean;
+  settings: UserSettings;
+  errors: string[];
+}
+
+interface PreviewDto {
+  opened: boolean;
+  error: string | null;
 }
 
 interface UpdateDto {

@@ -22,7 +22,7 @@ pub use model::{
     PowerSnapshot, RegistryChange, RegistryData, RegistryDiff, RegistryPath, RegistryRoot,
     RegistrySnapshot, diff_devices, diff_power, diff_registry,
 };
-pub use pixels::{MARKER, Rgb, count_near};
+pub use pixels::{MARKER, Rgb, blend_rgb, count_near};
 pub use powercfg::parse_powercfg_requests;
 
 /// The desktop probe, captures, and live snapshots run on Windows.
@@ -53,9 +53,9 @@ pub use win::{
 pub use win::{
     CaptureMethod, DeviceInfo, FocusState, HarnessError, HookObservation, KeyboardFocus,
     MethodCapture, PowerHold, Probe, RecordedClick, RecordedInput, capture_marker, capture_near,
-    cursor_position, delete_tree, keyboard_focus, observe_injected_key, put_dword, send_left_click,
-    send_mouse_absolute, send_mouse_move, send_virtual_key, snapshot_devices, snapshot_key,
-    snapshot_power_requests, snapshot_values, window_pixels,
+    capture_screen_rect_near, cursor_position, delete_tree, keyboard_focus, observe_injected_key,
+    put_dword, send_left_click, send_mouse_absolute, send_mouse_move, send_virtual_key,
+    snapshot_devices, snapshot_key, snapshot_power_requests, snapshot_values, window_pixels,
 };
 
 #[cfg(test)]

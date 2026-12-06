@@ -7,6 +7,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::name::PRODUCT_DISPLAY_NAME;
+use crate::platform::{DisplayMode, LockScreenLook};
 
 /// Largest config document accepted from disk or from `PutConfig`.
 pub const MAX_CONFIG_BYTES: usize = 64 * 1024;
@@ -20,10 +21,7 @@ const DEFAULT_HOTKEY: &str = "Ctrl+Alt+Shift+L";
 pub struct Config {
     schema_version: u64,
     document: String,
-    hotkey: String,
-    message: String,
-    update_channel: UpdateChannel,
-    update_auto_check: bool,
+    parsed: UserConfig,
 }
 
 impl Config {
@@ -39,20 +37,28 @@ impl Config {
         &self.document
     }
 
+    pub fn parsed(&self) -> &UserConfig {
+        &self.parsed
+    }
+
     pub fn hotkey(&self) -> &str {
-        &self.hotkey
+        &self.parsed.lock.hotkey
     }
 
     pub fn message(&self) -> &str {
-        &self.message
+        &self.parsed.lock.message
+    }
+
+    pub fn lock_screen_look(&self) -> LockScreenLook {
+        self.parsed.lock_screen_look()
     }
 
     pub fn update_channel(&self) -> UpdateChannel {
-        self.update_channel
+        self.parsed.updates.channel
     }
 
     pub fn update_auto_check(&self) -> bool {
-        self.update_auto_check
+        self.parsed.updates.auto_check
     }
 
     pub fn parse(toml: &str) -> Result<Self, Vec<String>> {
@@ -74,10 +80,7 @@ impl Config {
         }
         Ok(Self {
             schema_version: u64::from(document.schema_version),
-            hotkey: document.lock.hotkey.clone(),
-            message: document.lock.message.clone(),
-            update_channel: document.updates.channel,
-            update_auto_check: document.updates.auto_check,
+            parsed: document,
             document: toml.to_string(),
         })
     }
@@ -116,6 +119,10 @@ impl ConfigStore {
 
     pub fn message(&self) -> &str {
         self.config.message()
+    }
+
+    pub fn lock_screen_look(&self) -> LockScreenLook {
+        self.config.lock_screen_look()
     }
 
     pub fn update_channel(&self) -> UpdateChannel {
@@ -388,6 +395,89 @@ impl Default for UpdatesSection {
 }
 
 impl UserConfig {
+    pub fn lock_screen_look(&self) -> LockScreenLook {
+        let display = match self.lock.display {
+            ScreenDisplay::Opaque => DisplayMode::Opaque,
+            ScreenDisplay::Dimmed => DisplayMode::Dimmed {
+                percent: self.lock.dim_percent.clamp(10, 90),
+            },
+            ScreenDisplay::Transparent => DisplayMode::Transparent,
+        };
+        let message = if self.lock.message.is_empty() {
+            None
+        } else {
+            Some(self.lock.message.clone())
+        };
+        LockScreenLook {
+            display,
+            message,
+            show_clock: self.lock.show_clock,
+        }
+    }
+
+    pub fn to_toml_document(&self) -> Result<String, Vec<String>> {
+        let mut errors = self.check();
+        if !errors.is_empty() {
+            errors.sort();
+            errors.dedup();
+            return Err(errors);
+        }
+        let mut table = toml::map::Map::new();
+        table.insert(
+            "schema_version".to_string(),
+            toml::Value::Integer(i64::from(self.schema_version)),
+        );
+        table.insert(
+            "lock".to_string(),
+            toml::Value::try_from(&self.lock).map_err(|_| vec!["invalid config".to_string()])?,
+        );
+        if self.unlock != UnlockSection::default() {
+            table.insert(
+                "unlock".to_string(),
+                toml::Value::try_from(&self.unlock)
+                    .map_err(|_| vec!["invalid config".to_string()])?,
+            );
+        }
+        table.insert(
+            "keep_awake".to_string(),
+            toml::Value::try_from(&self.keep_awake)
+                .map_err(|_| vec!["invalid config".to_string()])?,
+        );
+        if self.pause != PauseSection::default() {
+            table.insert(
+                "pause".to_string(),
+                toml::Value::try_from(&self.pause)
+                    .map_err(|_| vec!["invalid config".to_string()])?,
+            );
+        }
+        table.insert(
+            "network".to_string(),
+            toml::Value::try_from(&self.network).map_err(|_| vec!["invalid config".to_string()])?,
+        );
+        if self.takeover != TakeoverSection::default() {
+            table.insert(
+                "takeover".to_string(),
+                toml::Value::try_from(&self.takeover)
+                    .map_err(|_| vec!["invalid config".to_string()])?,
+            );
+        }
+        if self.hardening != HardeningSection::default() {
+            table.insert(
+                "hardening".to_string(),
+                toml::Value::try_from(&self.hardening)
+                    .map_err(|_| vec!["invalid config".to_string()])?,
+            );
+        }
+        table.insert(
+            "updates".to_string(),
+            toml::Value::try_from(&self.updates).map_err(|_| vec!["invalid config".to_string()])?,
+        );
+        let encoded = toml::to_string_pretty(&toml::Value::Table(table))
+            .map_err(|_| vec!["invalid config".to_string()])?;
+        Config::parse(&encoded)?;
+        Ok(encoded)
+    }
+
     fn check(&self) -> Vec<String> {
         let mut errors = Vec::new();
         if self.schema_version != 1 {

@@ -23,6 +23,8 @@ pub struct OwnerView {
     pub service_running: bool,
     pub state: Option<StateName>,
     pub lock_source: Option<LockSource>,
+    pub service_version: Option<String>,
+    pub last_self_check_utc_ms: Option<u64>,
 }
 
 impl OwnerView {
@@ -31,6 +33,8 @@ impl OwnerView {
             service_running: false,
             state: None,
             lock_source: None,
+            service_version: None,
+            last_self_check_utc_ms: None,
         }
     }
 
@@ -42,6 +46,8 @@ impl OwnerView {
             service_running: true,
             state: None,
             lock_source: None,
+            service_version: None,
+            last_self_check_utc_ms: None,
         }
     }
 
@@ -97,16 +103,24 @@ pub fn decode_response(frame: &[u8]) -> Result<ResponseKind, IpcError> {
 pub fn view_from_status(response: &ResponseKind) -> OwnerView {
     match response {
         ResponseKind::Status {
-            state, lock_source, ..
+            state,
+            lock_source,
+            service_version,
+            last_self_check_utc_ms,
+            ..
         } => OwnerView {
             service_running: true,
             state: Some(*state),
             lock_source: *lock_source,
+            service_version: service_version.clone(),
+            last_self_check_utc_ms: *last_self_check_utc_ms,
         },
         ResponseKind::StateChanged { state } => OwnerView {
             service_running: true,
             state: Some(*state),
             lock_source: None,
+            service_version: None,
+            last_self_check_utc_ms: None,
         },
         _ => OwnerView::unknown(),
     }
@@ -116,8 +130,14 @@ pub fn view_from_status(response: &ResponseKind) -> OwnerView {
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn view_after(previous: &OwnerView, event: &Result<ResponseKind, IpcError>) -> OwnerView {
     match event {
-        Ok(response @ ResponseKind::StateChanged { .. })
-        | Ok(response @ ResponseKind::Status { .. }) => view_from_status(response),
+        Ok(response @ ResponseKind::Status { .. }) => view_from_status(response),
+        Ok(ResponseKind::StateChanged { state }) => OwnerView {
+            service_running: true,
+            state: Some(*state),
+            lock_source: None,
+            service_version: previous.service_version.clone(),
+            last_self_check_utc_ms: previous.last_self_check_utc_ms,
+        },
         Ok(ResponseKind::Accepted) | Ok(ResponseKind::FellBackToOsLock { .. }) => previous.clone(),
         Ok(ResponseKind::Busy) => OwnerView::busy(),
         _ => OwnerView::unknown(),
@@ -235,6 +255,8 @@ mod tests {
                 service_running: true,
                 state: Some(StateName::Unlocked),
                 lock_source: None,
+                service_version: Some("0.1.0".to_string()),
+                last_self_check_utc_ms: Some(1_763_635_600_000),
             },
             &Err(IpcError::Malformed),
         );
@@ -262,6 +284,8 @@ mod tests {
                 topmost: true,
             },
             last_fallback: None,
+            service_version: Some("0.1.0".to_string()),
+            last_self_check_utc_ms: Some(1_763_635_600_000),
         };
         let json = message_json(7, &status).unwrap();
         let frame = encode_frame(&json).unwrap();
@@ -269,6 +293,8 @@ mod tests {
         let view = view_from_status(&decoded);
         assert!(view.service_running);
         assert_eq!(view.lock_source, Some(LockSource::Tray));
+        assert_eq!(view.service_version.as_deref(), Some("0.1.0"));
+        assert_eq!(view.last_self_check_utc_ms, Some(1_763_635_600_000));
         assert!(view.locked());
 
         let changed = ResponseKind::StateChanged {
@@ -307,6 +333,8 @@ mod tests {
                 service_running: true,
                 state: Some(StateName::Unlocked),
                 lock_source: None,
+                service_version: None,
+                last_self_check_utc_ms: None,
             },
             &Ok(decoded),
         );

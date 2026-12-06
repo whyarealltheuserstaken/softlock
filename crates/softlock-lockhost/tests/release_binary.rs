@@ -14,6 +14,7 @@ const PIN_STRING: &[u8] = b"softlock-present-physical-pin";
 const CLOCK_FILE: &[u8] = b"SOFTLOCK_CLOCK_FILE";
 const SESSION_USER: &[u8] = b"SOFTLOCK_SESSION_USER";
 const SESSION_DOMAIN: &[u8] = b"SOFTLOCK_SESSION_DOMAIN";
+const CAPTURE_EXCL_ENV: &[u8] = b"SOFTLOCK_TEST_DISABLE_CAPTURE_EXCLUSION";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Hit {
@@ -43,9 +44,11 @@ fn scanner_rejects_each_marker_on_its_own() {
     let clock = root.join("clock.exe");
     let session_user = root.join("user.dll");
     let session_domain = root.join("domain.dll");
+    let capture_excl = root.join("capture.exe");
     fs::write(&clock, padding(CLOCK_FILE)).unwrap();
     fs::write(&session_user, padding(SESSION_USER)).unwrap();
     fs::write(&session_domain, padding(SESSION_DOMAIN)).unwrap();
+    fs::write(&capture_excl, padding(CAPTURE_EXCL_ENV)).unwrap();
 
     let string_hits = scan(&root, "string-only.rlib");
     assert!(
@@ -82,6 +85,7 @@ fn scanner_rejects_each_marker_on_its_own() {
     );
     assert!(scan(&root, "user.dll").iter().any(|hit| hit.string));
     assert!(scan(&root, "domain.dll").iter().any(|hit| hit.string));
+    assert!(scan(&root, "capture.exe").iter().any(|hit| hit.string));
     let _ = fs::remove_dir_all(root);
 }
 
@@ -286,7 +290,8 @@ fn scan(root: &Path, name_filter: &str) -> Vec<Hit> {
         let pin_string = contains(&bytes, PIN_STRING);
         let env_hook = contains(&bytes, CLOCK_FILE)
             || contains(&bytes, SESSION_USER)
-            || contains(&bytes, SESSION_DOMAIN);
+            || contains(&bytes, SESSION_DOMAIN)
+            || contains(&bytes, CAPTURE_EXCL_ENV);
         if string
             || symbol
             || dev_string

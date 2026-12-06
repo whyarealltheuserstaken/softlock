@@ -1,14 +1,22 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import {
+    cloneSettings,
     createIpcBridge,
+    formatLocalClock,
     loadPlatformStatus,
     pinErrorText,
     serviceLine,
     statusLine,
+    type HeatCheckMode,
     type OwnerView,
+    type PowerButtonMode,
+    type ScreenDisplayMode,
+    type TriStateValue,
     type UpdateChannelName,
+    type UserSettings,
   } from "./ipc/bridge";
+  import product from "./strings/product-name.json";
   import ui from "./strings/ui.json";
   import { serviceTransparency } from "./strings/transparency";
 
@@ -16,8 +24,18 @@
   let supported = true;
   let platformMessage: string | null = null;
   let view: OwnerView = bridge.current();
+  let draft: UserSettings = cloneSettings(view.settings);
+  let draftDirty = false;
   let pin = "";
   let confirmDowngrade = false;
+
+  $: controlsDisabled = !view.editing;
+  $: previewOpacity =
+    draft.lock.display === "opaque"
+      ? 1
+      : draft.lock.display === "dimmed"
+        ? draft.lock.dim_percent / 100
+        : 0.08;
 
   onMount(() => {
     void loadPlatformStatus(bridge.kind).then((status) => {
@@ -25,7 +43,12 @@
       platformMessage = status.supported ? null : status.message;
     });
     return bridge.subscribe((next) => {
+      const settingsChanged = JSON.stringify(next.settings) !== JSON.stringify(view.settings);
       view = next;
+      if (!draftDirty || settingsChanged) {
+        draft = cloneSettings(next.settings);
+        draftDirty = false;
+      }
     });
   });
 
@@ -47,6 +70,52 @@
 
   function quit() {
     view = bridge.quit();
+  }
+
+  function updateDraft(mutator: (next: UserSettings) => void) {
+    const next = cloneSettings(draft);
+    mutator(next);
+    draft = next;
+    draftDirty = true;
+  }
+
+  async function saveSettingsForm() {
+    view = await bridge.saveSettings(draft);
+    if (view.settingsSaved) {
+      draft = cloneSettings(view.settings);
+      draftDirty = false;
+    }
+  }
+
+  async function openPreviewWindow() {
+    view = await bridge.openPreview(draft.lock);
+  }
+
+  function onDisplayModeChange(mode: ScreenDisplayMode) {
+    updateDraft((s) => {
+      s.lock.display = mode;
+    });
+  }
+
+  function onKeepDisplayChange(event: Event) {
+    const value = (event.currentTarget as HTMLSelectElement).value as TriStateValue;
+    updateDraft((s) => {
+      s.keep_awake.keep_display_on = value;
+    });
+  }
+
+  function onHeatCheckChange(event: Event) {
+    const value = (event.currentTarget as HTMLSelectElement).value as HeatCheckMode;
+    updateDraft((s) => {
+      s.keep_awake.heat_check = value;
+    });
+  }
+
+  function onPowerButtonChange(event: Event) {
+    const value = (event.currentTarget as HTMLSelectElement).value as PowerButtonMode;
+    updateDraft((s) => {
+      s.hardening.power_button = value;
+    });
   }
 
   async function checkUpdates() {
@@ -71,209 +140,1107 @@
   }
 </script>
 
-<main
-  data-ipc-bridge={bridge.kind}
-  data-platform-support={supported ? "ready" : "unsupported"}
-  data-lock-source={view.lockSource ?? ""}
-  data-sources={view.sources}
-  data-set-pin={view.setPinCount}
-  data-quit={view.quit ? "local" : "no"}
-  data-service-stop={view.serviceStop ? "true" : "false"}
-  data-locked={view.locked ? "on" : "off"}
-  data-notice={view.notice}
-  data-editing={view.editing ? "on" : "off"}
-  data-config-offer={view.configOffer ? "pending" : "none"}
-  data-config-hotkey={view.configHotkey}
-  data-config-result={view.configResult}
-  data-hard-lock={view.hardLockCount}
-  data-update-channel={view.update.channel}
-  data-update-status={view.update.status}
-  data-update-auto-check={view.update.autoCheck ? "on" : "off"}
->
-  {#if platformMessage}
-    <p class="platform-status" role="status">{platformMessage}</p>
-  {/if}
+<div class="shell">
+  <a class="skip-link" href="#main-content">{ui.skipToContent}</a>
 
-  <p class="status-line" data-testid="status-line">{statusLine(view)}</p>
-  <p class="service-line" data-testid="service-line">{serviceLine(view)}</p>
-  {#if view.notice}
-    <p data-testid="hotkey-notice">{view.notice}</p>
-  {/if}
-  {#if view.configErrors}
-    <p data-testid="config-errors" role="alert">{view.configErrors}</p>
-  {/if}
-  {#if view.configOffer}
-    <p data-testid="config-offer">{ui.applyConfig}</p>
-    <button
-      type="button"
-      data-testid="accept-config"
-      onclick={() => {
-        view = bridge.acceptConfig();
-      }}
-    >
-      {ui.applyConfig}
-    </button>
-    <button
-      type="button"
-      data-testid="decline-config"
-      onclick={() => {
-        view = bridge.declineConfig();
-      }}
-    >
-      {ui.keepConfig}
-    </button>
-  {/if}
+  <header class="sidebar">
+    <div class="brand">
+      <h1>{product.productName}</h1>
+      <p class="status-pill" data-locked={view.locked ? "on" : "off"}>
+        <span data-testid="status-line">{statusLine(view)}</span>
+      </p>
+      <p class="service-pill" data-testid="service-line">{serviceLine(view)}</p>
+    </div>
 
-  {#if bridge.kind === "fake"}
-    <section data-testid="tray">
-      <p data-testid="tray-status">{statusLine(view)}</p>
-      <p data-testid="tray-service">{serviceLine(view)}</p>
-      <button type="button" data-testid="tray-lock" onclick={lockFromTray}>{ui.lockNow}</button>
-      <button type="button" data-testid="tray-hard-lock" onclick={lockForReal}>{ui.lockForReal}</button>
-      <button type="button" data-testid="tray-quit" onclick={quit}>{ui.quit}</button>
-    </section>
-  {/if}
+    <nav aria-label={ui.navLabel}>
+      <ul>
+        <li><a href="#status-section">{ui.navStatus}</a></li>
+        <li><a href="#look-section">{ui.navLook}</a></li>
+        <li><a href="#keep-awake-section">{ui.navKeepAwake}</a></li>
+        <li><a href="#hardening-section">{ui.navHardening}</a></li>
+        <li><a href="#updates-section">{ui.navUpdates}</a></li>
+        <li><a href="#about-section">{ui.navAbout}</a></li>
+      </ul>
+    </nav>
+  </header>
 
-  <form
-    onsubmit={(event) => {
-      event.preventDefault();
-      void savePin();
-    }}
+  <main
+    id="main-content"
+    tabindex="-1"
+    data-ipc-bridge={bridge.kind}
+    data-platform-support={supported ? "ready" : "unsupported"}
+    data-lock-source={view.lockSource ?? ""}
+    data-sources={view.sources}
+    data-set-pin={view.setPinCount}
+    data-quit={view.quit ? "local" : "no"}
+    data-service-stop={view.serviceStop ? "true" : "false"}
+    data-locked={view.locked ? "on" : "off"}
+    data-notice={view.notice}
+    data-editing={view.editing ? "on" : "off"}
+    data-config-offer={view.configOffer ? "pending" : "none"}
+    data-config-hotkey={view.configHotkey}
+    data-config-result={view.configResult}
+    data-hard-lock={view.hardLockCount}
+    data-display-mode={view.settings.lock.display}
+    data-dim-percent={view.settings.lock.dim_percent}
+    data-show-clock={view.settings.lock.show_clock ? "on" : "off"}
+    data-battery-floor={view.settings.keep_awake.battery_floor_percent}
+    data-heat-check={view.settings.keep_awake.heat_check}
+    data-preview-count={view.previewCount}
+    data-service-version={view.serviceVersion ?? ""}
+    data-update-channel={view.update.channel}
+    data-update-status={view.update.status}
+    data-update-auto-check={view.update.autoCheck ? "on" : "off"}
   >
-    <label>
-      {ui.pinLabel}
-      <input data-testid="pin" type="password" bind:value={pin} autocomplete="off" />
-    </label>
-    {#if pinErrorText(view.fieldError)}
-      <p data-testid="pin-error">{pinErrorText(view.fieldError)}</p>
+    {#if platformMessage}
+      <p class="banner platform-status" role="status">{platformMessage}</p>
     {/if}
-    <button type="submit" data-testid="set-pin">{ui.setPin}</button>
-  </form>
 
-  <button type="button" data-testid="lock" onclick={lockFromApp}>{ui.lock}</button>
+    {#if controlsDisabled}
+      <p class="banner locked-banner" data-testid="locked-banner" role="alert">
+        {ui.lockedBanner}
+      </p>
+    {/if}
 
-  <section class="updates" data-testid="updates-section" aria-labelledby="updates-heading">
-    <h2 id="updates-heading">{ui.updatesHeading}</h2>
-    <label>
-      {ui.updateChannelLabel}
-      <select
-        data-testid="update-channel"
-        value={view.update.channel}
-        disabled={view.locked}
-        onchange={changeChannel}
-      >
-        <option value="stable">{ui.channelStable}</option>
-        <option value="dev">{ui.channelDev}</option>
-      </select>
-    </label>
-    <label>
-      <input
-        type="checkbox"
-        data-testid="update-auto-check"
-        checked={view.update.autoCheck}
-        disabled={view.locked}
-        onchange={changeAutoCheck}
-      />
-      {ui.updateAutoCheckLabel}
-    </label>
-    <button
-      type="button"
-      data-testid="check-updates"
-      disabled={view.locked}
-      onclick={checkUpdates}
-    >
-      {ui.checkForUpdates}
-    </button>
+    {#if view.notice}
+      <p class="banner notice-banner" data-testid="hotkey-notice">{view.notice}</p>
+    {/if}
 
-    {#if view.update.status === "available" || view.update.status === "downgrade"}
-      <div data-testid="update-prompt" role="status">
-        <p data-testid="update-heading">{ui.updateAvailable}</p>
-        <p data-testid="update-version">{view.update.availableVersion}</p>
-        <p data-testid="update-notes">{view.update.notes}</p>
-        {#if view.update.isDowngrade}
-          <label>
-            <input
-              type="checkbox"
-              data-testid="confirm-downgrade"
-              bind:checked={confirmDowngrade}
-              disabled={view.locked}
-            />
-            {ui.confirmDowngrade}
-          </label>
-        {/if}
-        <button
-          type="button"
-          data-testid="install-update"
-          disabled={view.locked || (view.update.isDowngrade && !confirmDowngrade)}
-          onclick={installUpdate}
-        >
-          {ui.installUpdate}
+    {#if view.powerFallbackNotice}
+      <p class="banner notice-banner" data-testid="power-fallback-notice">
+        {view.powerFallbackNotice}
+      </p>
+    {/if}
+
+    {#if view.configErrors}
+      <p class="banner error-banner" data-testid="config-errors" role="alert">
+        {view.configErrors}
+      </p>
+    {/if}
+
+    {#if view.configOffer}
+      <section class="card offer-card" aria-label={ui.applyConfig}>
+        <p data-testid="config-offer">{ui.applyConfig}</p>
+        <div class="actions">
+          <button
+            type="button"
+            class="btn primary"
+            data-testid="accept-config"
+            onclick={() => {
+              view = bridge.acceptConfig();
+            }}
+          >
+            {ui.applyConfig}
+          </button>
+          <button
+            type="button"
+            class="btn"
+            data-testid="decline-config"
+            onclick={() => {
+              view = bridge.declineConfig();
+            }}
+          >
+            {ui.keepConfig}
+          </button>
+        </div>
+      </section>
+    {/if}
+
+    {#if bridge.kind === "fake"}
+      <section class="card tray-card" data-testid="tray" aria-label="Tray controls">
+        <p data-testid="tray-status">{statusLine(view)}</p>
+        <p data-testid="tray-service">{serviceLine(view)}</p>
+        <div class="actions">
+          <button type="button" class="btn" data-testid="tray-lock" onclick={lockFromTray}>
+            {ui.lockNow}
+          </button>
+          <button type="button" class="btn" data-testid="tray-hard-lock" onclick={lockForReal}>
+            {ui.lockForReal}
+          </button>
+          <button type="button" class="btn" data-testid="tray-quit" onclick={quit}>
+            {ui.quit}
+          </button>
+        </div>
+      </section>
+    {/if}
+
+    <section id="status-section" class="card" aria-labelledby="status-heading">
+      <h2 id="status-heading">{ui.statusHeading}</h2>
+      <dl class="status-grid">
+        <div>
+          <dt>{ui.serviceVersionLabel}</dt>
+          <dd data-testid="service-version">{view.serviceVersion ?? ui.unknownValue}</dd>
+        </div>
+        <div>
+          <dt>{ui.lastSelfCheckLabel}</dt>
+          <dd data-testid="last-self-check">
+            {view.lastSelfCheckUtcMs !== null
+              ? formatLocalClock(view.lastSelfCheckUtcMs)
+              : ui.neverChecked}
+          </dd>
+        </div>
+      </dl>
+
+      <div class="actions">
+        <button type="button" class="btn primary" data-testid="lock" onclick={lockFromApp}>
+          {ui.lock}
         </button>
       </div>
-    {:else if view.update.status === "up-to-date"}
-      <p data-testid="update-status">{ui.updateUpToDate}</p>
-    {:else if view.update.status === "installing"}
-      <p data-testid="update-status">{ui.updateInstalling}</p>
-    {:else if view.update.status === "error" && view.update.error}
-      <p data-testid="update-status" role="alert">{view.update.error}</p>
-    {/if}
-  </section>
 
-  <section
-    class="about-service"
-    data-testid="about-service"
-    aria-labelledby="about-service-heading"
-  >
-    <h2 id="about-service-heading">{serviceTransparency.title}</h2>
-    <p>{serviceTransparency.intro}</p>
-    <p class="fail-closed">{serviceTransparency.failClosed}</p>
-    {#each serviceTransparency.sections as section (section.id)}
-      <article data-testid={`about-section-${section.id}`}>
-        <h3>{section.heading}</h3>
-        <p>{section.body}</p>
-        {#if section.items.length > 0}
-          <ul>
-            {#each section.items as item}
-              <li>{item}</li>
-            {/each}
-          </ul>
+      <form
+        class="inline-form"
+        onsubmit={(event) => {
+          event.preventDefault();
+          void savePin();
+        }}
+      >
+        <label for="pin-input">
+          {ui.pinLabel}
+        </label>
+        <input
+          id="pin-input"
+          data-testid="pin"
+          type="password"
+          bind:value={pin}
+          autocomplete="off"
+          disabled={controlsDisabled}
+        />
+        {#if pinErrorText(view.fieldError)}
+          <p class="field-error" data-testid="pin-error" role="alert">
+            {pinErrorText(view.fieldError)}
+          </p>
         {/if}
-      </article>
-    {/each}
-  </section>
-</main>
+        <button type="submit" class="btn" data-testid="set-pin" disabled={controlsDisabled}>
+          {ui.setPin}
+        </button>
+      </form>
+    </section>
+
+    <form
+      class="settings-form"
+      onsubmit={(event) => {
+        event.preventDefault();
+        void saveSettingsForm();
+      }}
+    >
+      <section id="look-section" class="card" aria-labelledby="look-heading">
+        <h2 id="look-heading">{ui.lookHeading}</h2>
+
+        <fieldset class="radio-group" disabled={controlsDisabled}>
+          <legend>{ui.displayModeLegend}</legend>
+          <label class="radio-row">
+            <input
+              type="radio"
+              name="display-mode"
+              value="opaque"
+              data-testid="display-opaque"
+              checked={draft.lock.display === "opaque"}
+              onchange={() => onDisplayModeChange("opaque")}
+            />
+            <span>
+              <strong>{ui.displayOpaque}</strong>
+              <span class="hint">{ui.displayOpaqueDesc}</span>
+            </span>
+          </label>
+          <label class="radio-row">
+            <input
+              type="radio"
+              name="display-mode"
+              value="dimmed"
+              data-testid="display-dimmed"
+              checked={draft.lock.display === "dimmed"}
+              onchange={() => onDisplayModeChange("dimmed")}
+            />
+            <span>
+              <strong>{ui.displayDimmed}</strong>
+              <span class="hint">{ui.displayDimmedDesc}</span>
+            </span>
+          </label>
+          <label class="radio-row">
+            <input
+              type="radio"
+              name="display-mode"
+              value="transparent"
+              data-testid="display-transparent"
+              checked={draft.lock.display === "transparent"}
+              onchange={() => onDisplayModeChange("transparent")}
+            />
+            <span>
+              <strong>{ui.displayTransparent}</strong>
+              <span class="hint">{ui.displayTransparentDesc}</span>
+            </span>
+          </label>
+        </fieldset>
+
+        <div class="field">
+          <label for="dim-percent-input">
+            {ui.dimPercentLabel}:
+            <span class="range-value" data-testid="dim-percent-value">{draft.lock.dim_percent}%</span>
+          </label>
+          <input
+            id="dim-percent-input"
+            type="range"
+            min="10"
+            max="90"
+            step="5"
+            data-testid="dim-percent"
+            value={draft.lock.dim_percent}
+            disabled={controlsDisabled || draft.lock.display !== "dimmed"}
+            oninput={(event) => {
+              const val = Number((event.currentTarget as HTMLInputElement).value);
+              updateDraft((s) => {
+                s.lock.dim_percent = val;
+              });
+            }}
+          />
+        </div>
+
+        <div class="field">
+          <label for="lock-message-input">{ui.lockMessageLabel}</label>
+          <input
+            id="lock-message-input"
+            type="text"
+            maxlength="200"
+            placeholder={ui.lockMessagePlaceholder}
+            data-testid="lock-message"
+            value={draft.lock.message}
+            disabled={controlsDisabled}
+            oninput={(event) => {
+              const val = (event.currentTarget as HTMLInputElement).value;
+              updateDraft((s) => {
+                s.lock.message = val;
+              });
+            }}
+          />
+        </div>
+
+        <label class="checkbox-row">
+          <input
+            type="checkbox"
+            data-testid="show-clock"
+            checked={draft.lock.show_clock}
+            disabled={controlsDisabled}
+            onchange={(event) => {
+              const checked = (event.currentTarget as HTMLInputElement).checked;
+              updateDraft((s) => {
+                s.lock.show_clock = checked;
+              });
+            }}
+          />
+          <span>{ui.showClockLabel}</span>
+        </label>
+
+        <div class="field">
+          <label for="lock-hotkey-input">{ui.hotkeyLabel}</label>
+          <input
+            id="lock-hotkey-input"
+            type="text"
+            aria-describedby="hotkey-hint"
+            data-testid="lock-hotkey"
+            value={draft.lock.hotkey}
+            disabled={controlsDisabled}
+            oninput={(event) => {
+              const val = (event.currentTarget as HTMLInputElement).value;
+              updateDraft((s) => {
+                s.lock.hotkey = val;
+              });
+            }}
+          />
+          <p id="hotkey-hint" class="hint">{ui.hotkeyHint}</p>
+        </div>
+
+        <div class="preview-frame" data-testid="live-preview-card" aria-label={ui.previewButton}>
+          <div class="preview-desktop" aria-hidden="true"></div>
+          <div
+            class="preview-overlay"
+            style={`background-color: rgba(15, 23, 38, ${previewOpacity});`}
+          >
+            <div class="preview-card-inner">
+              <p class="preview-title">{product.productName}</p>
+              {#if draft.lock.show_clock}
+                <p class="preview-clock" data-testid="preview-clock">12:00</p>
+              {/if}
+              <p class="preview-caption">{ui.previewWindowCaption}</p>
+              {#if draft.lock.message}
+                <p class="preview-message" data-testid="preview-message">{draft.lock.message}</p>
+              {/if}
+            </div>
+          </div>
+        </div>
+
+        <div class="actions">
+          <button
+            type="button"
+            class="btn"
+            data-testid="preview-lock-screen"
+            disabled={controlsDisabled}
+            onclick={openPreviewWindow}
+          >
+            {ui.previewButton}
+          </button>
+          <button
+            type="submit"
+            class="btn primary"
+            data-testid="save-settings"
+            disabled={controlsDisabled}
+          >
+            {ui.saveSettings}
+          </button>
+        </div>
+        <p class="hint">{ui.previewHint}</p>
+        {#if view.previewError}
+          <p class="field-error" data-testid="preview-error" role="alert">{view.previewError}</p>
+        {/if}
+        {#if view.settingsSaved}
+          <p class="saved-note" data-testid="settings-saved">{ui.settingsSaved}</p>
+        {/if}
+      </section>
+
+      <section id="keep-awake-section" class="card" aria-labelledby="keep-awake-heading">
+        <h2 id="keep-awake-heading">{ui.keepAwakeHeading}</h2>
+
+        <label class="checkbox-row">
+          <input
+            type="checkbox"
+            data-testid="keep-awake-enabled"
+            checked={draft.keep_awake.enabled}
+            disabled={controlsDisabled}
+            onchange={(event) => {
+              const checked = (event.currentTarget as HTMLInputElement).checked;
+              updateDraft((s) => {
+                s.keep_awake.enabled = checked;
+              });
+            }}
+          />
+          <span>{ui.keepAwakeEnabled}</span>
+        </label>
+
+        <div class="field">
+          <label for="keep-display-select">{ui.keepDisplayOnLabel}</label>
+          <select
+            id="keep-display-select"
+            data-testid="keep-display-on"
+            value={draft.keep_awake.keep_display_on}
+            disabled={controlsDisabled}
+            onchange={onKeepDisplayChange}
+          >
+            <option value="auto">{ui.triAuto}</option>
+            <option value="always">{ui.triAlways}</option>
+            <option value="never">{ui.triNever}</option>
+          </select>
+        </div>
+
+        <div class="field">
+          <label for="battery-floor-input">
+            {ui.batteryFloorLabel}:
+            <span class="range-value" data-testid="battery-floor-value">
+              {draft.keep_awake.battery_floor_percent}%
+            </span>
+          </label>
+          <input
+            id="battery-floor-input"
+            type="range"
+            min="5"
+            max="50"
+            step="1"
+            data-testid="battery-floor"
+            value={draft.keep_awake.battery_floor_percent}
+            disabled={controlsDisabled}
+            oninput={(event) => {
+              const val = Number((event.currentTarget as HTMLInputElement).value);
+              updateDraft((s) => {
+                s.keep_awake.battery_floor_percent = val;
+              });
+            }}
+          />
+        </div>
+
+        <div class="field">
+          <label for="heat-check-select">{ui.heatCheckLabel}</label>
+          <select
+            id="heat-check-select"
+            data-testid="heat-check"
+            value={draft.keep_awake.heat_check}
+            disabled={controlsDisabled}
+            onchange={onHeatCheckChange}
+          >
+            <option value="auto">{ui.heatCheckAuto}</option>
+            <option value="off">{ui.heatCheckOff}</option>
+          </select>
+        </div>
+
+        <div class="thermal-box" data-testid="heat-sources">
+          <h3>{ui.heatSourcesHeading}</h3>
+          {#if view.thermalSources.length > 0}
+            <ul>
+              {#each view.thermalSources as source}
+                <li>{source}</li>
+              {/each}
+            </ul>
+          {:else}
+            <p class="hint">{ui.heatNoSensors}</p>
+          {/if}
+        </div>
+
+        <label class="checkbox-row">
+          <input
+            type="checkbox"
+            data-testid="keep-online"
+            checked={draft.network.keep_online}
+            disabled={controlsDisabled}
+            onchange={(event) => {
+              const checked = (event.currentTarget as HTMLInputElement).checked;
+              updateDraft((s) => {
+                s.network.keep_online = checked;
+              });
+            }}
+          />
+          <span>{ui.keepOnlineLabel}</span>
+        </label>
+
+        <label class="checkbox-row">
+          <input
+            type="checkbox"
+            data-testid="notify-on-drop"
+            checked={draft.network.notify_on_drop}
+            disabled={controlsDisabled}
+            onchange={(event) => {
+              const checked = (event.currentTarget as HTMLInputElement).checked;
+              updateDraft((s) => {
+                s.network.notify_on_drop = checked;
+              });
+            }}
+          />
+          <span>{ui.notifyOnDropLabel}</span>
+        </label>
+      </section>
+
+      <section id="hardening-section" class="card" aria-labelledby="hardening-heading">
+        <h2 id="hardening-heading">{ui.hardeningHeading}</h2>
+        <p class="hint">{ui.hardeningIntro}</p>
+
+        <details class="disclosure" data-testid="hardening-disclosure">
+          <summary data-testid="hardening-summary">{ui.hardeningDisclosure}</summary>
+          <div class="disclosure-body">
+            <label class="checkbox-row">
+              <input
+                type="checkbox"
+                data-testid="harden-touch-pen"
+                checked={draft.hardening.disable_touch_pen}
+                disabled={controlsDisabled}
+                onchange={(event) => {
+                  const checked = (event.currentTarget as HTMLInputElement).checked;
+                  updateDraft((s) => {
+                    s.hardening.disable_touch_pen = checked;
+                  });
+                }}
+              />
+              <span>{ui.hardenTouchPen}</span>
+            </label>
+
+            <label class="checkbox-row">
+              <input
+                type="checkbox"
+                data-testid="harden-gamepads"
+                checked={draft.hardening.disable_game_controllers}
+                disabled={controlsDisabled}
+                onchange={(event) => {
+                  const checked = (event.currentTarget as HTMLInputElement).checked;
+                  updateDraft((s) => {
+                    s.hardening.disable_game_controllers = checked;
+                  });
+                }}
+              />
+              <span>{ui.hardenGamepads}</span>
+            </label>
+
+            <label class="checkbox-row">
+              <input
+                type="checkbox"
+                data-testid="harden-uac"
+                checked={draft.hardening.uac_require_credentials}
+                disabled={controlsDisabled}
+                onchange={(event) => {
+                  const checked = (event.currentTarget as HTMLInputElement).checked;
+                  updateDraft((s) => {
+                    s.hardening.uac_require_credentials = checked;
+                  });
+                }}
+              />
+              <span>{ui.hardenUac}</span>
+            </label>
+
+            <label class="checkbox-row">
+              <input
+                type="checkbox"
+                data-testid="harden-notifications"
+                checked={draft.hardening.suppress_notifications}
+                disabled={controlsDisabled}
+                onchange={(event) => {
+                  const checked = (event.currentTarget as HTMLInputElement).checked;
+                  updateDraft((s) => {
+                    s.hardening.suppress_notifications = checked;
+                  });
+                }}
+              />
+              <span>{ui.hardenNotifications}</span>
+            </label>
+
+            <label class="checkbox-row">
+              <input
+                type="checkbox"
+                data-testid="harden-accessibility"
+                checked={draft.hardening.stop_accessibility_input}
+                disabled={controlsDisabled}
+                onchange={(event) => {
+                  const checked = (event.currentTarget as HTMLInputElement).checked;
+                  updateDraft((s) => {
+                    s.hardening.stop_accessibility_input = checked;
+                  });
+                }}
+              />
+              <span>{ui.hardenAccessibility}</span>
+            </label>
+
+            <div class="field">
+              <label for="power-button-select">{ui.hardenPowerButton}</label>
+              <select
+                id="power-button-select"
+                data-testid="harden-power-button"
+                value={draft.hardening.power_button}
+                disabled={controlsDisabled}
+                onchange={onPowerButtonChange}
+              >
+                <option value="do_nothing">{ui.powerButtonDoNothing}</option>
+                <option value="default">{ui.powerButtonDefault}</option>
+              </select>
+            </div>
+          </div>
+        </details>
+      </section>
+    </form>
+
+    <section
+      id="updates-section"
+      class="card updates"
+      data-testid="updates-section"
+      aria-labelledby="updates-heading"
+    >
+      <h2 id="updates-heading">{ui.updatesHeading}</h2>
+      <div class="field">
+        <label for="update-channel-select">{ui.updateChannelLabel}</label>
+        <select
+          id="update-channel-select"
+          data-testid="update-channel"
+          value={view.update.channel}
+          disabled={controlsDisabled}
+          onchange={changeChannel}
+        >
+          <option value="stable">{ui.channelStable}</option>
+          <option value="dev">{ui.channelDev}</option>
+        </select>
+      </div>
+
+      <label class="checkbox-row">
+        <input
+          type="checkbox"
+          data-testid="update-auto-check"
+          checked={view.update.autoCheck}
+          disabled={controlsDisabled}
+          onchange={changeAutoCheck}
+        />
+        <span>{ui.updateAutoCheckLabel}</span>
+      </label>
+
+      <div class="actions">
+        <button
+          type="button"
+          class="btn"
+          data-testid="check-updates"
+          disabled={controlsDisabled}
+          onclick={checkUpdates}
+        >
+          {ui.checkForUpdates}
+        </button>
+      </div>
+
+      {#if view.update.status === "available" || view.update.status === "downgrade"}
+        <div class="update-box" data-testid="update-prompt" role="status">
+          <p data-testid="update-heading">{ui.updateAvailable}</p>
+          <p data-testid="update-version">{view.update.availableVersion}</p>
+          <p data-testid="update-notes">{view.update.notes}</p>
+          {#if view.update.isDowngrade}
+            <label class="checkbox-row">
+              <input
+                type="checkbox"
+                data-testid="confirm-downgrade"
+                bind:checked={confirmDowngrade}
+                disabled={controlsDisabled}
+              />
+              <span>{ui.confirmDowngrade}</span>
+            </label>
+          {/if}
+          <button
+            type="button"
+            class="btn primary"
+            data-testid="install-update"
+            disabled={controlsDisabled || (view.update.isDowngrade && !confirmDowngrade)}
+            onclick={installUpdate}
+          >
+            {ui.installUpdate}
+          </button>
+        </div>
+      {:else if view.update.status === "up-to-date"}
+        <p data-testid="update-status">{ui.updateUpToDate}</p>
+      {:else if view.update.status === "installing"}
+        <p data-testid="update-status">{ui.updateInstalling}</p>
+      {:else if view.update.status === "error" && view.update.error}
+        <p class="field-error" data-testid="update-status" role="alert">{view.update.error}</p>
+      {/if}
+    </section>
+
+    <section
+      id="about-section"
+      class="card about-service"
+      data-testid="about-service"
+      aria-labelledby="about-service-heading"
+    >
+      <h2 id="about-service-heading">{serviceTransparency.title}</h2>
+      <p>{serviceTransparency.intro}</p>
+      <p class="fail-closed">{serviceTransparency.failClosed}</p>
+      {#each serviceTransparency.sections as section (section.id)}
+        <article data-testid={`about-section-${section.id}`}>
+          <h3>{section.heading}</h3>
+          <p>{section.body}</p>
+          {#if section.items.length > 0}
+            <ul>
+              {#each section.items as item}
+                <li>{item}</li>
+              {/each}
+            </ul>
+          {/if}
+        </article>
+      {/each}
+    </section>
+  </main>
+</div>
 
 <style>
-  main {
+  :global(:root) {
+    color-scheme: light dark;
+    --bg-mica: #f3f5f9;
+    --bg-sidebar: rgba(255, 255, 255, 0.78);
+    --bg-card: rgba(255, 255, 255, 0.92);
+    --bg-subtle: #e9edf5;
+    --border: #cdd4e0;
+    --text-primary: #141821;
+    --text-secondary: #434c5e;
+    --accent: #005a9e;
+    --accent-hover: #004578;
+    --accent-fg: #ffffff;
+    --danger-bg: #fdecec;
+    --danger-border: #b42318;
+    --danger-text: #7a1710;
+    --notice-bg: #edf4fc;
+    --notice-border: #005a9e;
+    --notice-text: #0f2c4d;
+    --focus-ring: #005a9e;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :global(:root) {
+      --bg-mica: #181c24;
+      --bg-sidebar: rgba(30, 35, 46, 0.84);
+      --bg-card: rgba(34, 40, 52, 0.92);
+      --bg-subtle: #252c3a;
+      --border: #3d475c;
+      --text-primary: #f2f5fa;
+      --text-secondary: #c0cadb;
+      --accent: #0f6cbd;
+      --accent-hover: #115ea3;
+      --accent-fg: #ffffff;
+      --danger-bg: #3b171b;
+      --danger-border: #f07178;
+      --danger-text: #ffd6d9;
+      --notice-bg: #172a40;
+      --notice-border: #66b8ff;
+      --notice-text: #dceeff;
+      --focus-ring: #66b8ff;
+    }
+  }
+
+  :global(body) {
     margin: 0;
+    background: var(--bg-mica);
+    color: var(--text-primary);
+    font-family: "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
+    line-height: 1.5;
+  }
+
+  .skip-link {
+    position: absolute;
+    left: -9999px;
+    top: 0.5rem;
+    padding: 0.5rem 1rem;
+    background: var(--accent);
+    color: var(--accent-fg);
+    border-radius: 6px;
+    text-decoration: none;
+    z-index: 100;
+  }
+
+  .skip-link:focus {
+    left: 0.75rem;
+  }
+
+  .shell {
+    display: grid;
+    grid-template-columns: 240px minmax(0, 1fr);
     min-height: 100vh;
-    color: CanvasText;
-    background: Canvas;
-    font-family: "Segoe UI Variable", "Segoe UI", sans-serif;
   }
 
-  .platform-status,
-  .status-line,
-  .service-line {
+  @media (max-width: 720px) {
+    .shell {
+      grid-template-columns: 1fr;
+    }
+  }
+
+  .sidebar {
+    background: var(--bg-sidebar);
+    backdrop-filter: blur(20px);
+    border-right: 1px solid var(--border);
+    padding: 1.5rem 1rem;
+    display: flex;
+    flex-direction: column;
+    gap: 1.25rem;
+  }
+
+  .brand h1 {
+    margin: 0 0 0.5rem;
+    font-size: 1.375rem;
+    font-weight: 600;
+  }
+
+  .status-pill,
+  .service-pill {
+    margin: 0.25rem 0;
+    font-size: 0.875rem;
+    color: var(--text-secondary);
+  }
+
+  nav ul {
+    list-style: none;
+    padding: 0;
     margin: 0;
-    padding: 1.5rem 1.5rem 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+  }
+
+  nav a {
+    display: block;
+    padding: 0.5rem 0.75rem;
+    border-radius: 6px;
+    color: var(--text-primary);
+    text-decoration: none;
+    font-weight: 500;
+    transition: background-color 120ms ease;
+  }
+
+  nav a:hover {
+    background: var(--bg-subtle);
+  }
+
+  main {
+    padding: 1.5rem;
+    max-width: 820px;
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+  }
+
+  .settings-form {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+  }
+
+  .card {
+    background: var(--bg-card);
+    backdrop-filter: blur(12px);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 1.25rem;
+  }
+
+  h2 {
+    margin: 0 0 0.75rem;
     font-size: 1.125rem;
+    font-weight: 600;
   }
 
-  form,
-  button,
-  section {
-    margin: 1rem 1.5rem;
+  h3 {
+    margin: 0.75rem 0 0.35rem;
+    font-size: 1rem;
+    font-weight: 600;
   }
 
-  label {
-    display: block;
-    margin-bottom: 0.5rem;
+  .banner {
+    margin: 0;
+    padding: 0.75rem 1rem;
+    border-radius: 8px;
+    border: 1px solid var(--notice-border);
+    background: var(--notice-bg);
+    color: var(--notice-text);
+    font-weight: 500;
   }
 
-  input {
-    display: block;
-    margin-top: 0.25rem;
+  .error-banner,
+  .locked-banner {
+    border-color: var(--danger-border);
+    background: var(--danger-bg);
+    color: var(--danger-text);
+  }
+
+  .status-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    gap: 0.75rem;
+    margin: 0 0 1rem;
+  }
+
+  .status-grid dt {
+    font-size: 0.8125rem;
+    color: var(--text-secondary);
+  }
+
+  .status-grid dd {
+    margin: 0.15rem 0 0;
+    font-weight: 600;
+  }
+
+  .field {
+    margin: 0.75rem 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+  }
+
+  .inline-form {
+    margin-top: 1rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    max-width: 320px;
+  }
+
+  fieldset.radio-group {
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 0.75rem 1rem;
+    margin: 0 0 0.75rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+  }
+
+  legend {
+    padding: 0 0.35rem;
+    font-weight: 600;
+  }
+
+  .radio-row,
+  .checkbox-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.6rem;
+    margin: 0.4rem 0;
+    cursor: pointer;
+  }
+
+  .radio-row span,
+  .checkbox-row span {
+    display: flex;
+    flex-direction: column;
+  }
+
+  input[type="text"],
+  input[type="password"],
+  select {
     font: inherit;
+    padding: 0.45rem 0.65rem;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--bg-card);
+    color: var(--text-primary);
+    max-width: 420px;
+  }
+
+  input[type="range"] {
+    max-width: 320px;
+    accent-color: var(--accent);
+  }
+
+  input[type="checkbox"],
+  input[type="radio"] {
+    accent-color: var(--accent);
+    margin-top: 0.2rem;
+  }
+
+  .hint {
+    margin: 0.2rem 0 0;
+    font-size: 0.875rem;
+    color: var(--text-secondary);
+  }
+
+  .field-error {
+    margin: 0.35rem 0 0;
+    font-size: 0.875rem;
+    font-weight: 600;
+    color: var(--danger-text);
+  }
+
+  .saved-note {
+    margin: 0.5rem 0 0;
+    font-size: 0.875rem;
+    font-weight: 600;
+    color: var(--accent);
+  }
+
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.6rem;
+    margin-top: 0.85rem;
+  }
+
+  .btn {
+    font: inherit;
+    font-weight: 600;
+    padding: 0.5rem 1rem;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--bg-subtle);
+    color: var(--text-primary);
+    cursor: pointer;
+    transition: background-color 120ms ease;
+  }
+
+  .btn.primary {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--accent-fg);
+  }
+
+  .btn.primary:hover:not(:disabled) {
+    background: var(--accent-hover);
+  }
+
+  .btn:disabled,
+  input:disabled,
+  select:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+
+  .preview-frame {
+    position: relative;
+    margin-top: 1rem;
+    height: 150px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    overflow: hidden;
+  }
+
+  .preview-desktop {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(135deg, #1b344d 0%, #2b5073 55%, #3c6991 100%);
+  }
+
+  .preview-overlay {
+    position: relative;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0.75rem;
+    text-align: center;
+    color: #ffffff;
+  }
+
+  .preview-card-inner {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.2rem;
+    padding: 0.5rem 1rem;
+    border-radius: 8px;
+    background: rgba(12, 18, 30, 0.82);
+  }
+
+  .preview-title,
+  .preview-clock,
+  .preview-caption,
+  .preview-message {
+    margin: 0;
+  }
+
+  .preview-title {
+    font-weight: 600;
+  }
+
+  .preview-clock {
+    font-size: 1.5rem;
+    font-weight: 700;
+  }
+
+  .thermal-box {
+    margin: 0.75rem 0;
+    padding: 0.75rem 1rem;
+    border-radius: 8px;
+    background: var(--bg-subtle);
+  }
+
+  .thermal-box h3 {
+    margin-top: 0;
+  }
+
+  .disclosure {
+    margin-top: 0.5rem;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 0.6rem 0.9rem;
+  }
+
+  .disclosure summary {
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .disclosure-body {
+    margin-top: 0.75rem;
+  }
+
+  .update-box {
+    margin-top: 0.75rem;
+    padding: 0.75rem 1rem;
+    border-radius: 8px;
+    background: var(--bg-subtle);
+  }
+
+  :global(:focus-visible) {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    :global(*),
+    :global(*::before),
+    :global(*::after) {
+      animation: none !important;
+      transition: none !important;
+      scroll-behavior: auto !important;
+    }
   }
 </style>
