@@ -1,0 +1,107 @@
+name: MSI installer
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - 'installer/**'
+      - 'crates/softlock-core/**'
+      - 'crates/softlock-service/**'
+      - 'crates/softlock-lockhost/**'
+      - 'crates/softlock-broker/**'
+      - 'crates/softlock-app/**'
+      - 'crates/softlock-windows/**'
+      - 'crates/softlock-seam3/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.github/workflows/msi-install.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  msi:
+    name: msi install (${{ matrix.image }})
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [windows-2022, windows-2025]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master 2026-11-15
+        with:
+          toolchain: 1.100.0
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: msi-${{ matrix.image }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: crates/softlock-app/package-lock.json
+      - name: Refuse a runner that is not GitHub-hosted
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
+            throw 'refusing a runner that is not GitHub-hosted'
+          }
+      - name: Install WiX 5 and extensions
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          dotnet tool install --global wix --version 5.0.2
+          $env:PATH = "$env:USERPROFILE\.dotnet\tools;$env:PATH"
+          wix extension add -g WixToolset.UI.wixext/5.0.2 WixToolset.Util.wixext/5.0.2
+      - name: Build front end
+        working-directory: crates/softlock-app
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci
+          npm run build
+      - name: Build release binaries, scan, and package release MSI
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:PATH = "$env:USERPROFILE\.dotnet\tools;$env:PATH"
+          cargo build --release --locked -p softlock-service -p softlock-lockhost -p softlock-broker -p softlock-app
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:SOFTLOCK_RELEASE_SCAN_DIR = "$PWD\target\release"
+          cargo test --locked -p softlock-lockhost --test release_binary -- --nocapture product_release_binaries
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\installer\windows\build-msi.ps1 -BinDir target\release -OutPath target\msi\release.msi
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build test MSI for live lock/unlock/refused-uninstall proof
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:PATH = "$env:USERPROFILE\.dotnet\tools;$env:PATH"
+          cargo build --release --locked -p softlock-service -p softlock-lockhost -p softlock-broker -p softlock-app --features softlock-service/live-fail-closed,softlock-lockhost/live-fail-closed --target-dir target/msi-live
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\installer\windows\build-msi.ps1 -BinDir target\msi-live\release -OutPath target\msi\live-test.msi
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run Seam 3 MSI install, SCM recovery, refused uninstall, and clean diff
+        shell: pwsh
+        env:
+          SOFTLOCK_MSI_PATH: ${{ github.workspace }}\target\msi\live-test.msi
+          SOFTLOCK_RELEASE_MSI_PATH: ${{ github.workspace }}\target\msi\release.msi
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cargo test --locked -p softlock-seam3 --test msi_install -- --test-threads=1 --nocapture
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Upload MSI test logs on failure
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: msi-logs-${{ matrix.image }}
+          path: ${{ runner.temp }}/softlock-msi-test/*.log
+          if-no-files-found: ignore

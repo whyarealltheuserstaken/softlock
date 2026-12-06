@@ -16,9 +16,39 @@ fn main() {
     let mut args = std::env::args().skip(1);
     match args.next().as_deref() {
         Some("--print-names") => {
+            println!("product={}", softlock_core::PRODUCT_DISPLAY_NAME);
             println!("name={}", softlock_core::SERVICE_NAME);
             println!("display={}", softlock_core::SERVICE_DISPLAY_NAME);
             println!("pipe={}", softlock_core::pipe_name());
+        }
+        Some("--print-transparency-rtf") => {
+            print!("{}", softlock_core::service_transparency_rtf());
+        }
+        Some("--prepare-uninstall") => {
+            #[cfg(windows)]
+            {
+                let code = softlock_service::prepare_uninstall_main();
+                let _ = std::io::Write::flush(&mut std::io::stderr());
+                std::process::exit(code);
+            }
+            #[cfg(not(windows))]
+            {
+                eprintln!("the service runs on Windows");
+                std::process::exit(1);
+            }
+        }
+        Some("--cleanup-uninstall") => {
+            #[cfg(windows)]
+            {
+                let code = softlock_service::cleanup_uninstall_main();
+                let _ = std::io::Write::flush(&mut std::io::stderr());
+                std::process::exit(code);
+            }
+            #[cfg(not(windows))]
+            {
+                eprintln!("the service runs on Windows");
+                std::process::exit(1);
+            }
         }
         Some("--foreground") => {
             let code = softlock_service::run_foreground();

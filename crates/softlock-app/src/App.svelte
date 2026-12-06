@@ -9,6 +9,7 @@
     type OwnerView,
   } from "./ipc/bridge";
   import ui from "./strings/ui.json";
+  import { serviceTransparency } from "./strings/transparency";
 
   const bridge = createIpcBridge();
   let supported = true;
@@ -124,6 +125,29 @@
   </form>
 
   <button type="button" data-testid="lock" onclick={lockFromApp}>{ui.lock}</button>
+
+  <section
+    class="about-service"
+    data-testid="about-service"
+    aria-labelledby="about-service-heading"
+  >
+    <h2 id="about-service-heading">{serviceTransparency.title}</h2>
+    <p>{serviceTransparency.intro}</p>
+    <p class="fail-closed">{serviceTransparency.failClosed}</p>
+    {#each serviceTransparency.sections as section (section.id)}
+      <article data-testid={`about-section-${section.id}`}>
+        <h3>{section.heading}</h3>
+        <p>{section.body}</p>
+        {#if section.items.length > 0}
+          <ul>
+            {#each section.items as item}
+              <li>{item}</li>
+            {/each}
+          </ul>
+        {/if}
+      </article>
+    {/each}
+  </section>
 </main>
 
 <style>
