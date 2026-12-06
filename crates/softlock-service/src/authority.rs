@@ -104,6 +104,7 @@ pub struct Authority {
     hello_requested: bool,
     pending_confirm_nonce: Option<LaunchNonce>,
     confirmed_sensitive: bool,
+    last_pause_summary: Option<softlock_core::PauseSummary>,
 }
 
 impl Authority {
@@ -130,6 +131,7 @@ impl Authority {
             hello_requested: false,
             pending_confirm_nonce: None,
             confirmed_sensitive: false,
+            last_pause_summary: None,
         }
     }
 
@@ -662,6 +664,34 @@ impl Authority {
                 base_revision: revision,
             },
         )
+    }
+
+    /// Evaluates `ListRunningApps` against a process snapshot. Enforces App-only
+    /// and Unlocked-only access before building suggestions.
+    pub fn list_running_apps_from(
+        &self,
+        role: Role,
+        processes: &[softlock_core::ProcessSnapshot],
+        ctx: &softlock_core::PauseContext,
+    ) -> ResponseKind {
+        if role != Role::App {
+            return ResponseKind::Unauthorized;
+        }
+        if !matches!(self.controller.state(), LockState::Unlocked) {
+            return ResponseKind::Locked;
+        }
+        let apps = softlock_core::list_running_app_candidates(processes, ctx);
+        ResponseKind::RunningApps { apps }
+    }
+
+    /// Records the post-unlock pause summary to deliver to App subscribers.
+    pub fn record_pause_summary(&mut self, summary: softlock_core::PauseSummary) {
+        self.last_pause_summary = Some(summary);
+    }
+
+    /// Pops the most recent post-unlock `PauseSummary` event, if any.
+    pub fn take_pause_summary(&mut self) -> Option<softlock_core::PauseSummary> {
+        self.last_pause_summary.take()
     }
 
     fn confirm_sensitive_change(&mut self, role: Role, token: &Secret) -> ResponseKind {

@@ -93,6 +93,32 @@
     draftDirty = false;
   }
 
+  function isAppSelectedForPause(path: string): boolean {
+    return draft.pause.apps.some((app) => app.path === path);
+  }
+
+  function pauseModeForApp(path: string): "efficiency" | "suspend" {
+    return draft.pause.apps.find((app) => app.path === path)?.mode ?? "efficiency";
+  }
+
+  function togglePauseApp(path: string, checked: boolean) {
+    updateDraft((s) => {
+      if (checked) {
+        if (!s.pause.apps.some((app) => app.path === path)) {
+          s.pause.apps = [...s.pause.apps, { path, mode: "efficiency" }];
+        }
+      } else {
+        s.pause.apps = s.pause.apps.filter((app) => app.path !== path);
+      }
+    });
+  }
+
+  function setPauseAppMode(path: string, mode: "efficiency" | "suspend") {
+    updateDraft((s) => {
+      s.pause.apps = s.pause.apps.map((app) => (app.path === path ? { ...app, mode } : app));
+    });
+  }
+
   $: controlsDisabled = !view.editing;
   $: previewOpacity =
     draft.lock.display === "opaque"
@@ -222,6 +248,7 @@
         <li><a href="#look-section">{ui.navLook}</a></li>
         <li><a href="#unlock-section">{ui.navUnlock}</a></li>
         <li><a href="#keep-awake-section">{ui.navKeepAwake}</a></li>
+        <li><a href="#pause-section">{ui.navPause}</a></li>
         <li><a href="#hardening-section">{ui.navHardening}</a></li>
         <li><a href="#updates-section">{ui.navUpdates}</a></li>
         <li><a href="#about-section">{ui.navAbout}</a></li>
@@ -258,6 +285,8 @@
     data-update-auto-check={view.update.autoCheck ? "on" : "off"}
     data-unlock-methods={view.settings.unlock.methods.join(",")}
     data-confirm-pending={view.pendingConfirmation ? "yes" : "no"}
+    data-pause-enabled={view.settings.pause.enabled ? "on" : "off"}
+    data-pause-count={view.settings.pause.apps.length}
   >
     {#if platformMessage}
       <p class="banner platform-status" role="status">{platformMessage}</p>
@@ -277,6 +306,27 @@
       <p class="banner notice-banner" data-testid="power-fallback-notice">
         {view.powerFallbackNotice}
       </p>
+    {/if}
+
+    {#if view.pauseSummary}
+      <section class="card" data-testid="pause-summary" aria-label={ui.pauseSummaryHeading}>
+        <h2>{ui.pauseSummaryHeading}</h2>
+        {#if view.pauseSummary.paused.length > 0}
+          <p data-testid="pause-summary-paused">
+            Paused and resumed: {view.pauseSummary.paused.join(", ")}
+          </p>
+        {/if}
+        {#if view.pauseSummary.skipped.length > 0}
+          <p data-testid="pause-summary-skipped">
+            Skipped: {view.pauseSummary.skipped.map((s) => `${s.path} (${s.reason})`).join(", ")}
+          </p>
+        {/if}
+        {#if view.pauseSummary.resumeFailures.length > 0}
+          <p class="field-error" data-testid="pause-summary-failures" role="alert">
+            Failed to resume: {view.pauseSummary.resumeFailures.join(", ")}
+          </p>
+        {/if}
+      </section>
     {/if}
 
     {#if view.configErrors}
@@ -784,6 +834,90 @@
           />
           <span>{ui.notifyOnDropLabel}</span>
         </label>
+      </section>
+
+      <section id="pause-section" class="card" aria-labelledby="pause-heading">
+        <h2 id="pause-heading">{ui.pauseHeading}</h2>
+        <p class="hint">{ui.pauseIntro}</p>
+
+        <label class="checkbox-row">
+          <input
+            type="checkbox"
+            data-testid="pause-enabled"
+            checked={draft.pause.enabled}
+            disabled={controlsDisabled}
+            onchange={(event) => {
+              const checked = (event.currentTarget as HTMLInputElement).checked;
+              updateDraft((s) => {
+                s.pause.enabled = checked;
+              });
+            }}
+          />
+          <span>{ui.pauseEnabledLabel}</span>
+        </label>
+
+        <ul class="method-list" data-testid="pause-picker-list">
+          {#each view.runningApps as app (app.path)}
+            {@const selected = draft.pause.apps.some((entry) => entry.path === app.path)}
+            {@const mode = draft.pause.apps.find((entry) => entry.path === app.path)?.mode ?? "efficiency"}
+            <li class="method-row" data-testid={`pause-app-${app.name.toLowerCase().replace(/\s+/g, "-")}`}>
+              {#if app.suggested}
+                <label class="checkbox-row">
+                  <input
+                    type="checkbox"
+                    data-testid={`pause-toggle-${app.name.toLowerCase().replace(/\s+/g, "-")}`}
+                    checked={selected}
+                    disabled={controlsDisabled}
+                    onchange={(event) => {
+                      togglePauseApp(app.path, (event.currentTarget as HTMLInputElement).checked);
+                    }}
+                  />
+                  <span>{app.name}</span>
+                </label>
+                {#if selected}
+                  <div class="method-actions">
+                    <select
+                      aria-label={`Pause mode for ${app.name}`}
+                      data-testid={`pause-mode-${app.name.toLowerCase().replace(/\s+/g, "-")}`}
+                      value={mode}
+                      disabled={controlsDisabled}
+                      onchange={(event) => {
+                        const val = (event.currentTarget as HTMLSelectElement).value as
+                          | "efficiency"
+                          | "suspend";
+                        setPauseAppMode(app.path, val);
+                      }}
+                    >
+                      <option value="efficiency">{ui.pauseModeEfficiency}</option>
+                      <option value="suspend">{ui.pauseModeSuspend}</option>
+                    </select>
+                  </div>
+                {/if}
+              {:else}
+                <span data-testid={`pause-unpausable-${app.name.toLowerCase().replace(/\s+/g, "-")}`}>
+                  {app.name} — {ui.pauseUnpausableLabel}: {app.skipReason}
+                </span>
+              {/if}
+            </li>
+          {/each}
+        </ul>
+
+        {#if draft.pause.apps.some((app) => app.mode === "suspend")}
+          <p class="banner notice-banner" data-testid="pause-suspend-warning" role="note">
+            {ui.pauseSuspendWarning}
+          </p>
+        {/if}
+
+        <div class="actions">
+          <button
+            type="submit"
+            class="btn primary"
+            data-testid="save-pause-settings"
+            disabled={controlsDisabled}
+          >
+            {ui.saveSettings}
+          </button>
+        </div>
       </section>
 
       <section id="hardening-section" class="card" aria-labelledby="hardening-heading">

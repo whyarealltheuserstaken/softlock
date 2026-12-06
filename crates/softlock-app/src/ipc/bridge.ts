@@ -89,6 +89,19 @@ export interface FakeStatusPatch {
   powerFallbackNotice?: string;
 }
 
+export interface RunningAppCandidate {
+  path: string;
+  name: string;
+  suggested: boolean;
+  skipReason: string | null;
+}
+
+export interface PauseSummaryView {
+  paused: string[];
+  skipped: Array<{ path: string; reason: string }>;
+  resumeFailures: string[];
+}
+
 export interface OwnerView {
   serviceRunning: boolean;
   locked: boolean;
@@ -116,6 +129,8 @@ export interface OwnerView {
   settingsSaved: boolean;
   pendingConfirmation: { fields: string[]; settings: UserSettings } | null;
   confirmError: string | null;
+  runningApps: RunningAppCandidate[];
+  pauseSummary: PauseSummaryView | null;
   update: UpdateView;
 }
 
@@ -160,6 +175,8 @@ declare global {
     __SOFTLOCK_UPDATE_FEED__?: Partial<Record<UpdateChannelName, FakeUpdateEntry | null>>;
     __SOFTLOCK_STATUS__?: (patch: FakeStatusPatch) => void;
     __SOFTLOCK_CONFIRM_RESULT__?: "approve" | "cancel";
+    __SOFTLOCK_RUNNING_APPS__?: RunningAppCandidate[];
+    __SOFTLOCK_PAUSE_SUMMARY__?: (summary: PauseSummaryView | null) => void;
   }
 }
 
@@ -329,6 +346,27 @@ function emptyView(): OwnerView {
     settingsSaved: false,
     pendingConfirmation: null,
     confirmError: null,
+    runningApps: [
+      {
+        path: "C:\\Apps\\Chat\\chat.exe",
+        name: "Chat App",
+        suggested: true,
+        skipReason: null,
+      },
+      {
+        path: "C:\\Apps\\Music\\music.exe",
+        name: "Music Player",
+        suggested: true,
+        skipReason: null,
+      },
+      {
+        path: "C:\\Apps\\Teams\\ms-teams.exe",
+        name: "Teams",
+        suggested: false,
+        skipReason: "call, recording, or remote-control app",
+      },
+    ],
+    pauseSummary: null,
     update: {
       channel: "stable",
       autoCheck: true,
@@ -424,6 +462,13 @@ class FakeBridge implements IpcBridge {
       };
       this.emit();
     };
+    window.__SOFTLOCK_PAUSE_SUMMARY__ = (summary: PauseSummaryView | null) => {
+      this.view = { ...this.view, pauseSummary: summary };
+      this.emit();
+    };
+    if (window.__SOFTLOCK_RUNNING_APPS__) {
+      this.view = { ...this.view, runningApps: window.__SOFTLOCK_RUNNING_APPS__ };
+    }
   }
 
   current(): OwnerView {

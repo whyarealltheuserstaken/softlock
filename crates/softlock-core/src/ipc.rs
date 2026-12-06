@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use zeroize::Zeroize;
 
+use crate::pause::{PauseSummary, RunningAppCandidate};
 use crate::platform::{GuardHealth, OverlayHealth};
 use crate::state::{Fallback, LockSource, Secret, StateName};
 
@@ -44,6 +45,7 @@ pub enum RequestKind {
     /// Canonical wire kind `ClearPin`. A product rename must not change it.
     ClearPin,
     Subscribe,
+    ListRunningApps,
     CheckUpdate,
     InstallUpdate {
         version: String,
@@ -122,6 +124,10 @@ pub enum ResponseKind {
     UpdateAvailable {
         version: String,
     },
+    RunningApps {
+        apps: Vec<RunningAppCandidate>,
+    },
+    PauseSummary(PauseSummary),
 }
 
 #[derive(Debug, PartialEq, Eq)]

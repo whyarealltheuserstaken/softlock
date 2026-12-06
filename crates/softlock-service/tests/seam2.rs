@@ -1274,3 +1274,113 @@ fn set_softlock_pin_without_a_passed_check_is_rejected() {
     );
     assert!(authority.pin_hash().is_none());
 }
+
+#[test]
+fn list_running_apps_pause_config_and_pause_summary_work_at_seam2() {
+    use softlock_core::{
+        PauseContext, PauseSkipEntry, PauseSkipReason, PauseSummary, ProcessSnapshot,
+    };
+
+    let mut authority = fresh();
+    let apps = vec![
+        ProcessSnapshot {
+            pid: 101,
+            parent_pid: 1,
+            start_time_100ns: 1000,
+            image_path: r"C:\Apps\music.exe".to_string(),
+            display_name: "Music".to_string(),
+            session_id: 1,
+            owner_matches: true,
+            elevated: false,
+            is_product_process: false,
+            is_system_root: false,
+            is_critical_or_protected: false,
+            is_security_product: false,
+        },
+        ProcessSnapshot {
+            pid: 102,
+            parent_pid: 1,
+            start_time_100ns: 1001,
+            image_path: r"C:\Apps\Teams\ms-teams.exe".to_string(),
+            display_name: "Teams".to_string(),
+            session_id: 1,
+            owner_matches: true,
+            elevated: false,
+            is_product_process: false,
+            is_system_root: false,
+            is_critical_or_protected: false,
+            is_security_product: false,
+        },
+    ];
+    let ctx = PauseContext {
+        owner_session: 1,
+        foreground_tree_pids: vec![],
+        requester_tree_pids: vec![],
+    };
+
+    // App-only check
+    assert_eq!(
+        authority.list_running_apps_from(Role::LockClient, &apps, &ctx),
+        ResponseKind::Unauthorized
+    );
+    match authority.list_running_apps_from(Role::App, &apps, &ctx) {
+        ResponseKind::RunningApps { apps: candidates } => {
+            assert_eq!(candidates.len(), 2);
+            assert!(candidates[0].suggested);
+            assert!(!candidates[1].suggested);
+            assert_eq!(
+                candidates[1].skip_reason,
+                Some(PauseSkipReason::CallRecordingOrRemote)
+            );
+        }
+        other => panic!("expected RunningApps, got {other:?}"),
+    }
+
+    // [pause] round-trips to TOML without needing confirmation
+    let ResponseKind::Config { revision, .. } =
+        authority.handle_public(Role::App, RequestKind::GetConfig)
+    else {
+        panic!("expected GetConfig");
+    };
+    let pause_doc = "schema_version = 1\n\n[pause]\nenabled = true\n\n[[pause.apps]]\npath = \"C:\\\\Apps\\\\music.exe\"\nmode = \"efficiency\"\n";
+    assert_eq!(
+        authority.handle_public(
+            Role::App,
+            RequestKind::PutConfig {
+                toml: pause_doc.to_string(),
+                base_revision: revision,
+            },
+        ),
+        ResponseKind::Applied
+    );
+
+    // Locked refuses ListRunningApps and [pause] PutConfig
+    let _host = lock(&mut authority, LockSource::App);
+    assert_eq!(
+        authority.list_running_apps_from(Role::App, &apps, &ctx),
+        ResponseKind::Locked
+    );
+    assert_eq!(
+        authority.handle_public(
+            Role::App,
+            RequestKind::PutConfig {
+                toml: pause_doc.to_string(),
+                base_revision: revision + 1,
+            },
+        ),
+        ResponseKind::Locked
+    );
+
+    // PauseSummary records paused, skipped with reasons, and resume failures
+    let summary = PauseSummary {
+        paused: vec![r"C:\Apps\music.exe".to_string()],
+        skipped: vec![PauseSkipEntry {
+            path: r"C:\Apps\Teams\ms-teams.exe".to_string(),
+            reason: PauseSkipReason::CallRecordingOrRemote,
+        }],
+        resume_failures: vec![],
+    };
+    authority.record_pause_summary(summary.clone());
+    assert_eq!(authority.take_pause_summary(), Some(summary));
+    assert_eq!(authority.take_pause_summary(), None);
+}

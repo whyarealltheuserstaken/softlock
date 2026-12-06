@@ -16,6 +16,7 @@ mod log;
 #[cfg(windows)]
 mod password;
 mod password_shape;
+pub mod pause;
 #[cfg(feature = "simulated-physical")]
 mod pincheck;
 mod platform;

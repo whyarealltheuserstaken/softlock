@@ -18,6 +18,7 @@ mod ipc;
 mod journal;
 mod name;
 mod oslock;
+mod pause;
 mod pin;
 mod platform;
 mod settings_journal;
@@ -37,9 +38,10 @@ pub use brokermsg::{
 };
 pub use config::{
     CONFIG_ERRORS_NAME, CONFIG_FILE_NAME, Config, HardeningSection, HeatCheck, HotkeyChord,
-    KeepAwakeSection, LockSection, MAX_CONFIG_BYTES, NetworkSection, PowerButton, RemotePassPolicy,
-    RemotePassSection, ScreenDisplay, TriState, UpdateChannel, UserConfig, hotkey_in_document,
-    parse_hotkey, published_schema_json, schema_accepts_document,
+    KeepAwakeSection, LockSection, MAX_CONFIG_BYTES, NetworkSection, PauseMode, PauseSection,
+    PausedApp, PowerButton, RemotePassPolicy, RemotePassSection, ScreenDisplay, TriState,
+    UpdateChannel, UserConfig, hotkey_in_document, parse_hotkey, published_schema_json,
+    schema_accepts_document,
 };
 pub use controller::Event;
 pub use controller::{LockController, Rejection};
@@ -69,6 +71,12 @@ pub use oslock::{
     Outcome, StepFault, caller_for_service, clears_disable_lock_workstation, confirmed,
     console_notice, fail_closed, failed_closed_log, policy_seam, session_for_expect, stays_guarded,
     tick_is_on_or_after, within_budget,
+};
+pub use pause::{
+    MAX_PAUSED_APPS, PauseContext, PauseJournal, PauseJournalEntry, PauseSkipEntry,
+    PauseSkipReason, PauseSummary, ProcessSnapshot, RunningAppCandidate, collect_process_tree,
+    evaluate_pause_target, is_call_recording_or_remote, list_running_app_candidates,
+    matches_journaled_process,
 };
 pub use pin::{
     MIN_PIN_LEN, PIN_MEMORY_KIB, PIN_PARALLELISM, PIN_SALT_LEN, PIN_TIME_COST, PinHashError,
