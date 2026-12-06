@@ -453,6 +453,56 @@ test("unlock methods screen reorders methods, refuses removing the last method, 
   );
 });
 
+test("pause picker defaults to Efficiency, shows Suspend warning, shows unpausable reason, and renders post-unlock pause summary", async ({
+  page,
+}) => {
+  await page.goto("/");
+
+  // Off by default; suggested apps are not added until ticked; Teams shows unpausable reason.
+  await expect(page.locator("main")).toHaveAttribute("data-pause-enabled", "off");
+  await expect(page.locator("main")).toHaveAttribute("data-pause-count", "0");
+  await expect(page.getByTestId("pause-unpausable-teams")).toContainText(
+    "call, recording, or remote-control app",
+  );
+
+  // Enable pause, tick Chat App -> defaults to Efficiency (no Suspend warning yet).
+  await page.getByTestId("pause-enabled").check();
+  await page.getByTestId("pause-toggle-chat-app").check();
+  await expect(page.getByTestId("pause-mode-chat-app")).toHaveValue("efficiency");
+  await expect(page.getByTestId("pause-suspend-warning")).toHaveCount(0);
+
+  // Switching to Suspend shows the strong-mode freeze warning before saving.
+  await page.getByTestId("pause-mode-chat-app").selectOption("suspend");
+  await expect(page.getByTestId("pause-suspend-warning")).toBeVisible();
+  await expect(page.getByTestId("pause-suspend-warning")).toContainText("fully freezes");
+
+  // Save pause settings (does not require sensitive-change confirmation).
+  await page.getByTestId("save-pause-settings").click();
+  await expect(page.getByTestId("settings-saved")).toBeVisible();
+  await expect(page.locator("main")).toHaveAttribute("data-pause-enabled", "on");
+  await expect(page.locator("main")).toHaveAttribute("data-pause-count", "1");
+
+  // Post-unlock pause summary and power fallback notice render cleanly and pass axe.
+  await page.evaluate(() => {
+    window.__SOFTLOCK_PAUSE_SUMMARY__?.({
+      paused: ["C:\\Apps\\Chat\\chat.exe"],
+      skipped: [{ path: "C:\\Apps\\Teams\\ms-teams.exe", reason: "call, recording, or remote-control app" }],
+      resumeFailures: [],
+    });
+    window.__SOFTLOCK_STATUS__?.({
+      powerFallbackNotice: "Switched to Windows lock because battery reached 15%.",
+    });
+  });
+  await expect(page.getByTestId("pause-summary-paused")).toContainText("chat.exe");
+  await expect(page.getByTestId("pause-summary-skipped")).toContainText("ms-teams.exe");
+  await expect(page.getByTestId("power-fallback-notice")).toContainText("15%");
+
+  const axeResults = await new AxeBuilder({ page })
+    .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+    .analyze();
+  expect(axeResults.violations).toEqual([]);
+});
+
 function rtfToPlainText(rtf: string): string {
   return rtf
     .replace(/\{\\fonttbl[^}]*\{[^}]*\}[^}]*\}/g, "")

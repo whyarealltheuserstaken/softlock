@@ -3126,3 +3126,146 @@ fn removing_the_last_unlock_method_is_rejected_with_a_field_error() {
         "expected unlock.methods field error, got {unknown_errors:?}"
     );
 }
+
+#[test]
+fn pause_policy_excludes_every_protected_and_system_process_with_reason() {
+    use softlock_core::{
+        PauseContext, PauseJournal, PauseJournalEntry, PauseMode, PauseSkipReason, ProcessSnapshot,
+        collect_process_tree, evaluate_pause_target, list_running_app_candidates,
+        matches_journaled_process,
+    };
+
+    let base = |pid: u32, parent: u32, path: &str| ProcessSnapshot {
+        pid,
+        parent_pid: parent,
+        start_time_100ns: 1000 + u64::from(pid),
+        image_path: path.to_string(),
+        display_name: String::new(),
+        session_id: 1,
+        owner_matches: true,
+        elevated: false,
+        is_product_process: false,
+        is_system_root: false,
+        is_critical_or_protected: false,
+        is_security_product: false,
+    };
+
+    let mut product_proc = base(10, 1, r"C:\Program Files\App\softlock-service.exe");
+    product_proc.is_product_process = true;
+
+    let mut sys_proc = base(11, 1, r"C:\Windows\System32\svchost.exe");
+    sys_proc.is_system_root = true;
+
+    let mut crit_proc = base(12, 1, r"C:\Program Files\Vendor\crit.exe");
+    crit_proc.is_critical_or_protected = true;
+
+    let mut sec_proc = base(13, 1, r"C:\Program Files\AV\defender.exe");
+    sec_proc.is_security_product = true;
+
+    let mut other_user = base(14, 1, r"C:\Apps\other.exe");
+    other_user.owner_matches = false;
+
+    let mut other_session = base(15, 1, r"C:\Apps\session2.exe");
+    other_session.session_id = 2;
+
+    let mut elevated = base(16, 1, r"C:\Apps\admin.exe");
+    elevated.elevated = true;
+
+    let fg_root = base(20, 1, r"C:\Apps\editor.exe");
+    let fg_child = base(21, 20, r"C:\Apps\editor-worker.exe");
+    let req_root = base(30, 1, r"C:\Apps\launcher.exe");
+    let req_child = base(31, 30, r"C:\Apps\launcher-helper.exe");
+    let call_app = base(40, 1, r"C:\Apps\Zoom\Zoom.exe");
+    let chat_app = base(50, 1, r"C:\Apps\Chat\chat.exe");
+
+    let all = vec![
+        product_proc.clone(),
+        sys_proc.clone(),
+        crit_proc.clone(),
+        sec_proc.clone(),
+        other_user.clone(),
+        other_session.clone(),
+        elevated.clone(),
+        fg_root.clone(),
+        fg_child.clone(),
+        req_root.clone(),
+        req_child.clone(),
+        call_app.clone(),
+        chat_app.clone(),
+    ];
+
+    let ctx = PauseContext {
+        owner_session: 1,
+        foreground_tree_pids: collect_process_tree(20, &all),
+        requester_tree_pids: collect_process_tree(30, &all),
+    };
+
+    assert_eq!(
+        evaluate_pause_target(&product_proc, &ctx),
+        Err(PauseSkipReason::ProductProcess)
+    );
+    assert_eq!(
+        evaluate_pause_target(&sys_proc, &ctx),
+        Err(PauseSkipReason::SystemRoot)
+    );
+    assert_eq!(
+        evaluate_pause_target(&crit_proc, &ctx),
+        Err(PauseSkipReason::CriticalOrProtected)
+    );
+    assert_eq!(
+        evaluate_pause_target(&sec_proc, &ctx),
+        Err(PauseSkipReason::SecurityProduct)
+    );
+    assert_eq!(
+        evaluate_pause_target(&other_user, &ctx),
+        Err(PauseSkipReason::OtherSessionOrUser)
+    );
+    assert_eq!(
+        evaluate_pause_target(&other_session, &ctx),
+        Err(PauseSkipReason::OtherSessionOrUser)
+    );
+    assert_eq!(
+        evaluate_pause_target(&elevated, &ctx),
+        Err(PauseSkipReason::Elevated)
+    );
+    assert_eq!(
+        evaluate_pause_target(&fg_child, &ctx),
+        Err(PauseSkipReason::ForegroundTree)
+    );
+    assert_eq!(
+        evaluate_pause_target(&req_child, &ctx),
+        Err(PauseSkipReason::RequesterTree)
+    );
+    assert_eq!(evaluate_pause_target(&chat_app, &ctx), Ok(()));
+
+    let candidates = list_running_app_candidates(&all, &ctx);
+    let suggested: Vec<&str> = candidates
+        .iter()
+        .filter(|c| c.suggested)
+        .map(|c| c.path.as_str())
+        .collect();
+    assert_eq!(suggested, vec![r"C:\Apps\Chat\chat.exe"]);
+    let zoom = candidates
+        .iter()
+        .find(|c| c.path.ends_with("Zoom.exe"))
+        .expect("Zoom candidate");
+    assert!(!zoom.suggested);
+    assert_eq!(
+        zoom.skip_reason,
+        Some(PauseSkipReason::CallRecordingOrRemote)
+    );
+
+    // PID + start time reuse check
+    let mut journal = PauseJournal::default();
+    let entry = PauseJournalEntry {
+        pid: 50,
+        start_time_100ns: 1050,
+        image_path: chat_app.image_path.clone(),
+        mode: PauseMode::Efficiency,
+        prev_eco_qos: false,
+        prev_priority_class: 0x20,
+    };
+    journal.record(entry.clone());
+    assert!(matches_journaled_process(&entry, 50, 1050));
+    assert!(!matches_journaled_process(&entry, 50, 9999));
+}

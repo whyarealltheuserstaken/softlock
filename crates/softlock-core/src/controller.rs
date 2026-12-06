@@ -1128,6 +1128,7 @@ impl<P: Platform> LockController<P> {
                 ResponseKind::Unsupported
             }
             RequestKind::Subscribe => ResponseKind::Accepted,
+            RequestKind::ListRunningApps => ResponseKind::RunningApps { apps: Vec::new() },
         }
     }
 }
@@ -1170,6 +1171,7 @@ fn request_name(kind: &RequestKind) -> &'static str {
         RequestKind::SetPin { .. } => "SetPin",
         RequestKind::ClearPin => "ClearPin",
         RequestKind::Subscribe => "Subscribe",
+        RequestKind::ListRunningApps => "ListRunningApps",
         RequestKind::CheckUpdate => "CheckUpdate",
         RequestKind::InstallUpdate { .. } => "InstallUpdate",
     }

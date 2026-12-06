@@ -98,5 +98,14 @@
   "confirmSensitiveBody": "Changing unlock methods, hardening switches, or takeover settings requires Windows Hello or your account password.",
   "confirmSensitiveButton": "Confirm with Windows Hello",
   "confirmSensitiveCancel": "Cancel",
-  "confirmSensitiveFailed": "Confirmation was cancelled or failed. Settings were not changed."
+  "confirmSensitiveFailed": "Confirmation was cancelled or failed. Settings were not changed.",
+  "navPause": "Pause apps",
+  "pauseHeading": "Pause background apps while locked",
+  "pauseEnabledLabel": "Pause chosen background apps while locked",
+  "pauseIntro": "Off by default. Gentle mode (Efficiency / EcoQoS) slows apps down; Strong mode fully freezes them.",
+  "pauseModeEfficiency": "Gentle (Efficiency mode)",
+  "pauseModeSuspend": "Strong (Suspend)",
+  "pauseSuspendWarning": "Strong mode fully freezes the app, so its network connections and timers may drop.",
+  "pauseUnpausableLabel": "Cannot be paused",
+  "pauseSummaryHeading": "Background apps resumed"
 }
