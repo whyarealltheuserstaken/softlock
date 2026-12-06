@@ -3879,12 +3879,11 @@ fn display_modes_change_the_overlay_opacity_when_capture_exclusion_is_disabled_f
             "{label}: PutConfig failed: {put_resp}"
         );
 
+        let lock_resp = session.lock().expect("lock");
         assert!(
-            session
-                .lock()
-                .expect("lock")
-                .contains("\"kind\":\"Accepted\""),
-            "{label}: lock not accepted"
+            lock_resp.contains("\"kind\":\"Accepted\""),
+            "{label}: lock not accepted: {lock_resp}; log {}",
+            log_tail(&session.log)
         );
         assert!(
             wait_for(Duration::from_secs(10), || {
@@ -3947,6 +3946,7 @@ fn display_modes_change_the_overlay_opacity_when_capture_exclusion_is_disabled_f
             );
         }
 
+        let locked_pids = lock_host_pids();
         type_pin(session.extra);
         assert!(
             wait_for(Duration::from_secs(20), || {
@@ -3957,6 +3957,14 @@ fn display_modes_change_the_overlay_opacity_when_capture_exclusion_is_disabled_f
             "{label}: unlock did not return to Unlocked; log {}",
             log_tail(&session.log)
         );
+        // Wait for the supervisor to spawn a fresh idle replacement Lock Host
+        // before locking again for the next display mode.
+        let _ = wait_for(Duration::from_secs(10), || {
+            lock_host_pids()
+                .into_iter()
+                .any(|pid| !locked_pids.contains(&pid))
+        });
+        thread::sleep(Duration::from_millis(250));
     }
 }
 
