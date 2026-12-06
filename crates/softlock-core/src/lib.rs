@@ -87,8 +87,9 @@ pub use settings_journal::{
     mark_workstation_clear, original_previous, owner_reconnected, parent_dacl_trusted,
     parse_document, reassert_due, reassert_write, recovery_action, release_os_hold, repair_action,
     repair_entry_name, restore_action, restore_action_for, restore_sid, same_exe_path,
-    sddl_allowed, service_start_action, sid_is_safe, sign_in_release, startup_steps,
-    task_manager_document, uninstall_action, with_config_acl, workstation_value_after_attempt,
+    sddl_allowed, service_start_action, should_watch_startup_host, sid_is_safe, sign_in_release,
+    startup_steps, task_manager_document, uninstall_action, with_config_acl,
+    workstation_value_after_attempt,
 };
 pub use state::{
     ArmStep, DisarmStep, FailReason, Fallback, HeartbeatReport, LaunchNonce, LockSource, LockState,
