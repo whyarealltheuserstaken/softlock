@@ -278,11 +278,20 @@ fn inject_marker() {
 }
 
 fn inject_mouse_marker() {
+    // Windows drops relative MOUSEEVENTF_MOVE with dx == 0 && dy == 0 before
+    // WH_MOUSE_LL runs. A 1-pixel alternating delta always reaches WH_MOUSE_LL,
+    // which matches MOUSE_LIVENESS_EXTRA and swallows it before the cursor moves.
+    static TOGGLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let dx = if TOGGLE.fetch_xor(true, std::sync::atomic::Ordering::Relaxed) {
+        -1
+    } else {
+        1
+    };
     let input = INPUT {
         r#type: INPUT_MOUSE,
         Anonymous: INPUT_0 {
             mi: MOUSEINPUT {
-                dx: 0,
+                dx,
                 dy: 0,
                 mouseData: 0,
                 dwFlags: MOUSEEVENTF_MOVE,
