@@ -15,8 +15,10 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use softlock_core::{
-    Event, LockState, NonceBytes, OsLockError, ServiceToHost, SessionEvent, decode_host_frame,
-    encode_frame, encode_service, message_json, read_prefixed_frame, write_prefixed_frame,
+    Event, LaunchNonce, LockState, NonceBytes, OsLockError, PASSTHROUGH_TIMEOUT_MS,
+    ServiceToBroker, ServiceToHost, SessionEvent, decode_broker_frame, decode_host_frame,
+    encode_frame, encode_service, encode_service_to_broker, message_json, read_prefixed_frame,
+    write_prefixed_frame,
 };
 use windows::Win32::Foundation::{
     CloseHandle, DUPLICATE_SAME_ACCESS, DuplicateHandle, ERROR_BROKEN_PIPE, ERROR_PIPE_CONNECTED,
@@ -41,7 +43,7 @@ use windows::Win32::System::Pipes::{
     PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT, PeekNamedPipe,
 };
 use windows::Win32::System::RemoteDesktop::{
-    WTSGetActiveConsoleSessionId, WTSSESSION_NOTIFICATION,
+    WTSGetActiveConsoleSessionId, WTSQueryUserToken, WTSSESSION_NOTIFICATION,
 };
 use windows::Win32::System::Services::{
     RegisterServiceCtrlHandlerExW, SERVICE_ACCEPT_SESSIONCHANGE, SERVICE_ACCEPT_STOP,
@@ -1215,12 +1217,18 @@ fn host_reader(
         // waits while holding the authority mutex, so taking it here cannot
         // deadlock the request thread.
         let announce = matches!(message, softlock_core::HostToService::HostReady { .. });
-        let reply = {
+        let (reply, hello_nonce) = {
             let mut guard = match authority.lock() {
                 Ok(guard) => guard,
                 Err(poison) => poison.into_inner(),
             };
-            guard.accept_host(message)
+            let reply = guard.accept_host(message);
+            let hello_nonce = if guard.take_hello_request() {
+                guard.begin_hello_unlock()
+            } else {
+                None
+            };
+            (reply, hello_nonce)
         };
         drain_os_lock(authority);
         if announce && reply.is_ok() {
@@ -1231,6 +1239,22 @@ fn host_reader(
             if let Ok(frame) = encode_service(id, &body) {
                 let _ = replies.send(frame);
             }
+        }
+        if let Some(nonce) = hello_nonce {
+            id = id.saturating_add(1);
+            if let Ok(frame) = encode_service(
+                id,
+                &ServiceToHost::StartPassthrough {
+                    timeout_ms: PASSTHROUGH_TIMEOUT_MS,
+                },
+            ) {
+                let _ = replies.send(frame);
+            }
+            let auth = Arc::clone(authority);
+            let host_replies = replies.clone();
+            thread::spawn(move || {
+                run_broker_verification(nonce, auth, host_replies);
+            });
         }
     }
 }
@@ -1644,6 +1668,193 @@ fn lock_host_exe() -> std::io::Result<PathBuf> {
             std::io::ErrorKind::NotFound,
             "lock host executable is missing",
         ))
+    }
+}
+
+static BROKER_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+fn broker_exe() -> std::io::Result<PathBuf> {
+    let current = std::env::current_exe()?;
+    let dir = current.parent().unwrap_or(Path::new("."));
+    let candidate = dir.join("softlock-broker.exe");
+    if candidate.is_file() {
+        Ok(candidate)
+    } else {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "broker executable is missing",
+        ))
+    }
+}
+
+fn run_broker_verification(
+    nonce: LaunchNonce,
+    authority: Arc<Mutex<Authority>>,
+    host_replies: Sender<Vec<u8>>,
+) {
+    if BROKER_ACTIVE.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let finish_passthrough = |replies: &Sender<Vec<u8>>| {
+        if let Ok(frame) = encode_service(0, &ServiceToHost::StopPassthrough) {
+            let _ = replies.send(frame);
+        }
+    };
+    let pipes = inheritable_pipe(false)
+        .and_then(|(pr, cw)| inheritable_pipe(true).map(|(pw, cr)| (pr, cw, pw, cr)));
+    let Ok((parent_read, child_write, parent_write, child_read)) = pipes else {
+        finish_passthrough(&host_replies);
+        BROKER_ACTIVE.store(false, Ordering::Release);
+        return;
+    };
+    let process = match launch_broker(child_read, child_write) {
+        Ok(process) => process,
+        Err(_) => {
+            unsafe {
+                let _ = CloseHandle(child_read);
+                let _ = CloseHandle(child_write);
+                let _ = CloseHandle(parent_read);
+                let _ = CloseHandle(parent_write);
+            }
+            finish_passthrough(&host_replies);
+            BROKER_ACTIVE.store(false, Ordering::Release);
+            return;
+        }
+    };
+    unsafe {
+        let _ = CloseHandle(child_read);
+        let _ = CloseHandle(child_write);
+    }
+    let mut writer = unsafe { std::fs::File::from_raw_handle(parent_write.0) };
+    let mut reader = unsafe { std::fs::File::from_raw_handle(parent_read.0) };
+    if let Ok(frame) = encode_service_to_broker(
+        1,
+        &ServiceToBroker::VerifyHello {
+            nonce: NonceBytes::from_nonce(&nonce),
+            reason: format!("Unlock {}", softlock_core::PRODUCT_DISPLAY_NAME),
+        },
+    ) {
+        let _ = write_prefixed_frame(&mut writer, &frame);
+    }
+    drop(writer);
+    let done = Arc::new(AtomicBool::new(false));
+    let watchdog_done = Arc::clone(&done);
+    let proc_raw = process.0 as usize;
+    thread::spawn(move || {
+        let deadline = Instant::now() + Duration::from_millis(PASSTHROUGH_TIMEOUT_MS + 5_000);
+        while Instant::now() < deadline {
+            if watchdog_done.load(Ordering::Acquire) {
+                return;
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+        if !watchdog_done.load(Ordering::Acquire) {
+            unsafe {
+                let _ = TerminateProcess(HANDLE(proc_raw as *mut std::ffi::c_void), 1);
+            }
+        }
+    });
+    let verdict = read_prefixed_frame(&mut reader)
+        .ok()
+        .and_then(|frame| decode_broker_frame(&frame).ok());
+    done.store(true, Ordering::Release);
+    unsafe {
+        let _ = WaitForSingleObject(process, 2_000);
+        let _ = TerminateProcess(process, 0);
+        let _ = CloseHandle(process);
+    }
+    finish_passthrough(&host_replies);
+    if let Some(message) = verdict {
+        let unlocked = {
+            let mut guard = authority
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            guard.accept_broker(message).unwrap_or(false)
+        };
+        if unlocked && let Ok(frame) = encode_service(0, &ServiceToHost::Disarm) {
+            let _ = host_replies.send(frame);
+        }
+    }
+    BROKER_ACTIVE.store(false, Ordering::Release);
+}
+
+fn launch_broker(read: HANDLE, write: HANDLE) -> std::io::Result<HANDLE> {
+    let broker = broker_exe()?;
+    let command = format!(
+        "\"{}\" --service-broker --read {} --write {}",
+        broker.display(),
+        read.0 as usize,
+        write.0 as usize
+    );
+    let mut command_wide = wide(&command);
+    let mut desktop = wide(r"winsta0\default");
+    let startup = STARTUPINFOW {
+        cb: std::mem::size_of::<STARTUPINFOW>() as u32,
+        lpDesktop: PWSTR(desktop.as_mut_ptr()),
+        ..STARTUPINFOW::default()
+    };
+    let mut info = PROCESS_INFORMATION::default();
+    let created = unsafe {
+        if current_session() == 0 {
+            launch_broker_in_console(&mut command_wide, &startup, &mut info)
+        } else {
+            CreateProcessW(
+                PCWSTR::null(),
+                Some(PWSTR(command_wide.as_mut_ptr())),
+                None,
+                None,
+                true,
+                Default::default(),
+                None,
+                PCWSTR::null(),
+                &startup,
+                &mut info,
+            )
+        }
+    };
+    created.map_err(|error| std::io::Error::from_raw_os_error(error.code().0))?;
+    unsafe {
+        let _ = CloseHandle(info.hThread);
+    }
+    Ok(info.hProcess)
+}
+
+fn launch_broker_in_console(
+    command: &mut [u16],
+    startup: &STARTUPINFOW,
+    info: &mut PROCESS_INFORMATION,
+) -> windows::core::Result<()> {
+    let _ = enable_launch_privileges();
+    let console = console_session();
+    unsafe {
+        let mut user_token = HANDLE::default();
+        WTSQueryUserToken(console, &mut user_token)?;
+        let mut primary = HANDLE::default();
+        let duplicated = DuplicateTokenEx(
+            user_token,
+            TOKEN_ALL_ACCESS,
+            None,
+            windows::Win32::Security::SecurityImpersonation,
+            TokenPrimary,
+            &mut primary,
+        );
+        let _ = CloseHandle(user_token);
+        duplicated?;
+        let created = CreateProcessAsUserW(
+            Some(primary),
+            PCWSTR::null(),
+            Some(PWSTR(command.as_mut_ptr())),
+            None,
+            None,
+            true,
+            Default::default(),
+            None,
+            PCWSTR::null(),
+            startup,
+            info,
+        );
+        let _ = CloseHandle(primary);
+        created
     }
 }
 

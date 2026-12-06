@@ -2,8 +2,10 @@
 //! thread only stores events.
 
 use std::panic::AssertUnwindSafe;
+#[cfg(feature = "simulated-physical")]
+use std::sync::atomic::AtomicIsize;
 use std::sync::atomic::{
-    AtomicBool, AtomicI32, AtomicIsize, AtomicPtr, AtomicU8, AtomicU32, AtomicU64, Ordering,
+    AtomicBool, AtomicI32, AtomicPtr, AtomicU8, AtomicU32, AtomicU64, Ordering,
 };
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};

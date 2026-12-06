@@ -562,6 +562,9 @@ impl Authority {
                     self.note_len = None;
                     self.backoff_deadline = None;
                     self.password_off = None;
+                    self.controller.acknowledge_recovery();
+                    self.host_ready = false;
+                    audit("unlock", &[("method", "windows_hello")]);
                 }
                 Ok(unlocked)
             }

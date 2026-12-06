@@ -71,7 +71,7 @@ jobs:
           $env:PATH = "$env:USERPROFILE\.dotnet\tools;$env:PATH"
           $version = if ($env:INPUT_VERSION) { $env:INPUT_VERSION } else { $env:GITHUB_REF_NAME -replace '^v', '' }
           $msiVersion = ($version -split '-')[0] + '.0'
-          cargo build --release --locked -p softlock-service -p softlock-lockhost -p softlock-app
+          cargo build --release --locked -p softlock-service -p softlock-lockhost -p softlock-broker -p softlock-app
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:SOFTLOCK_RELEASE_SCAN_DIR = "$PWD\target\release"
           cargo test --locked -p softlock-lockhost --test release_binary -- --nocapture product_release_binaries
