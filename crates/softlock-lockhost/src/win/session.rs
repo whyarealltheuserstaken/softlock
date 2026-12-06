@@ -1509,7 +1509,20 @@ fn wait_for_arm(shared: &Shared) -> bool {
         if shared.stop.load(Ordering::Acquire) {
             return false;
         }
-        match next_command(shared) {
+        let command = {
+            let mut guard = shared
+                .commands
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            guard.as_mut().and_then(|commands| {
+                match commands.recv_timeout(Duration::from_millis(50)) {
+                    Ok(cmd) => Some(cmd),
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => None,
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => Some(PipeCommand::Quit),
+                }
+            })
+        };
+        match command {
             Some(PipeCommand::Arm { message }) => {
                 overlay::set_message(message.as_deref());
                 return true;
@@ -1533,11 +1546,7 @@ fn wait_for_arm(shared: &Shared) -> bool {
             // Hooks are installed only after Arm. Quit before that is not
             // Locked, Arming, or FailingClosed, so it must not call the OS lock.
             Some(PipeCommand::Quit) => return false,
-            None => {
-                if !pump_message() && shared.stop.load(Ordering::Acquire) {
-                    return false;
-                }
-            }
+            None => {}
         }
     }
 }

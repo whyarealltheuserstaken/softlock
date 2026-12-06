@@ -156,7 +156,7 @@ struct ArmInner {
 
 enum ArmSlot {
     Idle,
-    Waiting,
+    Waiting { dispatched: bool },
     Ready,
     Failed,
 }
@@ -180,8 +180,39 @@ impl ArmWait {
             .slot
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
-        *slot = ArmSlot::Waiting;
+        *slot = ArmSlot::Waiting { dispatched: false };
         self.inner.cv.notify_all();
+    }
+
+    /// Atomically claims the one-time dispatch of `ServiceToHost::Arm` for the
+    /// current wait so either the request thread or the supervisor sends it
+    /// immediately without sending a duplicate.
+    pub fn claim_dispatch(&self) -> bool {
+        let mut slot = self
+            .inner
+            .slot
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        if let ArmSlot::Waiting { dispatched } = &mut *slot
+            && !*dispatched
+        {
+            *dispatched = true;
+            return true;
+        }
+        false
+    }
+
+    /// Releases a claimed dispatch when no host channel was ready yet, letting
+    /// the supervisor dispatch once a replacement Lock Host starts.
+    pub fn unclaim_dispatch(&self) {
+        let mut slot = self
+            .inner
+            .slot
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        if let ArmSlot::Waiting { dispatched } = &mut *slot {
+            *dispatched = false;
+        }
     }
 
     /// Blocks until [`Self::ready`] or the arm deadline. Call this only after
@@ -193,7 +224,7 @@ impl ArmWait {
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
         let deadline = Instant::now() + ARM_READY_LIMIT;
-        while matches!(*slot, ArmSlot::Waiting) {
+        while matches!(*slot, ArmSlot::Waiting { .. }) {
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
                 return false;
@@ -204,7 +235,7 @@ impl ArmWait {
                 .wait_timeout(slot, left)
                 .unwrap_or_else(|poison| poison.into_inner());
             slot = next;
-            if timeout.timed_out() && matches!(*slot, ArmSlot::Waiting) {
+            if timeout.timed_out() && matches!(*slot, ArmSlot::Waiting { .. }) {
                 return false;
             }
         }
@@ -218,7 +249,7 @@ impl ArmWait {
             .slot
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
-        if matches!(*slot, ArmSlot::Waiting) {
+        if matches!(*slot, ArmSlot::Waiting { .. }) {
             true
         } else {
             let (next, _) = self
@@ -227,7 +258,7 @@ impl ArmWait {
                 .wait_timeout(slot, Duration::from_millis(20))
                 .unwrap_or_else(|poison| poison.into_inner());
             slot = next;
-            matches!(*slot, ArmSlot::Waiting)
+            matches!(*slot, ArmSlot::Waiting { .. })
         }
     }
 
@@ -237,7 +268,7 @@ impl ArmWait {
             .slot
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
-        matches!(*slot, ArmSlot::Waiting)
+        matches!(*slot, ArmSlot::Waiting { .. })
     }
 
     pub fn is_ready(&self) -> bool {
@@ -474,5 +505,34 @@ impl PolicySettings for ServicePlatform {
 impl EncryptionStatus for ServicePlatform {
     fn system_volume(&self) -> DiskEncryption {
         DiskEncryption::Unknown
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ArmWait;
+
+    #[test]
+    fn arm_wait_claims_dispatch_once_until_unclaimed_or_remarked() {
+        let arm = ArmWait::new();
+        assert!(!arm.claim_dispatch(), "idle slot must not claim dispatch");
+        arm.mark();
+        assert!(arm.claim_dispatch(), "first claim after mark must succeed");
+        assert!(
+            !arm.claim_dispatch(),
+            "second claim must not send a duplicate Arm"
+        );
+        arm.unclaim_dispatch();
+        assert!(
+            arm.claim_dispatch(),
+            "unclaiming allows the supervisor to dispatch once a host spawns"
+        );
+        arm.ready();
+        assert!(!arm.claim_dispatch(), "ready slot must not claim dispatch");
+        arm.mark();
+        assert!(
+            arm.claim_dispatch(),
+            "a new mark resets dispatch claim state"
+        );
     }
 }
