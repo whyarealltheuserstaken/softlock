@@ -204,6 +204,42 @@ fn msiexec(args: &[&str]) -> std::process::Output {
         .expect("run msiexec.exe")
 }
 
+fn read_msi_log_excerpt(path: &Path) -> String {
+    let Ok(bytes) = fs::read(path) else {
+        return "<log missing>".to_string();
+    };
+    let text = if bytes.len() >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE {
+        let units: Vec<u16> = bytes[2..]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| u16::from_le_bytes(*c))
+            .collect();
+        String::from_utf16_lossy(&units)
+    } else if bytes.len() >= 4 && bytes[1] == 0 && bytes[3] == 0 {
+        let units: Vec<u16> = bytes
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| u16::from_le_bytes(*c))
+            .collect();
+        String::from_utf16_lossy(&units)
+    } else {
+        String::from_utf8_lossy(&bytes).into_owned()
+    };
+    let lines: Vec<&str> = text.lines().collect();
+    if let Some(pos) = lines
+        .iter()
+        .position(|line| line.contains("Return value 3"))
+    {
+        let start = pos.saturating_sub(25);
+        let end = (pos + 10).min(lines.len());
+        return lines[start..end].join("\n");
+    }
+    let start = lines.len().saturating_sub(40);
+    lines[start..].join("\n")
+}
+
 fn transact_pipe(id: u64, kind: &RequestKind) -> Result<String, String> {
     let json = message_json(id, kind).map_err(|_| "encode json".to_string())?;
     let frame = encode_frame(&json).map_err(|_| "encode frame".to_string())?;
@@ -301,7 +337,10 @@ fn msi_install_lock_refused_uninstall_scm_recovery_and_clean_uninstall() {
         "refusing live MSI install test outside GitHub-hosted runners"
     );
 
-    let log_dir = std::env::temp_dir().join("softlock-msi-test");
+    let base_temp = std::env::var_os("RUNNER_TEMP")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    let log_dir = base_temp.join("softlock-msi-test");
     let _ = fs::create_dir_all(&log_dir);
     let before = capture_install_snapshot();
 
@@ -316,9 +355,10 @@ fn msi_install_lock_refused_uninstall_scm_recovery_and_clean_uninstall() {
     ]);
     assert!(
         install.status.success(),
-        "MSI install failed with {:?}; log: {}",
+        "MSI install failed with {:?}; log {}:\n{}",
         install.status.code(),
-        install_log.display()
+        install_log.display(),
+        read_msi_log_excerpt(&install_log)
     );
     assert!(
         wait_until(Duration::from_secs(20), || service_running_pid().is_some()),
@@ -453,9 +493,10 @@ fn msi_install_lock_refused_uninstall_scm_recovery_and_clean_uninstall() {
     ]);
     assert!(
         uninstall.status.success(),
-        "MSI uninstall failed with {:?}; log: {}",
+        "MSI uninstall failed with {:?}; log {}:\n{}",
         uninstall.status.code(),
-        uninstall_log.display()
+        uninstall_log.display(),
+        read_msi_log_excerpt(&uninstall_log)
     );
 
     let after = capture_install_snapshot();
@@ -469,33 +510,37 @@ fn msi_install_lock_refused_uninstall_scm_recovery_and_clean_uninstall() {
     // 7. If a clean release MSI was also built, verify silent install and clean
     // uninstall leave nothing behind on the release package too.
     if let Ok(release_msi) = std::env::var("SOFTLOCK_RELEASE_MSI_PATH") {
+        let rel_install_log = log_dir.join("release-install.log");
         let rel_install = msiexec(&[
             "/i",
             &release_msi,
             "/qn",
             "/l*v",
-            log_dir.join("release-install.log").to_str().unwrap(),
+            rel_install_log.to_str().unwrap(),
         ]);
         assert!(
             rel_install.status.success(),
-            "release MSI install failed with {:?}",
-            rel_install.status.code()
+            "release MSI install failed with {:?}:\n{}",
+            rel_install.status.code(),
+            read_msi_log_excerpt(&rel_install_log)
         );
         assert!(
             wait_until(Duration::from_secs(20), || service_running_pid().is_some()),
             "release MSI service did not start"
         );
+        let rel_uninstall_log = log_dir.join("release-uninstall.log");
         let rel_uninstall = msiexec(&[
             "/x",
             &release_msi,
             "/qn",
             "/l*v",
-            log_dir.join("release-uninstall.log").to_str().unwrap(),
+            rel_uninstall_log.to_str().unwrap(),
         ]);
         assert!(
             rel_uninstall.status.success(),
-            "release MSI uninstall failed with {:?}",
-            rel_uninstall.status.code()
+            "release MSI uninstall failed with {:?}:\n{}",
+            rel_uninstall.status.code(),
+            read_msi_log_excerpt(&rel_uninstall_log)
         );
         let after_release = capture_install_snapshot();
         let rel_diffs = diff_install(&before, &after_release);

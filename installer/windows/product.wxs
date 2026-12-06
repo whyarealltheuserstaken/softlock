@@ -28,6 +28,7 @@
     <ComponentGroup Id="ProductComponents" Directory="INSTALLFOLDER">
       <Component Id="ServiceComponent" Guid="2A9E4C1B-7D3F-4E5A-8B6C-1D2E3F4A5B6C">
         <File Id="ServiceExe" Source="$(var.BinDir)\softlock-service.exe" KeyPath="yes" />
+        <!-- Omitting Account runs the service as LocalSystem in Windows Installer. -->
         <ServiceInstall
           Id="AgentServiceInstall"
           Name="$(var.ServiceName)"
@@ -36,7 +37,6 @@
           Arguments="--scm"
           Type="ownProcess"
           Start="auto"
-          Account="NT AUTHORITY\LocalSystem"
           ErrorControl="normal"
           Vital="yes">
           <util:ServiceConfig
