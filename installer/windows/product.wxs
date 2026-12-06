@@ -87,7 +87,15 @@
         KeyPath="yes" />
     </Component>
 
-    <!-- Refuse uninstall while locked and revert leftover journals before stopping the service. -->
+    <!-- Refuse uninstall BEFORE InstallValidate so Windows Restart Manager never touches the running Lock Host while locked. -->
+    <CustomAction
+      Id="GuardUninstallLocked"
+      FileRef="ServiceExe"
+      ExeCommand="--guard-uninstall-locked"
+      Execute="immediate"
+      Return="check" />
+
+    <!-- Refuse uninstall while locked (including journal check as LocalSystem) and revert leftover journals before stopping the service. -->
     <CustomAction
       Id="PrepareUninstall"
       FileRef="ServiceExe"
@@ -106,6 +114,7 @@
       Return="ignore" />
 
     <InstallExecuteSequence>
+      <Custom Action="GuardUninstallLocked" Before="InstallValidate" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
       <Custom Action="PrepareUninstall" Before="StopServices" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
       <Custom Action="CleanupUninstall" Before="RemoveFiles" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
     </InstallExecuteSequence>

@@ -62,8 +62,9 @@ pub use taskmgr::owner_config_file;
 
 #[cfg(windows)]
 pub use settings::{
-    cleanup_uninstall_main, clear_disable_lock_workstation_for_os_lock, prepare_uninstall_main,
-    reapply_disable_lock_workstation, repair_main,
+    cleanup_uninstall_main, clear_disable_lock_workstation_for_os_lock,
+    guard_uninstall_locked_main, prepare_uninstall_main, reapply_disable_lock_workstation,
+    repair_main,
 };
 
 #[cfg(all(windows, feature = "simulated-physical"))]

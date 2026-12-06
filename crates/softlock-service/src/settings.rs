@@ -674,6 +674,20 @@ pub fn repair_main() -> i32 {
 /// MSI uninstall guard (runs before `StopServices`). Refuses while the product
 /// reports any non-Unlocked state or while a durable journal still says locked
 /// or OS-held; otherwise reverts any leftover journal entries.
+/// Immediate MSI pre-check scheduled before `InstallValidate` so Windows
+/// Restart Manager never shuts down the running Lock Host while locked.
+/// Runs before elevation, so journal verification stays in
+/// [`prepare_uninstall_main`] (deferred LocalSystem before `StopServices`).
+pub fn guard_uninstall_locked_main() -> i32 {
+    let running = crate::windows::running_product_state();
+    if softlock_core::uninstall_action(running, false) == softlock_core::UninstallAction::Refuse {
+        crate::audit("uninstall", &[("result", "refused"), ("reason", "locked")]);
+        eprintln!("uninstall refused while {PRODUCT_DISPLAY_NAME} is locked");
+        return 2;
+    }
+    0
+}
+
 pub fn prepare_uninstall_main() -> i32 {
     let running = crate::windows::running_product_state();
     let journal_locked = match load_journal() {

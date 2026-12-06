@@ -24,6 +24,19 @@ fn main() {
         Some("--print-transparency-rtf") => {
             print!("{}", softlock_core::service_transparency_rtf());
         }
+        Some("--guard-uninstall-locked") => {
+            #[cfg(windows)]
+            {
+                let code = softlock_service::guard_uninstall_locked_main();
+                let _ = std::io::Write::flush(&mut std::io::stderr());
+                std::process::exit(code);
+            }
+            #[cfg(not(windows))]
+            {
+                eprintln!("the service runs on Windows");
+                std::process::exit(1);
+            }
+        }
         Some("--prepare-uninstall") => {
             #[cfg(windows)]
             {
