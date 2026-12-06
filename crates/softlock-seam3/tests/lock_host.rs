@@ -888,3 +888,61 @@ fn a_callback_panic_tries_the_os_lock_then_drops_the_hooks() {
         .expect("input stayed trapped after the hook callback panicked");
     panic_note("test-end");
 }
+
+#[test]
+fn credential_passthrough_reaches_only_stand_in_window_swallows_chords_and_expires() {
+    let _guard = gate();
+    let other = Probe::open().expect("other window");
+    let cred = Probe::open().expect("stand-in credential window");
+    cred.claim_focus();
+    let nonce = Nonce::install();
+    let extra = nonce.extra();
+    let lock = arm("unused", None);
+
+    // Enable test passthrough targeting `cred` for 2 seconds (production caps at 60 s).
+    lock.start_test_passthrough(cred.hwnd(), Duration::from_secs(2));
+    thread::sleep(Duration::from_millis(60));
+
+    // 1. Simulated-physical non-chord key reaches the stand-in credential window.
+    send_virtual_key(VK_F13, extra).expect("send F13 during passthrough");
+    cred.wait_for_key(VK_F13, Duration::from_secs(2))
+        .expect("simulated-physical key did not reach stand-in credential window");
+
+    // 2. Win key (0x5B) is swallowed even while passthrough is open.
+    const VK_LWIN: u16 = 0x5B;
+    send_virtual_key(VK_LWIN, extra).expect("send Win during passthrough");
+    thread::sleep(Duration::from_millis(120));
+    assert!(
+        cred.inputs()
+            .iter()
+            .all(|input| input.virtual_key != VK_LWIN),
+        "Win key leaked through credential passthrough"
+    );
+
+    // 3. Switching foreground to another window closes passthrough immediately.
+    other.claim_focus();
+    thread::sleep(Duration::from_millis(80));
+    send_virtual_key(VK_F14, extra).expect("send F14 to non-credential window");
+    thread::sleep(Duration::from_millis(150));
+    assert!(
+        other
+            .inputs()
+            .iter()
+            .all(|input| input.virtual_key != VK_F14),
+        "simulated-physical key reached a non-credential window during passthrough"
+    );
+
+    // 4. After the passthrough deadline expires, keys are swallowed even when
+    //    the stand-in credential window is back in the foreground.
+    cred.claim_focus();
+    thread::sleep(Duration::from_secs(2));
+    const VK_F15: u16 = 0x7E;
+    send_virtual_key(VK_F15, extra).expect("send F15 after expiry");
+    thread::sleep(Duration::from_millis(150));
+    assert!(
+        cred.inputs()
+            .iter()
+            .all(|input| input.virtual_key != VK_F15),
+        "key reached stand-in credential window after passthrough expired"
+    );
+}

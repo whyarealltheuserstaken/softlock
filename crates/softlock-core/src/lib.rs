@@ -5,6 +5,7 @@
 //! a machine.
 
 mod backoff;
+mod brokermsg;
 mod config;
 mod controller;
 mod decision;
@@ -29,6 +30,11 @@ pub use backoff::{
     delay_after_failure, password_attempt_limit, password_escalation, password_gate,
     restore_backoff, stamp_inside_window, unreadable_lockout_policy,
 };
+pub use brokermsg::{
+    BrokerToService, BrokerVerdictKind, HelloAvailability, PASSTHROUGH_TIMEOUT_MS, ServiceToBroker,
+    broker_verdict_frame, decode_broker_frame, decode_service_to_broker, encode_service_to_broker,
+    offered_unlock_methods,
+};
 pub use config::{
     CONFIG_ERRORS_NAME, CONFIG_FILE_NAME, Config, HardeningSection, HeatCheck, HotkeyChord,
     KeepAwakeSection, LockSection, MAX_CONFIG_BYTES, NetworkSection, PowerButton, ScreenDisplay,
@@ -47,7 +53,7 @@ pub use heartbeat::{
 pub use hostmsg::{
     HostToService, NonceBytes, ServiceToHost, decode_host_frame, decode_service_frame,
     encode_service, host_guard_down_frame, host_hard_lock_frame, host_heartbeat_frame,
-    host_hello_frame, host_ready_frame, host_secret_frame,
+    host_hello_frame, host_ready_frame, host_request_hello_frame, host_secret_frame,
 };
 pub use ipc::{
     DecodedRequest, IPC_VERSION, IpcError, MAX_FRAME, RequestKind, ResponseKind, checked_body_len,

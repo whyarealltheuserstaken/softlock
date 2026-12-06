@@ -25,10 +25,19 @@ pub enum ServiceToHost {
     },
     /// Which secret fields the prompt may offer. Password is the account
     /// password. PIN is this product's PIN, and only when a hash is stored.
+    /// Hello is offered only when Windows Hello is enrolled and available.
     Methods {
         pin: bool,
         password: bool,
+        #[serde(default)]
+        hello: bool,
     },
+    /// Enter credential passthrough for the trusted Windows Hello dialog.
+    StartPassthrough {
+        timeout_ms: u64,
+    },
+    /// End credential passthrough immediately.
+    StopPassthrough,
     Disarm,
     /// Lock the signed-in session. The Service confirms it and disconnects
     /// the console itself when this does not. The host must not disconnect.
@@ -75,6 +84,10 @@ pub enum HostToService {
     HardLock {
         nonce: LaunchNonce,
     },
+    /// The owner asked the lock prompt to launch Windows Hello via the Broker.
+    RequestHello {
+        nonce: LaunchNonce,
+    },
 }
 
 impl HostToService {
@@ -85,7 +98,8 @@ impl HostToService {
             | Self::Heartbeat { nonce, .. }
             | Self::SubmitSecret { nonce, .. }
             | Self::GuardDown { nonce }
-            | Self::HardLock { nonce } => nonce,
+            | Self::HardLock { nonce }
+            | Self::RequestHello { nonce } => nonce,
         }
     }
 }
@@ -180,6 +194,9 @@ enum HostWire {
     HardLock {
         nonce: NonceBytes,
     },
+    RequestHello {
+        nonce: NonceBytes,
+    },
 }
 
 pub fn encode_service(id: u64, body: &ServiceToHost) -> Result<Vec<u8>, IpcError> {
@@ -260,6 +277,9 @@ fn decode_host_json(json: &str) -> Result<HostToService, IpcError> {
         HostWire::HardLock { nonce } => Ok(HostToService::HardLock {
             nonce: nonce.to_nonce()?,
         }),
+        HostWire::RequestHello { nonce } => Ok(HostToService::RequestHello {
+            nonce: nonce.to_nonce()?,
+        }),
     }
 }
 
@@ -330,6 +350,15 @@ pub fn host_guard_down_frame(id: u64, nonce: &LaunchNonce) -> Result<Vec<u8>, Ip
     encode_host(
         id,
         &HostWire::GuardDown {
+            nonce: NonceBytes::from_nonce(nonce),
+        },
+    )
+}
+
+pub fn host_request_hello_frame(id: u64, nonce: &LaunchNonce) -> Result<Vec<u8>, IpcError> {
+    encode_host(
+        id,
+        &HostWire::RequestHello {
             nonce: NonceBytes::from_nonce(nonce),
         },
     )

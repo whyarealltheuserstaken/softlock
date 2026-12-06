@@ -100,6 +100,8 @@ pub struct Authority {
     password_off: Option<u32>,
     updater: ServiceUpdater,
     last_self_check_utc_ms: u64,
+    hello_availability: softlock_core::HelloAvailability,
+    hello_requested: bool,
 }
 
 impl Authority {
@@ -122,6 +124,8 @@ impl Authority {
             password_off: None,
             updater: ServiceUpdater::production(),
             last_self_check_utc_ms: current_utc_ms(),
+            hello_availability: softlock_core::HelloAvailability::Available,
+            hello_requested: false,
         }
     }
 
@@ -484,6 +488,91 @@ impl Authority {
             }
             HostToService::SubmitSecret { method, secret, .. } => {
                 Ok(Some(self.decide_secret(&method, secret)))
+            }
+            HostToService::RequestHello { .. } => {
+                if self.hello_availability == softlock_core::HelloAvailability::Available {
+                    self.hello_requested = true;
+                }
+                Ok(None)
+            }
+        }
+    }
+
+    pub fn hello_availability(&self) -> softlock_core::HelloAvailability {
+        self.hello_availability
+    }
+
+    pub fn set_hello_availability(&mut self, availability: softlock_core::HelloAvailability) {
+        self.hello_availability = availability;
+    }
+
+    pub fn take_hello_request(&mut self) -> bool {
+        std::mem::take(&mut self.hello_requested)
+    }
+
+    pub fn offered_methods(&self) -> Vec<softlock_core::MethodId> {
+        let configured = softlock_core::Config::parse(self.controller.config_toml())
+            .map(|cfg| cfg.parsed().unlock.methods.clone())
+            .unwrap_or_else(|_| vec!["windows_hello".to_string()]);
+        let (pin, password) = self.unlock_offers();
+        softlock_core::offered_unlock_methods(&configured, self.hello_availability, pin, password)
+    }
+
+    pub fn hello_offered(&self) -> bool {
+        self.offered_methods()
+            .contains(&softlock_core::MethodId::windows_hello())
+    }
+
+    /// Starts a Windows Hello verification attempt by drawing a single-use
+    /// Broker nonce inside the controller. Returns `None` if Windows Hello is
+    /// not enrolled or the controller is not in a nonce-unlockable state.
+    pub fn begin_hello_unlock(&mut self) -> Option<LaunchNonce> {
+        if self.hello_availability != softlock_core::HelloAvailability::Available {
+            return None;
+        }
+        self.controller.handle(Event::RequestHello);
+        self.controller.broker_nonce()
+    }
+
+    /// Accepts a verdict arriving on the Service's private Broker pipe.
+    /// Rejects any forged or replayed nonce with [`HostFault::ForgedNonce`].
+    pub fn accept_broker(
+        &mut self,
+        message: softlock_core::BrokerToService,
+    ) -> Result<bool, HostFault> {
+        let softlock_core::BrokerToService::BrokerVerdict {
+            verdict,
+            availability,
+            nonce,
+        } = message;
+        let matches = self
+            .controller
+            .broker_nonce()
+            .is_some_and(|expected| expected.eq_ct(&nonce));
+        if !matches {
+            audit("rejected", &[("reason", "broker_nonce")]);
+            return Err(HostFault::ForgedNonce);
+        }
+        self.hello_availability = availability;
+        match verdict {
+            softlock_core::BrokerVerdictKind::Verified => {
+                self.controller.handle(Event::Verified { nonce });
+                let unlocked = matches!(self.controller.state(), LockState::Unlocked);
+                if unlocked {
+                    self.note_len = None;
+                    self.backoff_deadline = None;
+                    self.password_off = None;
+                    self.controller.acknowledge_recovery();
+                    self.host_ready = false;
+                    audit("unlock", &[("method", "windows_hello")]);
+                }
+                Ok(unlocked)
+            }
+            _ => {
+                // Consume the single-use Broker nonce on any non-verified verdict
+                // so it cannot be replayed later.
+                self.controller.clear_broker_nonce();
+                Ok(false)
             }
         }
     }

@@ -9,8 +9,13 @@
 mod classify;
 #[cfg(any(windows, test))]
 mod key_decode;
+mod passthrough;
 mod real_lock;
 
+pub use passthrough::{
+    PASSTHROUGH_MAX_MS, is_system_chord, is_trusted_credential_ui_path, passthrough_allows_key,
+    passthrough_allows_mouse, point_in_rect,
+};
 pub use real_lock::{RealLock, decide};
 
 #[cfg(feature = "dev-launch")]

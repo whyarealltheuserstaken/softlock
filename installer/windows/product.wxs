@@ -59,6 +59,10 @@
         <File Id="LockHostExe" Source="$(var.BinDir)\softlock-lockhost.exe" KeyPath="yes" />
       </Component>
 
+      <Component Id="BrokerComponent" Guid="5D2E3F4A-9B0C-4D6E-AF70-3C4D5E6F7081">
+        <File Id="BrokerExe" Source="$(var.BinDir)\softlock-broker.exe" KeyPath="yes" />
+      </Component>
+
       <Component Id="AppComponent" Guid="6E3F4A5B-0C1D-4E7F-B081-4D5E6F708192">
         <File Id="AppExe" Source="$(var.BinDir)\softlock-app.exe" KeyPath="yes" />
         <RegistryValue

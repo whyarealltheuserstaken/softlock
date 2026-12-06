@@ -3209,6 +3209,12 @@ dependencies = [
 [[package]]
 name = "softlock-broker"
 version = "0.1.0"
+dependencies = [
+ "softlock-core",
+ "windows",
+ "windows-future",
+ "zeroize",
+]
 
 [[package]]
 name = "softlock-core"
