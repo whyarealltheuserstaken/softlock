@@ -111,6 +111,13 @@ impl ServicePlatform {
             .is_some_and(crate::settings::SettingsEngine::owner_back)
     }
 
+    /// Re-evaluate the startup recovery decision after a dying startup host
+    /// exits, using the persisted journal and current session identity.
+    #[cfg(windows)]
+    pub fn decide_recovery(&mut self) -> Result<softlock_core::StartAction, &'static str> {
+        self.settings.as_mut().ok_or("settings")?.decide_recovery()
+    }
+
     pub fn set_arm_wait(&mut self, arm: ArmWait) {
         self.arm = Some(arm);
     }

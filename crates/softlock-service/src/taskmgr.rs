@@ -757,19 +757,34 @@ pub fn watch_policy(sid: &str, stop: &AtomicBool, notified: &AtomicBool) {
     }
 }
 
+pub struct HostSnapshot {
+    pub presence: HostPresence,
+    pub pids: Vec<u32>,
+}
+
 pub fn lock_host_running() -> HostPresence {
+    lock_host_processes().presence
+}
+
+pub fn lock_host_processes() -> HostSnapshot {
     use windows::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
         TH32CS_SNAPPROCESS,
     };
     let Ok(snapshot) = (unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }) else {
-        return HostPresence::Unknown;
+        return HostSnapshot {
+            presence: HostPresence::Unknown,
+            pids: Vec::new(),
+        };
     };
     let Ok(service) = std::env::current_exe() else {
         unsafe {
             let _ = windows::Win32::Foundation::CloseHandle(snapshot);
         }
-        return HostPresence::Unknown;
+        return HostSnapshot {
+            presence: HostPresence::Unknown,
+            pids: Vec::new(),
+        };
     };
     let Some(expected) = service
         .parent()
@@ -778,7 +793,10 @@ pub fn lock_host_running() -> HostPresence {
         unsafe {
             let _ = windows::Win32::Foundation::CloseHandle(snapshot);
         }
-        return HostPresence::Unknown;
+        return HostSnapshot {
+            presence: HostPresence::Unknown,
+            pids: Vec::new(),
+        };
     };
     let console = crate::windows::console_session();
     let console_user = console_sid().ok();
@@ -786,10 +804,11 @@ pub fn lock_host_running() -> HostPresence {
         dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
         ..PROCESSENTRY32W::default()
     };
-    let mut found = HostPresence::Unknown;
+    let mut presence = HostPresence::Unknown;
+    let mut pids = Vec::new();
     unsafe {
         if Process32FirstW(snapshot, &mut entry).is_ok() {
-            found = HostPresence::Dead;
+            presence = HostPresence::Dead;
             loop {
                 let name = String::from_utf16_lossy(
                     &entry.szExeFile[..entry
@@ -806,10 +825,14 @@ pub fn lock_host_running() -> HostPresence {
                         console_user.as_deref(),
                     ) {
                         HostPresence::Alive => {
-                            found = HostPresence::Alive;
-                            break;
+                            presence = HostPresence::Alive;
+                            pids.push(entry.th32ProcessID);
                         }
-                        HostPresence::Unknown => found = HostPresence::Unknown,
+                        HostPresence::Unknown => {
+                            if presence != HostPresence::Alive {
+                                presence = HostPresence::Unknown;
+                            }
+                        }
                         HostPresence::Dead => {}
                     }
                 }
@@ -820,7 +843,7 @@ pub fn lock_host_running() -> HostPresence {
         }
         let _ = windows::Win32::Foundation::CloseHandle(snapshot);
     }
-    found
+    HostSnapshot { presence, pids }
 }
 
 fn host_matches(

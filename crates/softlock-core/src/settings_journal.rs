@@ -1258,6 +1258,13 @@ pub fn recovery_action(
     }
 }
 
+/// Whether a startup `FailClosed` decision observed a live Lock Host process
+/// that may still be exiting, so the service should watch those PIDs and
+/// re-run `recovery_action` once they exit.
+pub fn should_watch_startup_host(action: StartAction, host: HostPresence) -> bool {
+    action == StartAction::FailClosed && host == HostPresence::Alive
+}
+
 /// Service startup order. Journal recovery runs before the config file is
 /// created or applied, so that apply cannot rebuild the journal from the
 /// live lockdown values.

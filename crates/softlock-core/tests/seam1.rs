@@ -2780,3 +2780,89 @@ fn published_schema_accepts_the_default_and_rejects_an_unknown_field() {
         "{errors:?}"
     );
 }
+
+#[test]
+fn startup_recovery_recheck_reverts_when_logon_ended_and_stays_fail_closed_on_same_logon() {
+    use softlock_core::{HostPresence, StartAction, should_watch_startup_host};
+
+    assert!(should_watch_startup_host(
+        StartAction::FailClosed,
+        HostPresence::Alive
+    ));
+    assert!(!should_watch_startup_host(
+        StartAction::FailClosed,
+        HostPresence::Dead
+    ));
+    assert!(!should_watch_startup_host(
+        StartAction::FailClosed,
+        HostPresence::Unknown
+    ));
+    assert!(!should_watch_startup_host(
+        StartAction::Revert,
+        HostPresence::Alive
+    ));
+
+    // Active same-logon session: re-checking recovery with FailClosed must
+    // never move to Unlocked and must re-attempt the OS lock.
+    let mut platform = FakePlatform::new();
+    platform.fail_os_lock(true);
+    let mut controller = LockController::new(platform);
+    let mut journal = Journal::empty();
+    journal.mark_locked();
+    journal.record(JournalEntry {
+        target: "DisableTaskMgr".to_string(),
+        previous: None,
+        new_value: "1".to_string(),
+    });
+    controller.handle(Event::ServiceStarted {
+        journal: journal.clone(),
+        session_active: true,
+    });
+    assert!(matches!(
+        controller.state(),
+        LockState::FailingClosed {
+            reason: FailReason::SessionActive
+        }
+    ));
+    let before = controller.os_lock_attempts();
+    assert!(!controller.recheck_startup_recovery(StartAction::FailClosed));
+    assert!(matches!(
+        controller.state(),
+        LockState::FailingClosed {
+            reason: FailReason::SessionActive
+        }
+    ));
+    assert!(controller.os_lock_attempts() > before);
+    assert!(!controller.returned_to_unlocked());
+
+    // Once recovery proves the logon ended (StartAction::Revert), re-checking
+    // reverts the journal cleanly and reaches Unlocked.
+    assert!(controller.recheck_startup_recovery(StartAction::Revert));
+    assert_eq!(controller.state(), &LockState::Unlocked);
+    assert!(controller.journal().is_empty());
+
+    // Recheck must be rejected from Locked or from a non-startup FailingClosed.
+    let mut other = FakePlatform::new();
+    other.fail_os_lock(true);
+    let mut locked = LockController::new(other);
+    locked.handle(Event::LockRequested {
+        source: LockSource::App,
+    });
+    assert!(matches!(locked.state(), LockState::Locked { .. }));
+    assert!(!locked.recheck_startup_recovery(StartAction::Revert));
+    assert!(matches!(locked.state(), LockState::Locked { .. }));
+    locked.handle(Event::HostExited);
+    assert!(matches!(
+        locked.state(),
+        LockState::FailingClosed {
+            reason: FailReason::HostExited
+        }
+    ));
+    assert!(!locked.recheck_startup_recovery(StartAction::Revert));
+    assert!(matches!(
+        locked.state(),
+        LockState::FailingClosed {
+            reason: FailReason::HostExited
+        }
+    ));
+}

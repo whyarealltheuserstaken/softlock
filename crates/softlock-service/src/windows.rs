@@ -20,7 +20,7 @@ use softlock_core::{
 };
 use windows::Win32::Foundation::{
     CloseHandle, DUPLICATE_SAME_ACCESS, DuplicateHandle, ERROR_BROKEN_PIPE, ERROR_PIPE_CONNECTED,
-    GetLastError, HANDLE, HLOCAL, LocalFree, WAIT_TIMEOUT,
+    GetLastError, HANDLE, HLOCAL, LocalFree, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows::Win32::Security::Authorization::{
     ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
@@ -52,8 +52,8 @@ use windows::Win32::System::Services::{
 use windows::Win32::System::Threading::{
     CreateProcessAsUserW, CreateProcessW, GetCurrentProcess, GetCurrentProcessId, GetProcessId,
     OpenProcess, OpenProcessToken, OpenThread, PROCESS_INFORMATION,
-    PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW, STARTUPINFOW,
-    THREAD_QUERY_LIMITED_INFORMATION, TerminateProcess, WaitForSingleObject,
+    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, QueryFullProcessImageNameW,
+    STARTUPINFOW, THREAD_QUERY_LIMITED_INFORMATION, TerminateProcess, WaitForSingleObject,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     WTS_SESSION_LOCK, WTS_SESSION_LOGON, WTS_SESSION_UNLOCK,
@@ -395,13 +395,18 @@ fn session_event(
     }
 }
 
-fn install_journal(authority: &mut Authority) {
+fn install_journal(authority: &mut Authority) -> Vec<u32> {
     // Recover the journal before creating or applying config.toml.
     // `startup_steps` is RecoverJournal, then LoadConfig. Applying the file
     // first can rebuild the journal from the live lockdown values.
+    let mut dying_hosts = Vec::new();
     match crate::settings::SettingsEngine::open() {
         Ok(mut engine) => match engine.boot() {
-            Ok(crate::settings::Boot::FailClosed(journal)) => {
+            Ok(crate::settings::Boot::FailClosed {
+                journal,
+                dying_hosts: observed,
+            }) => {
+                dying_hosts = observed;
                 authority.platform_mut().install_engine(engine);
                 authority.adopt_password_window();
                 authority.notify(Event::ServiceStarted {
@@ -463,6 +468,67 @@ fn install_journal(authority: &mut Authority) {
     }
     authority.arm_backoff_from_controller(std::time::Instant::now());
     crate::settings::register_sign_in_recovery();
+    dying_hosts
+}
+
+fn watch_pids_until_exit(pids: &[u32], stop: &AtomicBool) -> bool {
+    for &pid in pids {
+        if stop.load(Ordering::Acquire) {
+            return false;
+        }
+        let Ok(process) = (unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, pid) }) else {
+            continue;
+        };
+        loop {
+            if stop.load(Ordering::Acquire) {
+                unsafe {
+                    let _ = CloseHandle(process);
+                }
+                return false;
+            }
+            let waited = unsafe { WaitForSingleObject(process, 100) };
+            if waited == WAIT_OBJECT_0 || waited != WAIT_TIMEOUT {
+                break;
+            }
+        }
+        unsafe {
+            let _ = CloseHandle(process);
+        }
+    }
+    !stop.load(Ordering::Acquire)
+}
+
+fn recheck_startup_recovery(authority: &Arc<Mutex<Authority>>) {
+    let should_drain = {
+        let mut guard = authority
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        if !matches!(
+            guard.state(),
+            LockState::FailingClosed {
+                reason: softlock_core::FailReason::SessionActive
+            }
+        ) {
+            false
+        } else {
+            let action = guard
+                .platform_mut()
+                .decide_recovery()
+                .unwrap_or(softlock_core::StartAction::FailClosed);
+            let reverted = guard.recheck_startup_recovery(action);
+            crate::audit(
+                "settings",
+                &[
+                    ("result", if reverted { "reverted" } else { "fail-closed" }),
+                    ("reason", "startup-host-exited"),
+                ],
+            );
+            !reverted
+        }
+    };
+    if should_drain {
+        drain_os_lock(authority);
+    }
 }
 
 /// A journal that cannot be read stays locked and keeps a full backoff.
@@ -567,10 +633,18 @@ fn serve(probe: Option<PathBuf>) -> i32 {
         .unwrap_or_else(|poison| poison.into_inner()) = loaded.clone();
     crate::log::audit("pin", &[("result", &loaded)]);
     remember_pin_status();
-    install_journal(&mut authority);
+    let dying_hosts = install_journal(&mut authority);
     let arm = ArmWait::new();
     authority.platform_mut().set_arm_wait(arm.clone());
     let authority = Arc::new(Mutex::new(authority));
+    if !dying_hosts.is_empty() {
+        let authority = Arc::clone(&authority);
+        thread::spawn(move || {
+            if watch_pids_until_exit(&dying_hosts, &STOP) {
+                recheck_startup_recovery(&authority);
+            }
+        });
+    }
     let (session_tx, session_rx) = std::sync::mpsc::channel();
     *SESSION_TX
         .lock()
@@ -2490,6 +2564,127 @@ mod settings_boot {
         );
         assert!(super::REPLACE_HOST.load(Ordering::Acquire));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn dying_startup_host_exit_triggers_recovery_recheck() {
+        use std::process::{Command, Stdio};
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::{Arc, Mutex};
+        use std::time::Duration;
+
+        use softlock_core::{Event, Journal, JournalEntry, StartAction};
+
+        // Hold a real child process alive via its stdin pipe so the test does
+        // not rely on timing sleeps. Dropping stdin exits it promptly.
+        let mut child = Command::new("cmd.exe")
+            .args(["/C", "more"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn child");
+        let pid = child.id();
+        let stdin = child.stdin.take().expect("stdin");
+
+        let mut journal = Journal::empty();
+        journal.mark_locked();
+        journal.record(JournalEntry {
+            target: "DisableTaskMgr".to_string(),
+            previous: None,
+            new_value: "1".to_string(),
+        });
+
+        // Case 1: Active same-logon session — once the dying host exits,
+        // recheck gets StartAction::FailClosed and must never end Unlocked.
+        let authority = Arc::new(Mutex::new(Authority::new(
+            ServicePlatform::new(OsLock::Fails),
+            false,
+        )));
+        authority.lock().unwrap().notify(Event::ServiceStarted {
+            journal: journal.clone(),
+            session_active: true,
+        });
+        let stop = Arc::new(AtomicBool::new(false));
+        let ran = Arc::new(AtomicBool::new(false));
+        let handle = {
+            let authority = Arc::clone(&authority);
+            let stop = Arc::clone(&stop);
+            let ran = Arc::clone(&ran);
+            std::thread::spawn(move || {
+                if super::watch_pids_until_exit(&[pid], &stop) {
+                    authority
+                        .lock()
+                        .unwrap()
+                        .recheck_startup_recovery(StartAction::FailClosed);
+                    ran.store(true, Ordering::Release);
+                }
+            })
+        };
+        std::thread::sleep(Duration::from_millis(150));
+        assert!(
+            !ran.load(Ordering::Acquire),
+            "recovery re-check ran while the startup host was still alive"
+        );
+        drop(stdin);
+        let _ = child.wait();
+        handle.join().expect("watcher thread");
+        assert!(
+            ran.load(Ordering::Acquire),
+            "recovery re-check did not run after the startup host exited"
+        );
+        let guard = authority.lock().unwrap();
+        assert!(
+            matches!(
+                guard.state(),
+                LockState::FailingClosed {
+                    reason: FailReason::SessionActive
+                }
+            ),
+            "active same-logon re-check left {:?}",
+            guard.state()
+        );
+        assert!(
+            !guard.returned_to_unlocked(),
+            "active same-logon session ended Unlocked"
+        );
+        drop(guard);
+
+        // Case 2: Logon ended / different boot — once the dying host exits,
+        // recheck gets StartAction::Revert and reverts to Unlocked.
+        let mut child2 = Command::new("cmd.exe")
+            .args(["/C", "more"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn child 2");
+        let pid2 = child2.id();
+        let stdin2 = child2.stdin.take().expect("stdin 2");
+        let authority2 = Arc::new(Mutex::new(Authority::new(
+            ServicePlatform::new(OsLock::Fails),
+            false,
+        )));
+        authority2.lock().unwrap().notify(Event::ServiceStarted {
+            journal,
+            session_active: true,
+        });
+        let handle2 = {
+            let authority2 = Arc::clone(&authority2);
+            let stop = Arc::clone(&stop);
+            std::thread::spawn(move || {
+                if super::watch_pids_until_exit(&[pid2], &stop) {
+                    authority2
+                        .lock()
+                        .unwrap()
+                        .recheck_startup_recovery(StartAction::Revert);
+                }
+            })
+        };
+        drop(stdin2);
+        let _ = child2.wait();
+        handle2.join().expect("watcher thread 2");
+        assert_eq!(authority2.lock().unwrap().state(), &LockState::Unlocked);
     }
 }
 

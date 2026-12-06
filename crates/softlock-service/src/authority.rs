@@ -196,6 +196,10 @@ impl Authority {
         self.controller.handle(event);
     }
 
+    pub fn recheck_startup_recovery(&mut self, action: softlock_core::StartAction) -> bool {
+        self.controller.recheck_startup_recovery(action)
+    }
+
     pub fn release_after_repair(&mut self) {
         self.controller.release_after_repair();
     }

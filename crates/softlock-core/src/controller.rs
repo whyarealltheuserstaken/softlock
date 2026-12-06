@@ -927,6 +927,52 @@ impl<P: Platform> LockController<P> {
         }
     }
 
+    /// Re-run the startup recovery decision after an observed startup Lock Host
+    /// exits. Only applies while still in `FailingClosed { SessionActive }`.
+    /// Never unlocks an active same-logon session: `StartAction::FailClosed`
+    /// keeps `FailingClosed` and re-attempts the OS lock.
+    pub fn recheck_startup_recovery(&mut self, action: crate::StartAction) -> bool {
+        if !matches!(
+            self.state,
+            LockState::FailingClosed {
+                reason: FailReason::SessionActive
+            }
+        ) {
+            self.reject("StartupRecheck");
+            return false;
+        }
+        match action {
+            crate::StartAction::Revert => {
+                if self.teardown() {
+                    self.enter(LockState::Unlocked);
+                    true
+                } else {
+                    self.fail_closed(FailReason::RevertFailed);
+                    false
+                }
+            }
+            crate::StartAction::Idle => {
+                if self.journal.is_empty() {
+                    self.enter(LockState::Unlocked);
+                    true
+                } else {
+                    self.reject("StartupRecheck");
+                    false
+                }
+            }
+            crate::StartAction::FailClosed | crate::StartAction::StayOsLocked => {
+                self.request_os_lock();
+                if self.os_lock_unavailable {
+                    self.recovery_due = true;
+                } else {
+                    self.recovery_due = false;
+                    self.on_os_lock_confirmed();
+                }
+                false
+            }
+        }
+    }
+
     fn dispatch(&mut self, role: Role, kind: RequestKind) -> ResponseKind {
         if let Some(denied) =
             crate::dispatch::denied(role, &kind, &self.state, self.session_os_locked)

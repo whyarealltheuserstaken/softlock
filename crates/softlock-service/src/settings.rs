@@ -21,8 +21,8 @@ use softlock_core::{
 
 use crate::journal_store::{load_journal, save_journal};
 use crate::taskmgr::{
-    console_is_active, console_sid, current_lock_identity, lock_host_running, observe_lock,
-    read_lockdown, watch_policy, write_lockdown,
+    console_is_active, console_sid, current_lock_identity, lock_host_processes, lock_host_running,
+    observe_lock, read_lockdown, watch_policy, write_lockdown,
 };
 
 static SKIP_WORKSTATION: AtomicBool = AtomicBool::new(false);
@@ -31,7 +31,11 @@ static RESTORED: AtomicBool = AtomicBool::new(false);
 pub enum Boot {
     Idle,
     Reverted,
-    FailClosed(Journal),
+    FailClosed {
+        journal: Journal,
+        /// Lock Host PIDs observed alive at startup recovery time.
+        dying_hosts: Vec<u32>,
+    },
     /// Policies are already restored and the console is not active.
     StayOsLocked,
 }
@@ -149,7 +153,9 @@ impl SettingsEngine {
         if console.is_err() && fact == softlock_core::SessionFact::SameLogon {
             fact = softlock_core::SessionFact::Unknown;
         }
-        match recovery_action(&doc, fact, console.unwrap_or(false), lock_host_running()) {
+        let hosts = lock_host_processes();
+        let action = recovery_action(&doc, fact, console.unwrap_or(false), hosts.presence);
+        match action {
             StartAction::Idle => Ok(Boot::Idle),
             StartAction::Revert => {
                 self.revert_document(&doc)?;
@@ -162,10 +168,51 @@ impl SettingsEngine {
                 if doc.workstation_clear {
                     reapply_disable_lock_workstation()?;
                 }
-                Ok(Boot::FailClosed(memory_journal(&doc)))
+                let dying_hosts =
+                    if softlock_core::should_watch_startup_host(action, hosts.presence) {
+                        hosts.pids
+                    } else {
+                        Vec::new()
+                    };
+                Ok(Boot::FailClosed {
+                    journal: memory_journal(&doc),
+                    dying_hosts,
+                })
             }
             StartAction::StayOsLocked => Ok(Boot::StayOsLocked),
         }
+    }
+
+    /// Re-evaluate the startup recovery decision after a startup Lock Host
+    /// exits, using the exact same boot, session, and logon identity rules as
+    /// [`Self::boot`]. Never returns `StartAction::Revert` for an active
+    /// same-logon session.
+    pub fn decide_recovery(&mut self) -> Result<StartAction, &'static str> {
+        let loaded = load_journal().map_err(|_| "unreadable")?;
+        let Some(text) = loaded else {
+            return Ok(StartAction::Idle);
+        };
+        let doc = parse_document(text.as_bytes()).map_err(|_| "malformed")?;
+        self.remember_password(&doc);
+        if doc.is_empty() {
+            return Ok(StartAction::Idle);
+        }
+        let console = console_is_active();
+        let console_active = console.unwrap_or(false);
+        if held_start(&doc, console_active).is_some() {
+            return Ok(StartAction::StayOsLocked);
+        }
+        self.sid = restore_sid(&doc).map_err(fault_log)?.to_string();
+        let mut fact = observe_lock(doc.lock, console_active);
+        if console.is_err() && fact == softlock_core::SessionFact::SameLogon {
+            fact = softlock_core::SessionFact::Unknown;
+        }
+        Ok(recovery_action(
+            &doc,
+            fact,
+            console.unwrap_or(false),
+            lock_host_running(),
+        ))
     }
 
     pub fn stage(&mut self, journal: &mut Journal) -> Result<(), HardenError> {
