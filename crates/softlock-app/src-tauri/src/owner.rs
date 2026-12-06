@@ -30,10 +30,11 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
-    DispatchMessageW, GetCursorPos, GetMessageW, HWND_MESSAGE, IDI_APPLICATION, LoadIconW,
-    MF_GRAYED, MF_STRING, MSG, PostMessageW, PostQuitMessage, RegisterClassW, SetForegroundWindow,
-    TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_HOTKEY,
-    WM_LBUTTONUP, WM_RBUTTONUP, WNDCLASSW,
+    DispatchMessageW, GetCursorPos, GetMessageW, GetWindowThreadProcessId, HWND_MESSAGE,
+    IDI_APPLICATION, LoadIconW, MF_GRAYED, MF_STRING, MSG, PostMessageW, PostQuitMessage,
+    RegisterClassW, SendMessageW, SetForegroundWindow, TPM_RIGHTBUTTON, TrackPopupMenu,
+    TranslateMessage, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_HOTKEY, WM_LBUTTONUP, WM_RBUTTONUP,
+    WNDCLASSW,
 };
 use windows::core::PCWSTR;
 
@@ -44,6 +45,7 @@ const WM_TRAY: u32 = 0x8000;
 const WM_REFRESH: u32 = 0x8001;
 /// The settings command posts this. The window proc runs the same lock as the tray.
 pub const WM_LOCK_APP: u32 = 0x8002;
+const WM_REPLACE_HOTKEY: u32 = 0x8003;
 pub const CMD_LOCK: usize = 10;
 pub const CMD_QUIT: usize = 11;
 pub const CMD_HARD_LOCK: usize = 12;
@@ -498,6 +500,11 @@ fn keep_hotkey_registered(
     false
 }
 
+struct HotkeySwap<'a> {
+    previous: &'a actions::Hotkey,
+    next: &'a actions::Hotkey,
+}
+
 fn replace_registered_hotkey(previous: &actions::Hotkey, next: &actions::Hotkey) -> bool {
     if same_hotkey(previous, next) {
         return true;
@@ -507,6 +514,22 @@ fn replace_registered_hotkey(previous: &actions::Hotkey, next: &actions::Hotkey)
         return true;
     }
     let hwnd = HWND(raw as *mut core::ffi::c_void);
+    let owner_tid = unsafe { GetWindowThreadProcessId(hwnd, None) };
+    let current_tid = unsafe { GetCurrentThreadId() };
+    if owner_tid == 0 || owner_tid == current_tid {
+        return replace_registered_hotkey_on_window_thread(hwnd, previous, next);
+    }
+    let swap = HotkeySwap { previous, next };
+    let ptr = (&raw const swap) as isize;
+    let res = unsafe { SendMessageW(hwnd, WM_REPLACE_HOTKEY, Some(WPARAM(0)), Some(LPARAM(ptr))) };
+    res.0 != 0
+}
+
+fn replace_registered_hotkey_on_window_thread(
+    hwnd: HWND,
+    previous: &actions::Hotkey,
+    next: &actions::Hotkey,
+) -> bool {
     unsafe {
         let _ = UnregisterHotKey(Some(hwnd), 1);
     }
@@ -1026,6 +1049,33 @@ fn write_status(view: &OwnerView) {
     text.push_str(&format!("notice={}\n", notice_text()));
     text.push_str(&format!("seq={seq}\n"));
     text.push_str(&format!("hwnd={}\n", WINDOW.load(Ordering::Acquire)));
+    write_status_atomic(&path, &text, seq);
+}
+
+fn write_status_atomic(path: &str, text: &str, seq: u64) {
+    use windows::Win32::Storage::FileSystem::{MOVEFILE_REPLACE_EXISTING, MoveFileExW};
+
+    static STATUS_WRITE_LOCK: Mutex<()> = Mutex::new(());
+    let _guard = STATUS_WRITE_LOCK
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
+    let tmp = format!("{path}.{seq}.tmp");
+    if std::fs::write(&tmp, text).is_ok() {
+        let src = wide(&tmp);
+        let dst = wide(path);
+        let moved = unsafe {
+            MoveFileExW(
+                PCWSTR(src.as_ptr()),
+                PCWSTR(dst.as_ptr()),
+                MOVEFILE_REPLACE_EXISTING,
+            )
+            .is_ok()
+        };
+        if moved {
+            return;
+        }
+        let _ = std::fs::remove_file(&tmp);
+    }
     let _ = std::fs::write(path, text);
 }
 
@@ -1207,6 +1257,14 @@ unsafe extern "system" fn wndproc(
         WM_REFRESH => {
             update_tray(hwnd);
             LRESULT(0)
+        }
+        WM_REPLACE_HOTKEY => {
+            if lparam.0 == 0 {
+                return LRESULT(0);
+            }
+            let swap = unsafe { &*(lparam.0 as *const HotkeySwap<'_>) };
+            let ok = replace_registered_hotkey_on_window_thread(hwnd, swap.previous, swap.next);
+            LRESULT(isize::from(ok))
         }
         WM_DESTROY => {
             remove_tray(hwnd);
@@ -1636,5 +1694,99 @@ mod owner_file_tests {
             "registered hotkey state must not report unavailable"
         );
         HOTKEY_STATE.store(previous, Ordering::Release);
+    }
+
+    #[test]
+    fn replace_registered_hotkey_succeeds_from_another_thread() {
+        use std::sync::mpsc;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            DestroyWindow, DispatchMessageW, GetMessageW, MSG, PostMessageW, TranslateMessage,
+            WM_CLOSE,
+        };
+
+        let (tx, rx) = mpsc::channel::<isize>();
+        let old = Hotkey {
+            control: true,
+            alt: true,
+            shift: true,
+            virtual_key: b'Q' as u16,
+        };
+        let new = Hotkey {
+            control: true,
+            alt: true,
+            shift: true,
+            virtual_key: b'W' as u16,
+        };
+        let old_for_win = Hotkey {
+            control: old.control,
+            alt: old.alt,
+            shift: old.shift,
+            virtual_key: old.virtual_key,
+        };
+
+        let ui = std::thread::spawn(move || {
+            let class_name: Vec<u16> = format!("softlock-xthread-{}", std::process::id())
+                .encode_utf16()
+                .chain(std::iter::once(0))
+                .collect();
+            let class = WNDCLASSW {
+                lpfnWndProc: Some(super::wndproc),
+                lpszClassName: PCWSTR(class_name.as_ptr()),
+                ..Default::default()
+            };
+            unsafe {
+                let _ = RegisterClassW(&class);
+            }
+            let hwnd = unsafe {
+                CreateWindowExW(
+                    Default::default(),
+                    PCWSTR(class_name.as_ptr()),
+                    PCWSTR(class_name.as_ptr()),
+                    Default::default(),
+                    0,
+                    0,
+                    0,
+                    0,
+                    Some(HWND_MESSAGE),
+                    None,
+                    None,
+                    None,
+                )
+            }
+            .expect("xthread window");
+            assert!(register_hotkey(hwnd, &old_for_win));
+            WINDOW.store(hwnd.0 as isize, Ordering::Release);
+            let _ = tx.send(hwnd.0 as isize);
+
+            let mut msg = MSG::default();
+            loop {
+                let got = unsafe { GetMessageW(&mut msg, None, 0, 0) };
+                if got.0 == 0 || got.0 == -1 {
+                    break;
+                }
+                unsafe {
+                    let _ = TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+            }
+            unsafe {
+                let _ = UnregisterHotKey(Some(hwnd), 1);
+                let _ = DestroyWindow(hwnd);
+            }
+            WINDOW.store(0, Ordering::Release);
+        });
+
+        let raw = rx.recv().expect("hwnd from ui thread");
+        let replaced = replace_registered_hotkey(&old, &new);
+        let hwnd = HWND(raw as *mut core::ffi::c_void);
+        unsafe {
+            let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
+        }
+        let _ = ui.join();
+        assert!(
+            replaced,
+            "cross-thread hotkey replacement failed with err={}",
+            super::HOTKEY_ERROR.load(Ordering::Acquire)
+        );
     }
 }
