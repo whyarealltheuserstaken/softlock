@@ -117,6 +117,15 @@ impl LocalHttpServer {
                         let mut reader = BufReader::new(&stream);
                         let mut request_line = String::new();
                         if reader.read_line(&mut request_line).is_ok() {
+                            // Drain remaining HTTP request headers so closing the socket
+                            // sends FIN rather than RST on BSD/macOS.
+                            let mut hdr = String::new();
+                            while reader.read_line(&mut hdr).is_ok_and(|n| n > 0) {
+                                if hdr == "\r\n" || hdr == "\n" {
+                                    break;
+                                }
+                                hdr.clear();
+                            }
                             let path = request_line.split_whitespace().nth(1).unwrap_or("/");
                             if let Some(body) = routes.get(path) {
                                 let header = format!(
@@ -131,6 +140,7 @@ impl LocalHttpServer {
                                 );
                             }
                             let _ = stream.flush();
+                            let _ = stream.shutdown(std::net::Shutdown::Write);
                         }
                     }
                     Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
