@@ -3106,3 +3106,23 @@ fn fake_remote_session_host_crash_or_failed_os_lock_never_ends_unlocked() {
     ));
     assert!(!controller_fail.returned_to_unlocked());
 }
+
+#[test]
+fn removing_the_last_unlock_method_is_rejected_with_a_field_error() {
+    let empty_methods =
+        "schema_version = 1\n\n[unlock]\nmethods = []\nsoftlock_pin_enabled = false\n";
+    let errors = softlock_core::Config::parse(empty_methods)
+        .expect_err("empty unlock.methods must fail with a field error");
+    assert!(
+        errors.iter().any(|e| e.contains("unlock.methods")),
+        "expected unlock.methods field error, got {errors:?}"
+    );
+
+    let unknown = "schema_version = 1\n\n[unlock]\nmethods = [\"magic\"]\n";
+    let unknown_errors = softlock_core::Config::parse(unknown)
+        .expect_err("unknown unlock method must fail with a field error");
+    assert!(
+        unknown_errors.iter().any(|e| e.contains("unlock.methods")),
+        "expected unlock.methods field error, got {unknown_errors:?}"
+    );
+}

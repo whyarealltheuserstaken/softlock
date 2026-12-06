@@ -28,6 +28,70 @@
   let draftDirty = false;
   let pin = "";
   let confirmDowngrade = false;
+  let unlockFieldError: string | null = null;
+
+  const ALL_UNLOCK_METHODS = ["windows_hello", "os_password", "softlock_pin"] as const;
+  type UnlockMethodKey = (typeof ALL_UNLOCK_METHODS)[number];
+
+  function unlockMethodLabel(id: UnlockMethodKey): string {
+    if (id === "windows_hello") return ui.unlockMethodHello;
+    if (id === "os_password") return ui.unlockMethodPassword;
+    return `${product.productName} ${ui.unlockMethodPin}`;
+  }
+
+  function orderedUnlockMethods(enabled: string[]): UnlockMethodKey[] {
+    const present = enabled.filter((m): m is UnlockMethodKey =>
+      (ALL_UNLOCK_METHODS as readonly string[]).includes(m),
+    );
+    const rest = ALL_UNLOCK_METHODS.filter((m) => !present.includes(m));
+    return [...present, ...rest];
+  }
+
+  function toggleUnlockMethod(id: UnlockMethodKey, checked: boolean) {
+    unlockFieldError = null;
+    if (!checked && draft.unlock.methods.length <= 1 && draft.unlock.methods.includes(id)) {
+      unlockFieldError = ui.unlockLastMethodError;
+      return;
+    }
+    updateDraft((s) => {
+      if (checked) {
+        if (!s.unlock.methods.includes(id)) {
+          s.unlock.methods = [...s.unlock.methods, id];
+        }
+      } else {
+        s.unlock.methods = s.unlock.methods.filter((m) => m !== id);
+      }
+      s.unlock.softlock_pin_enabled = s.unlock.methods.includes("softlock_pin");
+    });
+  }
+
+  function moveUnlockMethod(id: UnlockMethodKey, delta: -1 | 1) {
+    unlockFieldError = null;
+    const index = draft.unlock.methods.indexOf(id);
+    if (index < 0) return;
+    const target = index + delta;
+    if (target < 0 || target >= draft.unlock.methods.length) return;
+    updateDraft((s) => {
+      const next = [...s.unlock.methods];
+      const [item] = next.splice(index, 1);
+      next.splice(target, 0, item);
+      s.unlock.methods = next;
+    });
+  }
+
+  async function approveSensitiveChange() {
+    view = await bridge.confirmSensitiveChange(true);
+    if (view.settingsSaved) {
+      draft = cloneSettings(view.settings);
+      draftDirty = false;
+    }
+  }
+
+  function cancelSensitiveChange() {
+    view = bridge.cancelSensitiveConfirmation();
+    draft = cloneSettings(view.settings);
+    draftDirty = false;
+  }
 
   $: controlsDisabled = !view.editing;
   $: previewOpacity =
@@ -156,6 +220,7 @@
       <ul>
         <li><a href="#status-section">{ui.navStatus}</a></li>
         <li><a href="#look-section">{ui.navLook}</a></li>
+        <li><a href="#unlock-section">{ui.navUnlock}</a></li>
         <li><a href="#keep-awake-section">{ui.navKeepAwake}</a></li>
         <li><a href="#hardening-section">{ui.navHardening}</a></li>
         <li><a href="#updates-section">{ui.navUpdates}</a></li>
@@ -191,6 +256,8 @@
     data-update-channel={view.update.channel}
     data-update-status={view.update.status}
     data-update-auto-check={view.update.autoCheck ? "on" : "off"}
+    data-unlock-methods={view.settings.unlock.methods.join(",")}
+    data-confirm-pending={view.pendingConfirmation ? "yes" : "no"}
   >
     {#if platformMessage}
       <p class="banner platform-status" role="status">{platformMessage}</p>
@@ -216,6 +283,41 @@
       <p class="banner error-banner" data-testid="config-errors" role="alert">
         {view.configErrors}
       </p>
+    {/if}
+
+    {#if view.confirmError}
+      <p class="banner error-banner" data-testid="confirm-error" role="alert">
+        {view.confirmError}
+      </p>
+    {/if}
+
+    {#if view.pendingConfirmation}
+      <section
+        class="card offer-card"
+        data-testid="confirm-sensitive-card"
+        aria-labelledby="confirm-sensitive-heading"
+      >
+        <h2 id="confirm-sensitive-heading">{ui.confirmSensitiveHeading}</h2>
+        <p>{ui.confirmSensitiveBody}</p>
+        <div class="actions">
+          <button
+            type="button"
+            class="btn primary"
+            data-testid="confirm-sensitive-approve"
+            onclick={approveSensitiveChange}
+          >
+            {ui.confirmSensitiveButton}
+          </button>
+          <button
+            type="button"
+            class="btn"
+            data-testid="confirm-sensitive-cancel"
+            onclick={cancelSensitiveChange}
+          >
+            {ui.confirmSensitiveCancel}
+          </button>
+        </div>
+      </section>
     {/if}
 
     {#if view.configOffer}
@@ -494,6 +596,75 @@
         {#if view.settingsSaved}
           <p class="saved-note" data-testid="settings-saved">{ui.settingsSaved}</p>
         {/if}
+      </section>
+
+      <section id="unlock-section" class="card" aria-labelledby="unlock-heading">
+        <h2 id="unlock-heading">{ui.unlockHeading}</h2>
+        <p class="hint">{ui.unlockIntro}</p>
+
+        <ul class="method-list" data-testid="unlock-methods-list">
+          {#each orderedUnlockMethods(draft.unlock.methods) as methodId (methodId)}
+            {@const enabledIndex = draft.unlock.methods.indexOf(methodId)}
+            {@const isEnabled = enabledIndex >= 0}
+            <li class="method-row" data-testid={`unlock-row-${methodId}`}>
+              <label class="checkbox-row">
+                <input
+                  type="checkbox"
+                  data-testid={`unlock-toggle-${methodId}`}
+                  checked={isEnabled}
+                  disabled={controlsDisabled}
+                  onchange={(event) => {
+                    const input = event.currentTarget as HTMLInputElement;
+                    toggleUnlockMethod(methodId, input.checked);
+                    input.checked = draft.unlock.methods.includes(methodId);
+                  }}
+                />
+                <span>{unlockMethodLabel(methodId)}</span>
+              </label>
+              <div class="method-actions">
+                <button
+                  type="button"
+                  class="btn"
+                  data-testid={`unlock-up-${methodId}`}
+                  aria-label={`${ui.moveUp}: ${unlockMethodLabel(methodId)}`}
+                  disabled={controlsDisabled || !isEnabled || enabledIndex <= 0}
+                  onclick={() => moveUnlockMethod(methodId, -1)}
+                >
+                  {ui.moveUp}
+                </button>
+                <button
+                  type="button"
+                  class="btn"
+                  data-testid={`unlock-down-${methodId}`}
+                  aria-label={`${ui.moveDown}: ${unlockMethodLabel(methodId)}`}
+                  disabled={controlsDisabled ||
+                    !isEnabled ||
+                    enabledIndex >= draft.unlock.methods.length - 1}
+                  onclick={() => moveUnlockMethod(methodId, 1)}
+                >
+                  {ui.moveDown}
+                </button>
+              </div>
+            </li>
+          {/each}
+        </ul>
+
+        {#if unlockFieldError}
+          <p class="field-error" data-testid="unlock-field-error" role="alert">
+            {unlockFieldError}
+          </p>
+        {/if}
+
+        <div class="actions">
+          <button
+            type="submit"
+            class="btn primary"
+            data-testid="save-unlock-methods"
+            disabled={controlsDisabled}
+          >
+            {ui.saveSettings}
+          </button>
+        </div>
       </section>
 
       <section id="keep-awake-section" class="card" aria-labelledby="keep-awake-heading">
@@ -1227,6 +1398,31 @@
     padding: 0.75rem 1rem;
     border-radius: 8px;
     background: var(--bg-subtle);
+  }
+
+  .method-list {
+    list-style: none;
+    padding: 0;
+    margin: 0.75rem 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+  }
+
+  .method-row {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.5rem 0.75rem;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+  }
+
+  .method-actions {
+    display: flex;
+    gap: 0.35rem;
   }
 
   :global(:focus-visible) {

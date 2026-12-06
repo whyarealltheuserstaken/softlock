@@ -242,6 +242,35 @@ impl<P: Platform> LockController<P> {
         false
     }
 
+    /// Applies a config edit whose sensitive fields were just confirmed via
+    /// `ConfirmSensitiveChange`. Still enforces `Unlocked`, v1 `remote_pass`
+    /// refusal, schema validation, and revision checks.
+    pub fn apply_confirmed_config(&mut self, toml: String, base_revision: u64) -> ResponseKind {
+        if !matches!(self.state, LockState::Unlocked) || self.session_os_locked {
+            self.reject("PutConfig");
+            return ResponseKind::Locked;
+        }
+        if let Ok(parsed) = crate::config::Config::parse(&toml)
+            && (parsed.parsed().remote_pass.enabled
+                || parsed.parsed().remote_pass.policy != RemotePassPolicy::HideDesktop)
+        {
+            self.reject("PutConfig");
+            return ResponseKind::Invalid {
+                errors: vec!["remote_pass: not enabled in v1".to_string()],
+            };
+        }
+        match self.config.apply(toml, base_revision) {
+            Ok(()) => ResponseKind::Applied,
+            Err(ConfigError::Invalid(errors)) => {
+                self.reject("PutConfig");
+                ResponseKind::Invalid { errors }
+            }
+            Err(ConfigError::Conflict) => {
+                self.reject("PutConfig");
+                ResponseKind::Conflict
+            }
+        }
+    }
     pub fn visited(&self) -> &VecDeque<LockState> {
         &self.trace
     }
