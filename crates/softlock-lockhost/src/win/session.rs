@@ -58,6 +58,7 @@ pub(crate) enum PipeCommand {
         pin: bool,
         password: bool,
         hello: bool,
+        order: Vec<String>,
     },
     StartPassthrough {
         timeout_ms: u64,
@@ -427,6 +428,7 @@ pub(crate) struct Shared {
     pub passthrough_active: AtomicBool,
     pub passthrough_open: AtomicBool,
     pub offer_hello: AtomicBool,
+    pub method_order: Mutex<Vec<u8>>,
     pub wrong_attempt: AtomicBool,
     pub pass_has_rect: AtomicBool,
     pub pass_left: AtomicI32,
@@ -509,6 +511,7 @@ impl Shared {
             passthrough_active: AtomicBool::new(false),
             passthrough_open: AtomicBool::new(false),
             offer_hello: AtomicBool::new(false),
+            method_order: Mutex::new(vec![METHOD_PIN, METHOD_PASSWORD]),
             wrong_attempt: AtomicBool::new(false),
             pass_has_rect: AtomicBool::new(false),
             pass_left: AtomicI32::new(0),
@@ -649,7 +652,8 @@ fn ui_main(shared: Arc<Shared>, ready: std::sync::mpsc::Sender<Result<Duration, 
                 pin,
                 password,
                 hello,
-            }) => apply_methods(&shared, pin, password, hello),
+                order,
+            }) => apply_methods(&shared, pin, password, hello, &order),
             Some(PipeCommand::StartPassthrough { timeout_ms }) => {
                 start_passthrough(&shared, timeout_ms);
             }
@@ -1487,35 +1491,72 @@ fn current_method(shared: &Shared) -> MethodId {
     }
 }
 
-fn apply_methods(shared: &Shared, pin: bool, password: bool, hello: bool) {
+fn apply_methods(shared: &Shared, pin: bool, password: bool, hello: bool, order: &[String]) {
     shared.offer_pin.store(pin, Ordering::Release);
     shared.offer_password.store(password, Ordering::Release);
     shared.offer_hello.store(hello, Ordering::Release);
-    if pin {
-        shared.prompt_method.store(METHOD_PIN, Ordering::Release);
-    } else if hello {
-        shared.prompt_method.store(METHOD_HELLO, Ordering::Release);
-    } else if password {
-        shared
-            .prompt_method
-            .store(METHOD_PASSWORD, Ordering::Release);
+    let mut ordered = Vec::with_capacity(3);
+    for name in order {
+        let code = match name.as_str() {
+            "windows_hello" if hello => Some(METHOD_HELLO),
+            "softlock_pin" if pin => Some(METHOD_PIN),
+            "os_password" if password => Some(METHOD_PASSWORD),
+            _ => None,
+        };
+        if let Some(m) = code
+            && !ordered.contains(&m)
+        {
+            ordered.push(m);
+        }
+    }
+    for (enabled, m) in [
+        (pin, METHOD_PIN),
+        (hello, METHOD_HELLO),
+        (password, METHOD_PASSWORD),
+    ] {
+        if enabled && !ordered.contains(&m) {
+            ordered.push(m);
+        }
+    }
+    if let Some(&first) = ordered.first() {
+        let current = shared.prompt_method.load(Ordering::Acquire);
+        let prompt_open = shared.prompt_open.load(Ordering::Acquire);
+        if !prompt_open || !ordered.contains(&current) {
+            shared.prompt_method.store(first, Ordering::Release);
+        }
+    }
+    *shared
+        .method_order
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner()) = ordered;
+    if shared.prompt_open.load(Ordering::Acquire) {
+        overlay::invalidate(shared);
     }
 }
 
 fn switch_method(shared: &Shared, entry: &mut PinEntry) {
-    let pin = shared.offer_pin.load(Ordering::Acquire);
-    let password = shared.offer_password.load(Ordering::Acquire);
-    let hello = shared.offer_hello.load(Ordering::Acquire);
-    let mut offered = Vec::with_capacity(3);
-    if pin {
-        offered.push(METHOD_PIN);
-    }
-    if password {
-        offered.push(METHOD_PASSWORD);
-    }
-    if hello {
-        offered.push(METHOD_HELLO);
-    }
+    let offered = {
+        let stored = shared
+            .method_order
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .clone();
+        if !stored.is_empty() {
+            stored
+        } else {
+            let mut fallback = Vec::with_capacity(3);
+            if shared.offer_pin.load(Ordering::Acquire) {
+                fallback.push(METHOD_PIN);
+            }
+            if shared.offer_password.load(Ordering::Acquire) {
+                fallback.push(METHOD_PASSWORD);
+            }
+            if shared.offer_hello.load(Ordering::Acquire) {
+                fallback.push(METHOD_HELLO);
+            }
+            fallback
+        }
+    };
     if offered.len() < 2 {
         return;
     }
@@ -1640,7 +1681,8 @@ fn wait_for_arm(shared: &Shared) -> bool {
                 pin,
                 password,
                 hello,
-            }) => apply_methods(shared, pin, password, hello),
+                order,
+            }) => apply_methods(shared, pin, password, hello, &order),
             Some(PipeCommand::StartPassthrough { .. } | PipeCommand::StopPassthrough) => {}
             Some(PipeCommand::Backoff {
                 ms,
@@ -1985,10 +2027,12 @@ fn host_read_loop(mut file: std::fs::File, commands: std::sync::mpsc::Sender<Pip
                 pin,
                 password,
                 hello,
+                order,
             }) => Some(PipeCommand::Methods {
                 pin,
                 password,
                 hello,
+                order,
             }),
             Ok(softlock_core::ServiceToHost::StartPassthrough { timeout_ms }) => {
                 Some(PipeCommand::StartPassthrough { timeout_ms })

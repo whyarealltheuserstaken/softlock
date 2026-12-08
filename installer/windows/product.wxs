@@ -13,6 +13,22 @@
     <MajorUpgrade DowngradeErrorMessage="A newer version of [ProductName] is already installed." />
     <MediaTemplate EmbedCab="yes" />
 
+    <!-- Close the user-session tray app and any stray broker cleanly before InstallValidate so upgrades and uninstalls do not prompt about files in use. -->
+    <util:CloseApplication
+      Id="CloseSoftLockApp"
+      Target="softlock-app.exe"
+      CloseMessage="yes"
+      TerminateProcess="1"
+      Timeout="5"
+      RebootPrompt="no" />
+    <util:CloseApplication
+      Id="CloseSoftLockBroker"
+      Target="softlock-broker.exe"
+      CloseMessage="yes"
+      TerminateProcess="1"
+      Timeout="5"
+      RebootPrompt="no" />
+
     <!-- Plain-language service transparency page shared with the App's About page. -->
     <WixVariable Id="WixUILicenseRtf" Value="$(var.TransparencyRtf)" />
     <ui:WixUI Id="WixUI_Minimal" />

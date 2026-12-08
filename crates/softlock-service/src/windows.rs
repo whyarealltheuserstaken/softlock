@@ -852,22 +852,14 @@ fn dispatch_arm_now(authority: &Arc<Mutex<Authority>>, arm: &ArmWait) -> bool {
         arm.unclaim_dispatch();
         return false;
     };
-    let (pin, password, hello) = {
+    let methods_msg = {
         let guard = authority
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
-        let (pin, password) = guard.unlock_offers();
-        (pin, password, guard.hello_offered() && broker_exe().is_ok())
+        unlock_methods_message(&guard)
     };
     let methods_id = ARM_MSG_ID.fetch_add(1, Ordering::Relaxed);
-    if let Ok(frame) = encode_service(
-        methods_id,
-        &ServiceToHost::Methods {
-            pin,
-            password,
-            hello,
-        },
-    ) {
+    if let Ok(frame) = encode_service(methods_id, &methods_msg) {
         let _ = tx.send(frame);
     }
     let arm_id = ARM_MSG_ID.fetch_add(1, Ordering::Relaxed);
@@ -944,22 +936,14 @@ fn supervise(
                 *writer.lock().unwrap_or_else(|poison| poison.into_inner()) =
                     Some(child.writer.clone());
                 if arm_again {
-                    let (pin, password, hello) = {
+                    let methods_msg = {
                         let guard = authority
                             .lock()
                             .unwrap_or_else(|poison| poison.into_inner());
-                        let (pin, password) = guard.unlock_offers();
-                        (pin, password, guard.hello_offered() && broker_exe().is_ok())
+                        unlock_methods_message(&guard)
                     };
                     let methods_id = ARM_MSG_ID.fetch_add(1, Ordering::Relaxed);
-                    if let Ok(frame) = encode_service(
-                        methods_id,
-                        &ServiceToHost::Methods {
-                            pin,
-                            password,
-                            hello,
-                        },
-                    ) {
+                    if let Ok(frame) = encode_service(methods_id, &methods_msg) {
                         let _ = child.writer.send(frame);
                     }
                     let arm_id = ARM_MSG_ID.fetch_add(1, Ordering::Relaxed);
@@ -1675,6 +1659,23 @@ fn lock_host_exe() -> std::io::Result<PathBuf> {
 
 static BROKER_ACTIVE: AtomicBool = AtomicBool::new(false);
 
+fn unlock_methods_message(guard: &Authority) -> ServiceToHost {
+    let (pin, password) = guard.unlock_offers();
+    let hello = guard.hello_offered() && broker_exe().is_ok();
+    let order = guard
+        .offered_methods()
+        .into_iter()
+        .filter(|m| hello || *m != softlock_core::MethodId::windows_hello())
+        .map(|m| m.as_str().to_string())
+        .collect();
+    ServiceToHost::Methods {
+        pin,
+        password,
+        hello,
+        order,
+    }
+}
+
 fn broker_exe() -> std::io::Result<PathBuf> {
     let current = std::env::current_exe()?;
     let dir = current.parent().unwrap_or(Path::new("."));
@@ -1767,27 +1768,19 @@ fn run_broker_verification(
     }
     finish_passthrough(&host_replies);
     if let Some(message) = verdict {
-        let (unlocked, pin, password, hello) = {
+        let (unlocked, methods_msg) = {
             let mut guard = authority
                 .lock()
                 .unwrap_or_else(|poison| poison.into_inner());
             let unlocked = guard.accept_broker(message).unwrap_or(false);
-            let (pin, password) = guard.unlock_offers();
-            let hello = guard.hello_offered() && broker_exe().is_ok();
-            (unlocked, pin, password, hello)
+            let methods_msg = unlock_methods_message(&guard);
+            (unlocked, methods_msg)
         };
         if unlocked {
             if let Ok(frame) = encode_service(0, &ServiceToHost::Disarm) {
                 let _ = host_replies.send(frame);
             }
-        } else if let Ok(frame) = encode_service(
-            0,
-            &ServiceToHost::Methods {
-                pin,
-                password,
-                hello,
-            },
-        ) {
+        } else if let Ok(frame) = encode_service(0, &methods_msg) {
             let _ = host_replies.send(frame);
         }
     }

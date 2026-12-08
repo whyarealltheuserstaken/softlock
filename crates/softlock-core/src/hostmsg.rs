@@ -31,6 +31,8 @@ pub enum ServiceToHost {
         password: bool,
         #[serde(default)]
         hello: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        order: Vec<String>,
     },
     /// Enter credential passthrough for the trusted Windows Hello dialog.
     StartPassthrough {

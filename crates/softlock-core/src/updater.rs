@@ -39,7 +39,7 @@ pub const STABLE_PUBLIC_KEY: &str = "RWRTdGFibGVLZXlTb2Z0TG9ja1YxUHVibGljS2V5UGx
 ///
 /// Separate from `STABLE_PUBLIC_KEY` so the CI dev-channel signing secret can
 /// never sign a stable release.
-pub const DEV_PUBLIC_KEY: &str = "RWRkZXZLZXlTb2Z0TG9ja1YxUHVibGljS2V5UGxhY2Vob2xkZXIwMDAx";
+pub const DEV_PUBLIC_KEY: &str = "RWSFbZT43sRrXyUzvvMQjQSlHeVPXM1Z6r1Z5+aFiZZ8gdB3ti6FHZSt";
 
 /// Static update manifest published per channel.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
