@@ -329,6 +329,13 @@
       <p class="banner notice-banner" data-testid="hotkey-notice">{view.notice}</p>
     {/if}
 
+    {#if view.update.status === "available" && view.update.availableVersion}
+      <p class="banner notice-banner" data-testid="update-banner" role="status">
+        {ui.updateAvailable}: {view.update.availableVersion} —
+        <a href="#updates-section">{ui.updateBannerAction}</a>
+      </p>
+    {/if}
+
     {#if view.powerFallbackNotice}
       <p class="banner notice-banner" data-testid="power-fallback-notice">
         {view.powerFallbackNotice}
@@ -1094,6 +1101,20 @@
       aria-labelledby="updates-heading"
     >
       <h2 id="updates-heading">{ui.updatesHeading}</h2>
+      <dl class="status-grid">
+        <div>
+          <dt>{ui.updateCurrentVersionLabel}</dt>
+          <dd data-testid="update-current-version">{view.update.currentVersion}</dd>
+        </div>
+        {#if view.update.lastCheckedUtcMs !== null}
+          <div>
+            <dt>{ui.updateLastCheckedLabel}</dt>
+            <dd data-testid="update-last-checked">
+              {formatLocalClock(view.update.lastCheckedUtcMs)}
+            </dd>
+          </div>
+        {/if}
+      </dl>
       <div class="field">
         <label for="update-channel-select">{ui.updateChannelLabel}</label>
         <select
@@ -1124,10 +1145,10 @@
           type="button"
           class="btn"
           data-testid="check-updates"
-          disabled={controlsDisabled}
+          disabled={controlsDisabled || view.update.status === "checking" || view.update.status === "installing"}
           onclick={checkUpdates}
         >
-          {ui.checkForUpdates}
+          {view.update.status === "checking" ? ui.updateChecking : ui.checkForUpdates}
         </button>
       </div>
 
@@ -1135,6 +1156,11 @@
         <div class="update-box" data-testid="update-prompt" role="status">
           <p data-testid="update-heading">{ui.updateAvailable}</p>
           <p data-testid="update-version">{view.update.availableVersion}</p>
+          {#if view.update.publishedAt}
+            <p class="hint" data-testid="update-published">
+              {ui.updatePublishedLabel}: {view.update.publishedAt}
+            </p>
+          {/if}
           <p data-testid="update-notes">{view.update.notes}</p>
           {#if view.update.isDowngrade}
             <label class="checkbox-row">

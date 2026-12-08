@@ -69,10 +69,12 @@ export interface UserSettings {
 export interface UpdateView {
   channel: UpdateChannelName;
   autoCheck: boolean;
-  status: "idle" | "up-to-date" | "available" | "downgrade" | "installing" | "error";
+  status: "idle" | "checking" | "up-to-date" | "available" | "downgrade" | "installing" | "error";
   currentVersion: string;
   availableVersion: string | null;
   notes: string;
+  publishedAt: string | null;
+  lastCheckedUtcMs: number | null;
   isDowngrade: boolean;
   error: string | null;
 }
@@ -390,6 +392,8 @@ function emptyView(): OwnerView {
       currentVersion: "0.1.0",
       availableVersion: null,
       notes: "",
+      publishedAt: null,
+      lastCheckedUtcMs: null,
       isDowngrade: false,
       error: null,
     },
@@ -1177,6 +1181,11 @@ class TauriBridge implements IpcBridge {
   }
 
   async checkUpdates(): Promise<OwnerView> {
+    this.view = {
+      ...this.view,
+      update: { ...this.view.update, status: "checking", error: null },
+    };
+    this.emit();
     try {
       const { invoke } = await import("@tauri-apps/api/core");
       const dto = await invoke<UpdateDto>("check_updates");
@@ -1237,6 +1246,8 @@ class TauriBridge implements IpcBridge {
         currentVersion: dto.current_version,
         availableVersion: dto.available_version,
         notes: dto.notes,
+        publishedAt: dto.published_at ?? null,
+        lastCheckedUtcMs: dto.last_checked_utc_ms ?? null,
         isDowngrade: dto.is_downgrade,
         error: dto.error,
       },
@@ -1265,6 +1276,9 @@ class TauriBridge implements IpcBridge {
       const { listen } = await import("@tauri-apps/api/event");
       await listen<ViewDto>("owner-view", (event) => {
         this.apply(event.payload);
+      });
+      await listen<UpdateDto>("update-state", (event) => {
+        this.applyUpdate(event.payload);
       });
     } catch {
       this.view = failClosed(this.view);
@@ -1339,6 +1353,8 @@ interface UpdateDto {
   current_version: string;
   available_version: string | null;
   notes: string;
+  published_at?: string | null;
+  last_checked_utc_ms?: number | null;
   is_downgrade: boolean;
   error: string | null;
 }

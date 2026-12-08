@@ -140,6 +140,7 @@ pub fn run(app: Option<AppHandle>) -> i32 {
     start_lock_worker();
     thread::spawn(watch_states);
     thread::spawn(watch_config_file);
+    thread::spawn(watch_auto_updates);
     let code = window_loop();
     // The watch thread blocks in ReadFile until the next StateChanged. Cancelling
     // that read lets the process leave without joining it.
@@ -286,7 +287,7 @@ pub fn update_state() -> crate::updater::UpdateStateDto {
 
 pub fn check_updates() -> crate::updater::UpdateStateDto {
     let (channel, auto_check) = update_settings_from_service();
-    match transact(RequestKind::CheckUpdate) {
+    let dto = match transact(RequestKind::CheckUpdate) {
         Ok(ResponseKind::UpToDate | ResponseKind::Available { .. }) => {
             crate::updater::check_updates_with_base(channel, auto_check, None, None)
         }
@@ -301,6 +302,33 @@ pub fn check_updates() -> crate::updater::UpdateStateDto {
             state.status = "error".to_string();
             state.error = Some("service is unavailable".to_string());
             state
+        }
+    };
+    if let Some(app) = APP.get() {
+        let _ = app.emit("update-state", dto.clone());
+    }
+    dto
+}
+
+/// Runs periodic background update checks when `auto_check` is enabled.
+/// Makes zero outbound network connections when `auto_check` is off.
+fn watch_auto_updates() {
+    let mut initial = true;
+    while !QUIT.load(Ordering::Acquire) {
+        let wait_secs = if initial { 5 } else { 6 * 60 * 60 };
+        initial = false;
+        for _ in 0..wait_secs {
+            if QUIT.load(Ordering::Acquire) {
+                return;
+            }
+            thread::sleep(Duration::from_secs(1));
+        }
+        if QUIT.load(Ordering::Acquire) || current_view().locked() {
+            continue;
+        }
+        let (_channel, auto_check) = update_settings_from_service();
+        if auto_check {
+            let _ = check_updates();
         }
     }
 }
