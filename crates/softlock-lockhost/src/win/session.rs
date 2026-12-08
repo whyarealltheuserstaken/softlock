@@ -1175,8 +1175,20 @@ fn on_key(
     if shared.prompt_method.load(Ordering::Acquire) == METHOD_HELLO {
         if event.vk == VK_RETURN && shared.pipe_mode.load(Ordering::Acquire) {
             publish(shared, PipeReport::RequestHello);
+            return;
         }
-        return;
+        if shared.offer_pin.load(Ordering::Acquire)
+            && event.vk != VK_BACK
+            && matches!(
+                translate(entry.layout, event, false),
+                crate::key_decode::DecodedKey::Text(_)
+            )
+        {
+            shared.prompt_method.store(METHOD_PIN, Ordering::Release);
+            shared.wrong_attempt.store(false, Ordering::Release);
+        } else {
+            return;
+        }
     }
     if event.vk == VK_RETURN {
         submit(controller, shared, entry);

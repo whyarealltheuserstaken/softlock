@@ -53,7 +53,13 @@ jobs:
           dotnet tool install --global wix --version 5.0.2
           $env:PATH = "$env:USERPROFILE\.dotnet\tools;$env:PATH"
           wix extension add -g WixToolset.UI.wixext/5.0.2 WixToolset.Util.wixext/5.0.2
-          choco install -y minisign --no-progress
+          $miniDir = Join-Path $env:RUNNER_TEMP 'minisign'
+          New-Item -ItemType Directory -Force -Path $miniDir | Out-Null
+          $miniZip = Join-Path $miniDir 'minisign.zip'
+          Invoke-WebRequest -Uri 'https://github.com/jedisct1/minisign/releases/download/0.12/minisign-0.12-win64.zip' -OutFile $miniZip
+          Expand-Archive -Force -Path $miniZip -DestinationPath $miniDir
+          $miniBin = Split-Path -Parent (Get-ChildItem -Path $miniDir -Filter minisign.exe -Recurse | Where-Object { $_.FullName -match 'x86_64' } | Select-Object -First 1).FullName
+          $miniBin | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
       - name: Build front end
         working-directory: crates/softlock-app
         shell: bash
