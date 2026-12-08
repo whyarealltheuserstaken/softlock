@@ -40,6 +40,8 @@ impl UpdateInstaller for MsiExecInstaller {
         let msiexec = Path::new(&system_root).join("System32").join("msiexec.exe");
         let log_path = crate::authority::service_data_directory().join("update-install.log");
         let log_str = log_path.to_string_lossy().into_owned();
+        let relaunch_flag = crate::authority::service_data_directory().join("relaunch-app.flag");
+        let _ = fs::write(&relaunch_flag, version.as_bytes());
 
         let mut child = Command::new(&msiexec)
             .args([
@@ -56,7 +58,10 @@ impl UpdateInstaller for MsiExecInstaller {
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
-            .map_err(|err| format!("failed to start installer: {err}"))?;
+            .map_err(|err| {
+                let _ = fs::remove_file(&relaunch_flag);
+                format!("failed to start installer: {err}")
+            })?;
 
         let staged_cleanup = staged_msi.to_path_buf();
         let ver = version.to_string();

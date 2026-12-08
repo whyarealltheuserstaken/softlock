@@ -54,8 +54,8 @@ unsafe impl Send for WindowsPowerRequest {}
 impl WindowsPowerRequest {
     fn acquire(display: bool) -> Option<Self> {
         use windows::Win32::System::Power::{
-            PowerCreateRequest, PowerRequestDisplayRequired, PowerRequestExecutionRequired,
-            PowerRequestSystemRequired, PowerSetRequest,
+            PowerCreateRequest, PowerRequestAwayModeRequired, PowerRequestDisplayRequired,
+            PowerRequestExecutionRequired, PowerRequestSystemRequired, PowerSetRequest,
         };
         use windows::Win32::System::SystemServices::POWER_REQUEST_CONTEXT_VERSION;
         use windows::Win32::System::Threading::{
@@ -83,6 +83,9 @@ impl WindowsPowerRequest {
             // ExecutionRequired prevents Modern Standby (S0ix) from suspending
             // background agents and dropping WiFi while locked.
             let _ = PowerSetRequest(handle, PowerRequestExecutionRequired);
+            // AwayModeRequired keeps the system awake and in SoftLock (instead
+            // of sleeping to the OS lock screen) when the laptop lid closes.
+            let _ = PowerSetRequest(handle, PowerRequestAwayModeRequired);
             if display {
                 let _ = PowerSetRequest(handle, PowerRequestDisplayRequired);
             }
@@ -96,13 +99,14 @@ impl Drop for WindowsPowerRequest {
     fn drop(&mut self) {
         use windows::Win32::Foundation::CloseHandle;
         use windows::Win32::System::Power::{
-            PowerClearRequest, PowerRequestDisplayRequired, PowerRequestExecutionRequired,
-            PowerRequestSystemRequired,
+            PowerClearRequest, PowerRequestAwayModeRequired, PowerRequestDisplayRequired,
+            PowerRequestExecutionRequired, PowerRequestSystemRequired,
         };
         unsafe {
             if self.display {
                 let _ = PowerClearRequest(self.handle, PowerRequestDisplayRequired);
             }
+            let _ = PowerClearRequest(self.handle, PowerRequestAwayModeRequired);
             let _ = PowerClearRequest(self.handle, PowerRequestExecutionRequired);
             let _ = PowerClearRequest(self.handle, PowerRequestSystemRequired);
             let _ = CloseHandle(self.handle);

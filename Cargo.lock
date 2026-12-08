@@ -3192,7 +3192,7 @@ dependencies = [
 
 [[package]]
 name = "softlock-app"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -3208,7 +3208,7 @@ dependencies = [
 
 [[package]]
 name = "softlock-broker"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "softlock-core",
  "windows",
@@ -3218,7 +3218,7 @@ dependencies = [
 
 [[package]]
 name = "softlock-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "argon2",
  "base64 0.22.1",
@@ -3239,14 +3239,14 @@ dependencies = [
 
 [[package]]
 name = "softlock-linux"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "softlock-core",
 ]
 
 [[package]]
 name = "softlock-lockhost"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "getrandom 0.2.17",
  "softlock-app",
@@ -3260,14 +3260,14 @@ dependencies = [
 
 [[package]]
 name = "softlock-macos"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "softlock-core",
 ]
 
 [[package]]
 name = "softlock-seam3"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "softlock-core",
  "softlock-lockhost",
@@ -3277,7 +3277,7 @@ dependencies = [
 
 [[package]]
 name = "softlock-service"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "base64 0.22.1",
  "blake2",
@@ -3296,7 +3296,7 @@ dependencies = [
 
 [[package]]
 name = "softlock-spike-overlay"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "softlock-core",
  "windows",
@@ -3304,7 +3304,7 @@ dependencies = [
 
 [[package]]
 name = "softlock-windows"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "softlock-core",
  "windows",

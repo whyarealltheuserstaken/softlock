@@ -358,14 +358,19 @@ unsafe extern "system" fn control_handler(
         // Setting STOP here would drop the guard while the session is open.
         set_status(SERVICE_STOP_PENDING, 0, 2_000);
         STOP_REQUESTED.store(true, Ordering::Release);
+        cancel_active_broker();
     }
-    if let Some(event) = session_event(control, event_type, data, console_session())
-        && let Some(sender) = SESSION_TX
+    if let Some(event) = session_event(control, event_type, data, console_session()) {
+        if matches!(event, SessionEvent::OsLocked | SessionEvent::OsUnlocked) {
+            cancel_active_broker();
+        }
+        if let Some(sender) = SESSION_TX
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
             .as_ref()
-    {
-        let _ = sender.send(event);
+        {
+            let _ = sender.send(event);
+        }
     }
     0
 }
@@ -589,6 +594,7 @@ fn product_state_from_status(text: &str) -> softlock_core::ProductState {
 fn serve(probe: Option<PathBuf>) -> i32 {
     let data_dir = crate::service_data_directory();
     let store = crate::secrets::verify_service_directory(&data_dir);
+    maybe_relaunch_app_after_update(&data_dir);
     let log = log_path();
     let mut logged = false;
     if store.is_ok() && log.parent() == Some(data_dir.as_path()) {
@@ -872,16 +878,102 @@ fn dispatch_arm_now(authority: &Arc<Mutex<Authority>>, arm: &ArmWait) -> bool {
     false
 }
 
+const STOP_IDLE_HOST_EVENT: &str = r"Global\SoftLockStopIdleHost";
+
+fn create_stop_idle_event() -> Option<HANDLE> {
+    use windows::Win32::Security::Authorization::{
+        ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+    };
+    use windows::Win32::Security::PSECURITY_DESCRIPTOR;
+    use windows::Win32::System::Threading::CreateEventW;
+
+    let sddl = wide("D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x00100002;;;AU)");
+    let mut sd = PSECURITY_DESCRIPTOR::default();
+    let ok = unsafe {
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            PCWSTR(sddl.as_ptr()),
+            SDDL_REVISION_1,
+            &mut sd,
+            None,
+        )
+    };
+    let sa = if ok.is_ok() {
+        Some(SECURITY_ATTRIBUTES {
+            nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: sd.0,
+            bInheritHandle: false.into(),
+        })
+    } else {
+        None
+    };
+    let name = wide(STOP_IDLE_HOST_EVENT);
+    let handle = unsafe {
+        CreateEventW(
+            sa.as_ref().map(|s| s as *const _),
+            false,
+            false,
+            PCWSTR(name.as_ptr()),
+        )
+    }
+    .ok();
+    if ok.is_ok() && !sd.0.is_null() {
+        unsafe {
+            let _ = windows::Win32::Foundation::LocalFree(Some(
+                windows::Win32::Foundation::HLOCAL(sd.0),
+            ));
+        }
+    }
+    handle
+}
+
+pub fn request_stop_idle_host() {
+    use windows::Win32::System::Threading::{EVENT_MODIFY_STATE, OpenEventW, SetEvent};
+    let name = wide(STOP_IDLE_HOST_EVENT);
+    if let Ok(handle) = unsafe { OpenEventW(EVENT_MODIFY_STATE, false, PCWSTR(name.as_ptr())) } {
+        unsafe {
+            let _ = SetEvent(handle);
+            let _ = CloseHandle(handle);
+        }
+        // Give the service supervisor loop a moment to stop the idle lockhost
+        // before Windows Installer's InstallValidate scans running processes.
+        thread::sleep(Duration::from_millis(350));
+    }
+}
+
 fn supervise(
     authority: Arc<Mutex<Authority>>,
     writer: Arc<Mutex<Option<std::sync::mpsc::Sender<Vec<u8>>>>>,
     host: Arc<Mutex<Option<HostChild>>>,
     arm: ArmWait,
 ) {
+    let stop_idle_event = create_stop_idle_event();
+    let mut pause_idle_until: Option<Instant> = None;
     let mut last_wedged_check = Instant::now() - WEDGED_CHECK_INTERVAL;
     while !STOP.load(Ordering::Acquire) {
         if arm.is_waiting() {
+            pause_idle_until = None;
             let _ = dispatch_arm_now(&authority, &arm);
+        }
+        if let Some(ev) = stop_idle_event
+            && unsafe { WaitForSingleObject(ev, 0) } == WAIT_OBJECT_0
+        {
+            let is_unlocked = !arm.is_waiting()
+                && authority
+                    .try_lock()
+                    .map(|g| *g.state() == LockState::Unlocked)
+                    .unwrap_or(false);
+            if is_unlocked {
+                if let Some(child) = host
+                    .lock()
+                    .unwrap_or_else(|poison| poison.into_inner())
+                    .take()
+                {
+                    let _ = child.stop();
+                }
+                *writer.lock().unwrap_or_else(|poison| poison.into_inner()) = None;
+                forget_host_writer();
+                pause_idle_until = Some(Instant::now() + Duration::from_secs(30));
+            }
         }
         let check_wedged = last_wedged_check.elapsed() >= WEDGED_CHECK_INTERVAL;
         if check_wedged {
@@ -922,7 +1014,11 @@ fn supervise(
             forget_host_writer();
         }
         drain_os_lock(&authority);
-        if !signed_in && let HostAction::Respawn { arm: arm_again } = action {
+        let idle_paused = pause_idle_until.is_some_and(|until| Instant::now() < until);
+        if !signed_in
+            && let HostAction::Respawn { arm: arm_again } = action
+            && (arm_again || !idle_paused)
+        {
             // The previous wait must not stay Waiting across this process.
             arm.failed();
             if let Some(child) = host
@@ -1658,6 +1754,16 @@ fn lock_host_exe() -> std::io::Result<PathBuf> {
 }
 
 static BROKER_ACTIVE: AtomicBool = AtomicBool::new(false);
+static ACTIVE_BROKER_PROC: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+fn cancel_active_broker() {
+    let raw = ACTIVE_BROKER_PROC.swap(0, Ordering::AcqRel);
+    if raw != 0 {
+        unsafe {
+            let _ = TerminateProcess(HANDLE(raw as *mut std::ffi::c_void), 1);
+        }
+    }
+}
 
 fn unlock_methods_message(guard: &Authority) -> ServiceToHost {
     let (pin, password) = guard.unlock_offers();
@@ -1743,6 +1849,7 @@ fn run_broker_verification(
     let done = Arc::new(AtomicBool::new(false));
     let watchdog_done = Arc::clone(&done);
     let proc_raw = process.0 as usize;
+    ACTIVE_BROKER_PROC.store(proc_raw, Ordering::Release);
     thread::spawn(move || {
         let deadline = Instant::now() + Duration::from_millis(PASSTHROUGH_TIMEOUT_MS + 5_000);
         while Instant::now() < deadline {
@@ -1761,6 +1868,7 @@ fn run_broker_verification(
         .ok()
         .and_then(|frame| decode_broker_frame(&frame).ok());
     done.store(true, Ordering::Release);
+    let _ = ACTIVE_BROKER_PROC.compare_exchange(proc_raw, 0, Ordering::AcqRel, Ordering::Acquire);
     unsafe {
         let _ = WaitForSingleObject(process, 2_000);
         let _ = TerminateProcess(process, 0);
@@ -1835,6 +1943,7 @@ fn run_sensitive_broker_confirmation(
     let done = Arc::new(AtomicBool::new(false));
     let watchdog_done = Arc::clone(&done);
     let proc_raw = process.0 as usize;
+    ACTIVE_BROKER_PROC.store(proc_raw, Ordering::Release);
     thread::spawn(move || {
         let deadline = Instant::now() + Duration::from_millis(PASSTHROUGH_TIMEOUT_MS + 5_000);
         while Instant::now() < deadline {
@@ -1853,6 +1962,7 @@ fn run_sensitive_broker_confirmation(
         .ok()
         .and_then(|frame| decode_broker_frame(&frame).ok());
     done.store(true, Ordering::Release);
+    let _ = ACTIVE_BROKER_PROC.compare_exchange(proc_raw, 0, Ordering::AcqRel, Ordering::Acquire);
     let verified = if let Some(message) = verdict {
         let mut guard = authority
             .lock()
@@ -1915,6 +2025,117 @@ fn launch_broker(read: HANDLE, write: HANDLE) -> std::io::Result<HANDLE> {
         let _ = CloseHandle(info.hThread);
     }
     Ok(info.hProcess)
+}
+
+fn maybe_relaunch_app_after_update(data_dir: &Path) {
+    let flag = data_dir.join("relaunch-app.flag");
+    let Ok(meta) = std::fs::symlink_metadata(&flag) else {
+        return;
+    };
+    if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+        return;
+    }
+    let _ = std::fs::remove_file(&flag);
+    let Ok(current) = std::env::current_exe() else {
+        return;
+    };
+    let app_exe = current
+        .parent()
+        .unwrap_or(Path::new("."))
+        .join("softlock-app.exe");
+    if !app_exe.is_file() {
+        return;
+    }
+    thread::spawn(move || {
+        // Wait briefly so the newly started service pipe is listening before the app opens.
+        thread::sleep(Duration::from_millis(1_500));
+        let _ = launch_app_in_console(&app_exe);
+    });
+}
+
+fn launch_app_in_console(app_exe: &Path) -> std::io::Result<()> {
+    let command = format!("\"{}\"", app_exe.display());
+    let mut command_wide = wide(&command);
+    let mut desktop = wide(r"winsta0\default");
+    let startup = STARTUPINFOW {
+        cb: std::mem::size_of::<STARTUPINFOW>() as u32,
+        lpDesktop: PWSTR(desktop.as_mut_ptr()),
+        ..STARTUPINFOW::default()
+    };
+    let mut info = PROCESS_INFORMATION::default();
+    if current_session() == 0 {
+        let _ = enable_launch_privileges();
+        let console = console_session();
+        unsafe {
+            let mut user_token = HANDLE::default();
+            WTSQueryUserToken(console, &mut user_token)
+                .map_err(|e| std::io::Error::from_raw_os_error(e.code().0))?;
+            let mut primary = HANDLE::default();
+            let duplicated = DuplicateTokenEx(
+                user_token,
+                TOKEN_ALL_ACCESS,
+                None,
+                windows::Win32::Security::SecurityImpersonation,
+                TokenPrimary,
+                &mut primary,
+            );
+            let _ = CloseHandle(user_token);
+            duplicated.map_err(|e| std::io::Error::from_raw_os_error(e.code().0))?;
+            let mut env: *mut core::ffi::c_void = core::ptr::null_mut();
+            let has_env = windows::Win32::System::Environment::CreateEnvironmentBlock(
+                &mut env,
+                Some(primary),
+                false,
+            )
+            .is_ok();
+            let flags = if has_env {
+                windows::Win32::System::Threading::CREATE_UNICODE_ENVIRONMENT
+            } else {
+                windows::Win32::System::Threading::PROCESS_CREATION_FLAGS(0)
+            };
+            let created = CreateProcessAsUserW(
+                Some(primary),
+                PCWSTR::null(),
+                Some(PWSTR(command_wide.as_mut_ptr())),
+                None,
+                None,
+                false,
+                flags,
+                if has_env { Some(env) } else { None },
+                PCWSTR::null(),
+                &startup,
+                &mut info,
+            );
+            if has_env {
+                let _ = windows::Win32::System::Environment::DestroyEnvironmentBlock(env);
+            }
+            let _ = CloseHandle(primary);
+            created.map_err(|e| std::io::Error::from_raw_os_error(e.code().0))?;
+            let _ = CloseHandle(info.hThread);
+            let _ = CloseHandle(info.hProcess);
+        }
+    } else {
+        let created = unsafe {
+            CreateProcessW(
+                PCWSTR::null(),
+                Some(PWSTR(command_wide.as_mut_ptr())),
+                None,
+                None,
+                false,
+                windows::Win32::System::Threading::PROCESS_CREATION_FLAGS(0),
+                None,
+                PCWSTR::null(),
+                &startup,
+                &mut info,
+            )
+        };
+        created.map_err(|e| std::io::Error::from_raw_os_error(e.code().0))?;
+        unsafe {
+            let _ = CloseHandle(info.hThread);
+            let _ = CloseHandle(info.hProcess);
+        }
+    }
+    Ok(())
 }
 
 fn launch_broker_in_console(

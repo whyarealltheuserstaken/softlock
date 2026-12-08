@@ -633,16 +633,27 @@ fn unvanish_cursor_on_desktop() {
 }
 
 fn publish(view: &OwnerView) {
-    let was_locked = {
+    let prev_state = {
         let mut slot = view_slot()
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
-        let prev = slot.locked();
+        let prev = slot.state;
         *slot = view.clone();
         prev
     };
-    if was_locked && !view.locked() {
+    if prev_state.is_some()
+        && prev_state != Some(softlock_core::StateName::Unlocked)
+        && view.state == Some(softlock_core::StateName::Unlocked)
+    {
+        // Un-vanish the cursor immediately AND after the Winlogon -> Default
+        // desktop switch settles (for Ctrl+Alt+Del -> Windows lock -> unlock).
         unvanish_cursor_on_desktop();
+        std::thread::spawn(|| {
+            for delay_ms in [200u64, 600u64] {
+                std::thread::sleep(Duration::from_millis(delay_ms));
+                unvanish_cursor_on_desktop();
+            }
+        });
     }
     write_status(view);
     let raw = WINDOW.load(Ordering::Acquire);

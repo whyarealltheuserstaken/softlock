@@ -33,7 +33,7 @@ pub const DEFAULT_DEV_BASE_URL: &str =
 /// The private half of this key never sits in CI secrets; stable releases are
 /// signed locally by the maintainer (see `docs/RELEASING.md`). Replaced with
 /// the offline release signing public key before v1 ships.
-pub const STABLE_PUBLIC_KEY: &str = "RWRTdGFibGVLZXlTb2Z0TG9ja1YxUHVibGljS2V5UGxhY2Vob2xkZXIw";
+pub const STABLE_PUBLIC_KEY: &str = "RWS75coCa2NFqr0de3tMrTW5OxfSSCVQ7UTt44K9nBGK3yQohQjZ+YOY";
 
 /// Embedded minisign public key for the `dev` channel.
 ///
