@@ -427,6 +427,7 @@ pub(crate) struct Shared {
     pub passthrough_active: AtomicBool,
     pub passthrough_open: AtomicBool,
     pub offer_hello: AtomicBool,
+    pub wrong_attempt: AtomicBool,
     pub pass_has_rect: AtomicBool,
     pub pass_left: AtomicI32,
     pub pass_top: AtomicI32,
@@ -508,6 +509,7 @@ impl Shared {
             passthrough_active: AtomicBool::new(false),
             passthrough_open: AtomicBool::new(false),
             offer_hello: AtomicBool::new(false),
+            wrong_attempt: AtomicBool::new(false),
             pass_has_rect: AtomicBool::new(false),
             pass_left: AtomicI32::new(0),
             pass_top: AtomicI32::new(0),
@@ -1193,6 +1195,7 @@ fn on_key(
     let password = shared.prompt_method.load(Ordering::Acquire) == METHOD_PASSWORD;
     match translate(entry.layout, event, password) {
         crate::key_decode::DecodedKey::Text(mut encoded) => {
+            shared.wrong_attempt.store(false, Ordering::Release);
             if password {
                 entry.marks.push(crate::key_decode::PasswordKeyMark::Text);
             }
@@ -1374,17 +1377,17 @@ fn translate(
     ] {
         state[modifier] = 0;
     }
-    if password && event.mods & 1 != 0 {
+    if event.mods & 1 != 0 {
         state[0x10] = 0x80;
         state[0xA0] = 0x80;
     }
-    if password && event.mods & 2 != 0 && event.mods & 4 != 0 {
+    if event.mods & 2 != 0 && event.mods & 4 != 0 {
         state[0x11] = 0x80;
         state[0xA2] = 0x80;
         state[0x12] = 0x80;
         state[0xA5] = 0x80;
     }
-    if password && event.mods & 8 != 0 {
+    if event.mods & 8 != 0 {
         state[0x14] = 0x01;
     }
     let index = event.vk as usize;
@@ -1526,6 +1529,7 @@ fn switch_method(shared: &Shared, entry: &mut PinEntry) {
     entry.dead_pending = false;
     shared.prompt_method.store(next, Ordering::Release);
     shared.pin_chars.store(0, Ordering::Release);
+    shared.wrong_attempt.store(false, Ordering::Release);
     if next == METHOD_HELLO && shared.pipe_mode.load(Ordering::Acquire) {
         publish(shared, PipeReport::RequestHello);
     }
@@ -1537,6 +1541,16 @@ fn in_backoff(shared: &Shared) -> bool {
     until != 0 && monotonic_tick() < until
 }
 
+pub(crate) fn backoff_remaining_secs(shared: &Shared) -> u64 {
+    let until = shared.backoff_until.load(Ordering::Acquire);
+    let now = monotonic_tick();
+    if until > now {
+        (until - now).div_ceil(1000)
+    } else {
+        0
+    }
+}
+
 fn apply_prompt(
     shared: &Shared,
     entry: &mut PinEntry,
@@ -1544,6 +1558,7 @@ fn apply_prompt(
     password_path: bool,
     password_exhausted: bool,
 ) {
+    shared.wrong_attempt.store(true, Ordering::Release);
     if !password_path {
         set_backoff(shared, ms);
     }

@@ -15,14 +15,18 @@ use windows::Security::Credentials::UI::{
 };
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows::Win32::System::WinRT::{
     IUserConsentVerifierInterop, RO_INIT_SINGLETHREADED, RoGetActivationFactory, RoInitialize,
     RoUninitialize,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    ASFW_ANY, AllowSetForegroundWindow, CreateWindowExW, DefWindowProcW, DestroyWindow,
-    DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, RegisterClassW, SW_SHOW, SetForegroundWindow,
-    ShowWindow, TranslateMessage, WINDOW_EX_STYLE, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
+    ASFW_ANY, AllowSetForegroundWindow, BringWindowToTop, CreateWindowExW, DefWindowProcW,
+    DestroyWindow, DispatchMessageW, GetForegroundWindow, GetSystemMetrics,
+    GetWindowThreadProcessId, HWND_TOPMOST, MSG, PM_REMOVE, PeekMessageW, RegisterClassW,
+    SM_CXSCREEN, SM_CYSCREEN, SW_SHOW, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetForegroundWindow,
+    SetWindowPos, ShowWindow, TranslateMessage, WINDOW_EX_STYLE, WNDCLASSW, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_POPUP,
 };
 use windows::core::{HSTRING, PCWSTR, w};
 use windows_future::{AsyncStatus, IAsyncOperation};
@@ -112,8 +116,30 @@ fn verify_inner(reason: &str) -> ConsentOutcome {
     };
     unsafe {
         let _ = AllowSetForegroundWindow(ASFW_ANY);
+        let fg = GetForegroundWindow();
+        let fg_tid = if !fg.0.is_null() {
+            GetWindowThreadProcessId(fg, None)
+        } else {
+            0
+        };
+        let my_tid = GetCurrentThreadId();
+        let attached =
+            fg_tid != 0 && fg_tid != my_tid && AttachThreadInput(my_tid, fg_tid, true).as_bool();
+        let _ = SetWindowPos(
+            anchor,
+            Some(HWND_TOPMOST),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
+        );
         let _ = ShowWindow(anchor, SW_SHOW);
+        let _ = BringWindowToTop(anchor);
         let _ = SetForegroundWindow(anchor);
+        if attached {
+            let _ = AttachThreadInput(my_tid, fg_tid, false);
+        }
     }
 
     let prompt = if reason.is_empty() {
@@ -195,13 +221,17 @@ fn create_anchor_window() -> windows::core::Result<HWND> {
             ..WNDCLASSW::default()
         };
         let _ = RegisterClassW(&class);
+        let cx = GetSystemMetrics(SM_CXSCREEN);
+        let cy = GetSystemMetrics(SM_CYSCREEN);
+        let x = (cx / 2).max(0);
+        let y = (cy / 2).max(0);
         CreateWindowExW(
-            WINDOW_EX_STYLE(WS_EX_TOOLWINDOW.0),
+            WINDOW_EX_STYLE(WS_EX_TOOLWINDOW.0 | WS_EX_TOPMOST.0),
             class_name,
             w!(""),
             WS_POPUP,
-            0,
-            0,
+            x,
+            y,
             1,
             1,
             None,

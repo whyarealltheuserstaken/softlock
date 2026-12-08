@@ -488,9 +488,22 @@ fn caption() -> Vec<u16> {
                 } else {
                     ""
                 };
-                (label, switch)
+                let wrong = shared
+                    .wrong_attempt
+                    .load(std::sync::atomic::Ordering::Acquire);
+                let wait_secs = super::session::backoff_remaining_secs(shared);
+                let feedback = if wait_secs > 0 {
+                    format!("\nToo many attempts — try again in {wait_secs}s")
+                } else if wrong && method == 1 {
+                    "\nIncorrect password — try again".to_string()
+                } else if wrong && method == 0 {
+                    "\nIncorrect PIN — try again".to_string()
+                } else {
+                    String::new()
+                };
+                (label, format!("{switch}{feedback}"))
             })
-            .unwrap_or(("Enter PIN", ""));
+            .unwrap_or(("Enter PIN", String::new()));
         format!("{PRODUCT_DISPLAY_NAME}{clock}\n{label}{switch}\n{dots}{notice}{custom}")
     } else {
         format!("{PRODUCT_DISPLAY_NAME}{clock}\nPress any key to unlock{notice}{custom}")
