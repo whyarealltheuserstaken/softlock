@@ -334,10 +334,19 @@ pub fn save_settings(
     };
     let previous_hotkey =
         actions::hotkey_from_document(&previous_toml).unwrap_or_else(actions::default_hotkey);
-    match transact(RequestKind::PutConfig {
+    let put = match transact(RequestKind::PutConfig {
         toml: toml.clone(),
         base_revision: revision,
     }) {
+        Ok(ResponseKind::NeedsConfirmation { .. }) if confirm_sensitive_change() => {
+            transact(RequestKind::PutConfig {
+                toml: toml.clone(),
+                base_revision: revision,
+            })
+        }
+        other => other,
+    };
+    match put {
         Ok(ResponseKind::Applied) => {
             if !keep_hotkey_registered(&previous_hotkey, &toml, Some(previous_toml)) {
                 return Err(vec![
@@ -521,10 +530,30 @@ pub enum PinSend {
     Failed,
 }
 
+pub fn confirm_sensitive_change() -> bool {
+    matches!(
+        transact(RequestKind::ConfirmSensitiveChange {
+            token: Secret::new(b""),
+        }),
+        Ok(ResponseKind::Ok)
+    )
+}
+
 pub fn send_pin(pin: Secret) -> PinSend {
+    let retry_pin = Secret::new(pin.expose());
     match transact(RequestKind::SetPin { pin }) {
         Ok(ResponseKind::Ok) => PinSend::Stored,
-        Ok(ResponseKind::NeedsConfirmation { .. }) => PinSend::NeedsConfirmation,
+        Ok(ResponseKind::NeedsConfirmation { .. }) => {
+            if confirm_sensitive_change() {
+                match transact(RequestKind::SetPin { pin: retry_pin }) {
+                    Ok(ResponseKind::Ok) => PinSend::Stored,
+                    Ok(ResponseKind::NeedsConfirmation { .. }) => PinSend::NeedsConfirmation,
+                    _ => PinSend::Failed,
+                }
+            } else {
+                PinSend::NeedsConfirmation
+            }
+        }
         _ => PinSend::Failed,
     }
 }

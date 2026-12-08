@@ -37,6 +37,7 @@ const PIN_CHAR_LIMIT: u32 = 128;
 const PASSWORD_CHAR_LIMIT: u32 = 127;
 const METHOD_PIN: u8 = 0;
 const METHOD_PASSWORD: u8 = 1;
+pub(crate) const METHOD_HELLO: u8 = 2;
 
 pub struct DevConfig {
     /// Decides a PIN. The host does not hash it and does not draw the nonce.
@@ -56,6 +57,7 @@ pub(crate) enum PipeCommand {
     Methods {
         pin: bool,
         password: bool,
+        hello: bool,
     },
     StartPassthrough {
         timeout_ms: u64,
@@ -81,6 +83,7 @@ pub(crate) enum PipeReport {
         method: u8,
         secret: Secret,
     },
+    RequestHello,
     GuardDown,
 }
 
@@ -423,6 +426,7 @@ pub(crate) struct Shared {
     pub emergency_ran: AtomicBool,
     pub passthrough_active: AtomicBool,
     pub passthrough_open: AtomicBool,
+    pub offer_hello: AtomicBool,
     pub pass_has_rect: AtomicBool,
     pub pass_left: AtomicI32,
     pub pass_top: AtomicI32,
@@ -503,6 +507,7 @@ impl Shared {
             emergency_ran: AtomicBool::new(false),
             passthrough_active: AtomicBool::new(false),
             passthrough_open: AtomicBool::new(false),
+            offer_hello: AtomicBool::new(false),
             pass_has_rect: AtomicBool::new(false),
             pass_left: AtomicI32::new(0),
             pass_top: AtomicI32::new(0),
@@ -638,7 +643,11 @@ fn ui_main(shared: Arc<Shared>, ready: std::sync::mpsc::Sender<Result<Duration, 
             Some(PipeCommand::OsLock) => failclosed::schedule_workstation_lock(),
             Some(PipeCommand::Quit) => service_gone = true,
             Some(PipeCommand::Arm { message, look }) => apply_arm_look(message, look),
-            Some(PipeCommand::Methods { pin, password }) => apply_methods(&shared, pin, password),
+            Some(PipeCommand::Methods {
+                pin,
+                password,
+                hello,
+            }) => apply_methods(&shared, pin, password, hello),
             Some(PipeCommand::StartPassthrough { timeout_ms }) => {
                 start_passthrough(&shared, timeout_ms);
             }
@@ -1129,6 +1138,11 @@ fn open_prompt(
     controller.handle(Event::PromptOpened {
         method: current_method(shared),
     });
+    if shared.prompt_method.load(Ordering::Acquire) == METHOD_HELLO
+        && shared.pipe_mode.load(Ordering::Acquire)
+    {
+        publish(shared, PipeReport::RequestHello);
+    }
     overlay::invalidate(shared);
 }
 
@@ -1150,6 +1164,12 @@ fn on_key(
     }
     if event.vk == VK_TAB {
         switch_method(shared, entry);
+        return;
+    }
+    if shared.prompt_method.load(Ordering::Acquire) == METHOD_HELLO {
+        if event.vk == VK_RETURN && shared.pipe_mode.load(Ordering::Acquire) {
+            publish(shared, PipeReport::RequestHello);
+        }
         return;
     }
     if event.vk == VK_RETURN {
@@ -1457,36 +1477,48 @@ fn note_test_pin(len: usize) {
 }
 
 fn current_method(shared: &Shared) -> MethodId {
-    if shared.prompt_method.load(Ordering::Acquire) == METHOD_PASSWORD {
-        MethodId::os_password()
-    } else {
-        MethodId::softlock_pin()
+    match shared.prompt_method.load(Ordering::Acquire) {
+        METHOD_PASSWORD => MethodId::os_password(),
+        METHOD_HELLO => MethodId::windows_hello(),
+        _ => MethodId::softlock_pin(),
     }
 }
 
-fn apply_methods(shared: &Shared, pin: bool, password: bool) {
+fn apply_methods(shared: &Shared, pin: bool, password: bool, hello: bool) {
     shared.offer_pin.store(pin, Ordering::Release);
     shared.offer_password.store(password, Ordering::Release);
-    if password && !pin {
+    shared.offer_hello.store(hello, Ordering::Release);
+    if pin {
+        shared.prompt_method.store(METHOD_PIN, Ordering::Release);
+    } else if hello {
+        shared.prompt_method.store(METHOD_HELLO, Ordering::Release);
+    } else if password {
         shared
             .prompt_method
             .store(METHOD_PASSWORD, Ordering::Release);
-    } else if pin {
-        shared.prompt_method.store(METHOD_PIN, Ordering::Release);
     }
 }
 
 fn switch_method(shared: &Shared, entry: &mut PinEntry) {
     let pin = shared.offer_pin.load(Ordering::Acquire);
     let password = shared.offer_password.load(Ordering::Acquire);
-    if !(pin && password) {
+    let hello = shared.offer_hello.load(Ordering::Acquire);
+    let mut offered = Vec::with_capacity(3);
+    if pin {
+        offered.push(METHOD_PIN);
+    }
+    if password {
+        offered.push(METHOD_PASSWORD);
+    }
+    if hello {
+        offered.push(METHOD_HELLO);
+    }
+    if offered.len() < 2 {
         return;
     }
-    let next = if shared.prompt_method.load(Ordering::Acquire) == METHOD_PASSWORD {
-        METHOD_PIN
-    } else {
-        METHOD_PASSWORD
-    };
+    let current = shared.prompt_method.load(Ordering::Acquire);
+    let idx = offered.iter().position(|&m| m == current).unwrap_or(0);
+    let next = offered[(idx + 1) % offered.len()];
     entry.bytes.zeroize();
     entry.chars = 0;
     entry.marks.clear();
@@ -1494,6 +1526,9 @@ fn switch_method(shared: &Shared, entry: &mut PinEntry) {
     entry.dead_pending = false;
     shared.prompt_method.store(next, Ordering::Release);
     shared.pin_chars.store(0, Ordering::Release);
+    if next == METHOD_HELLO && shared.pipe_mode.load(Ordering::Acquire) {
+        publish(shared, PipeReport::RequestHello);
+    }
     overlay::invalidate(shared);
 }
 
@@ -1586,7 +1621,11 @@ fn wait_for_arm(shared: &Shared) -> bool {
                 return true;
             }
             Some(PipeCommand::Disarm) => return false,
-            Some(PipeCommand::Methods { pin, password }) => apply_methods(shared, pin, password),
+            Some(PipeCommand::Methods {
+                pin,
+                password,
+                hello,
+            }) => apply_methods(shared, pin, password, hello),
             Some(PipeCommand::StartPassthrough { .. } | PipeCommand::StopPassthrough) => {}
             Some(PipeCommand::Backoff {
                 ms,
@@ -1927,9 +1966,15 @@ fn host_read_loop(mut file: std::fs::File, commands: std::sync::mpsc::Sender<Pip
             }
             Ok(softlock_core::ServiceToHost::Disarm) => Some(PipeCommand::Disarm),
             Ok(softlock_core::ServiceToHost::OsLock) => Some(PipeCommand::OsLock),
-            Ok(softlock_core::ServiceToHost::Methods { pin, password, .. }) => {
-                Some(PipeCommand::Methods { pin, password })
-            }
+            Ok(softlock_core::ServiceToHost::Methods {
+                pin,
+                password,
+                hello,
+            }) => Some(PipeCommand::Methods {
+                pin,
+                password,
+                hello,
+            }),
             Ok(softlock_core::ServiceToHost::StartPassthrough { timeout_ms }) => {
                 Some(PipeCommand::StartPassthrough { timeout_ms })
             }
@@ -1962,7 +2007,7 @@ fn host_write_loop(
 ) {
     use softlock_core::{
         host_guard_down_frame, host_heartbeat_frame, host_hello_frame, host_ready_frame,
-        host_secret_frame, write_prefixed_frame,
+        host_request_hello_frame, host_secret_frame, write_prefixed_frame,
     };
     let mut id = 1u64;
     if let Ok(mut frame) = host_hello_frame(id, &nonce) {
@@ -1986,6 +2031,7 @@ fn host_write_loop(
                 };
                 host_secret_frame(id, name.as_str(), secret, &nonce).ok()
             }
+            PipeReport::RequestHello => host_request_hello_frame(id, &nonce).ok(),
             PipeReport::GuardDown => host_guard_down_frame(id, &nonce).ok(),
         };
         if let Some(mut frame) = frame {

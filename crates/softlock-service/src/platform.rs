@@ -37,6 +37,77 @@ pub struct ServicePlatform {
     settings: Option<crate::settings::SettingsEngine>,
     #[cfg(windows)]
     settings_required: bool,
+    #[cfg(windows)]
+    power_request: Option<WindowsPowerRequest>,
+}
+
+#[cfg(windows)]
+struct WindowsPowerRequest {
+    handle: windows::Win32::Foundation::HANDLE,
+    display: bool,
+}
+
+#[cfg(windows)]
+unsafe impl Send for WindowsPowerRequest {}
+
+#[cfg(windows)]
+impl WindowsPowerRequest {
+    fn acquire(display: bool) -> Option<Self> {
+        use windows::Win32::System::Power::{
+            PowerCreateRequest, PowerRequestDisplayRequired, PowerRequestExecutionRequired,
+            PowerRequestSystemRequired, PowerSetRequest,
+        };
+        use windows::Win32::System::SystemServices::POWER_REQUEST_CONTEXT_VERSION;
+        use windows::Win32::System::Threading::{
+            POWER_REQUEST_CONTEXT_SIMPLE_STRING, REASON_CONTEXT, REASON_CONTEXT_0,
+        };
+        use windows::core::PWSTR;
+
+        let mut reason: Vec<u16> = format!(
+            "{} is keeping this computer awake and online while locked",
+            softlock_core::PRODUCT_DISPLAY_NAME
+        )
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+        let context = REASON_CONTEXT {
+            Version: POWER_REQUEST_CONTEXT_VERSION,
+            Flags: POWER_REQUEST_CONTEXT_SIMPLE_STRING,
+            Reason: REASON_CONTEXT_0 {
+                SimpleReasonString: PWSTR(reason.as_mut_ptr()),
+            },
+        };
+        let handle = unsafe { PowerCreateRequest(&context) }.ok()?;
+        unsafe {
+            let _ = PowerSetRequest(handle, PowerRequestSystemRequired);
+            // ExecutionRequired prevents Modern Standby (S0ix) from suspending
+            // background agents and dropping WiFi while locked.
+            let _ = PowerSetRequest(handle, PowerRequestExecutionRequired);
+            if display {
+                let _ = PowerSetRequest(handle, PowerRequestDisplayRequired);
+            }
+        }
+        Some(Self { handle, display })
+    }
+}
+
+#[cfg(windows)]
+impl Drop for WindowsPowerRequest {
+    fn drop(&mut self) {
+        use windows::Win32::Foundation::CloseHandle;
+        use windows::Win32::System::Power::{
+            PowerClearRequest, PowerRequestDisplayRequired, PowerRequestExecutionRequired,
+            PowerRequestSystemRequired,
+        };
+        unsafe {
+            if self.display {
+                let _ = PowerClearRequest(self.handle, PowerRequestDisplayRequired);
+            }
+            let _ = PowerClearRequest(self.handle, PowerRequestExecutionRequired);
+            let _ = PowerClearRequest(self.handle, PowerRequestSystemRequired);
+            let _ = CloseHandle(self.handle);
+        }
+    }
 }
 
 impl ServicePlatform {
@@ -57,6 +128,8 @@ impl ServicePlatform {
             settings: None,
             #[cfg(windows)]
             settings_required: false,
+            #[cfg(windows)]
+            power_request: None,
         }
     }
 
@@ -328,6 +401,10 @@ impl InputGuard for ServicePlatform {
 
     fn disarm(&mut self) {
         self.guard.hook_alive = false;
+        #[cfg(windows)]
+        {
+            self.power_request = None;
+        }
     }
 
     fn set_passthrough(&mut self, _target: Option<PassthroughTarget>) {}
@@ -475,14 +552,20 @@ impl Hardening for ServicePlatform {
 }
 
 impl Power for ServicePlatform {
-    fn hold(&mut self, _request: AwakeRequest) -> Result<AwakeGuard, PowerError> {
+    fn hold(&mut self, request: AwakeRequest) -> Result<AwakeGuard, PowerError> {
+        #[cfg(windows)]
+        if self.arm.is_some() && request.system_required {
+            self.power_request = WindowsPowerRequest::acquire(request.display_required);
+        }
+        #[cfg(not(windows))]
+        let _ = request;
         Ok(AwakeGuard::inactive())
     }
 
     fn capabilities(&self) -> PowerCaps {
         PowerCaps {
             supported: true,
-            modern_standby: false,
+            modern_standby: cfg!(windows),
         }
     }
 }

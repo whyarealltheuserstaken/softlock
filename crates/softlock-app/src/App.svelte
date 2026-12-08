@@ -28,6 +28,7 @@
   let draft: UserSettings = cloneSettings(view.settings);
   let draftDirty = false;
   let pin = "";
+  let pinSavedMessage = false;
   let confirmDowngrade = false;
   let unlockFieldError: string | null = null;
   let wizardOpen =
@@ -159,7 +160,15 @@
   }
 
   async function savePin() {
+    pinSavedMessage = false;
+    const before = view.setPinCount;
     view = await bridge.setPin(pin);
+    if (!view.fieldError) {
+      pin = "";
+      if (view.setPinCount > before) {
+        pinSavedMessage = true;
+      }
+    }
   }
 
   function quit() {
@@ -509,6 +518,10 @@
         {#if pinErrorText(view.fieldError)}
           <p class="field-error" data-testid="pin-error" role="alert">
             {pinErrorText(view.fieldError)}
+          </p>
+        {:else if pinSavedMessage}
+          <p class="save-confirm" data-testid="pin-saved" role="status">
+            {ui.settingsSaved}
           </p>
         {/if}
         <button type="submit" class="btn" data-testid="set-pin" disabled={controlsDisabled}>

@@ -1780,6 +1780,91 @@ fn run_broker_verification(
     BROKER_ACTIVE.store(false, Ordering::Release);
 }
 
+fn run_sensitive_broker_confirmation(
+    nonce: LaunchNonce,
+    authority: &Arc<Mutex<Authority>>,
+) -> bool {
+    if BROKER_ACTIVE.swap(true, Ordering::AcqRel) {
+        return false;
+    }
+    let pipes = inheritable_pipe(false)
+        .and_then(|(pr, cw)| inheritable_pipe(true).map(|(pw, cr)| (pr, cw, pw, cr)));
+    let Ok((parent_read, child_write, parent_write, child_read)) = pipes else {
+        BROKER_ACTIVE.store(false, Ordering::Release);
+        return false;
+    };
+    let process = match launch_broker(child_read, child_write) {
+        Ok(process) => process,
+        Err(_) => {
+            unsafe {
+                let _ = CloseHandle(child_read);
+                let _ = CloseHandle(child_write);
+                let _ = CloseHandle(parent_read);
+                let _ = CloseHandle(parent_write);
+            }
+            BROKER_ACTIVE.store(false, Ordering::Release);
+            return false;
+        }
+    };
+    unsafe {
+        let _ = CloseHandle(child_read);
+        let _ = CloseHandle(child_write);
+    }
+    let mut writer = unsafe { std::fs::File::from_raw_handle(parent_write.0) };
+    let mut reader = unsafe { std::fs::File::from_raw_handle(parent_read.0) };
+    if let Ok(frame) = encode_service_to_broker(
+        1,
+        &ServiceToBroker::VerifyHello {
+            nonce: NonceBytes::from_nonce(&nonce),
+            reason: format!(
+                "Confirm {} setting change",
+                softlock_core::PRODUCT_DISPLAY_NAME
+            ),
+        },
+    ) {
+        let _ = write_prefixed_frame(&mut writer, &frame);
+    }
+    drop(writer);
+    let done = Arc::new(AtomicBool::new(false));
+    let watchdog_done = Arc::clone(&done);
+    let proc_raw = process.0 as usize;
+    thread::spawn(move || {
+        let deadline = Instant::now() + Duration::from_millis(PASSTHROUGH_TIMEOUT_MS + 5_000);
+        while Instant::now() < deadline {
+            if watchdog_done.load(Ordering::Acquire) {
+                return;
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+        if !watchdog_done.load(Ordering::Acquire) {
+            unsafe {
+                let _ = TerminateProcess(HANDLE(proc_raw as *mut std::ffi::c_void), 1);
+            }
+        }
+    });
+    let verdict = read_prefixed_frame(&mut reader)
+        .ok()
+        .and_then(|frame| decode_broker_frame(&frame).ok());
+    done.store(true, Ordering::Release);
+    unsafe {
+        let _ = WaitForSingleObject(process, 2_000);
+        let _ = TerminateProcess(process, 0);
+        let _ = CloseHandle(process);
+    }
+    let verified = if let Some(message) = verdict {
+        let mut guard = authority
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        guard
+            .accept_sensitive_broker_verdict(message)
+            .unwrap_or(false)
+    } else {
+        false
+    };
+    BROKER_ACTIVE.store(false, Ordering::Release);
+    verified
+}
+
 fn launch_broker(read: HANDLE, write: HANDLE) -> std::io::Result<HANDLE> {
     let broker = broker_exe()?;
     let command = format!(
@@ -1935,7 +2020,28 @@ fn serve_client(pipe: HANDLE, authority: &Arc<Mutex<Authority>>) {
             break;
         }
         let decoded_subscribe = subscribe_request(&frame);
-        let mut response = {
+        let confirm_broker_nonce = if role == softlock_core::Role::App
+            && matches!(
+                softlock_core::decode_request_frame(&frame),
+                Ok(softlock_core::DecodedRequest {
+                    kind: softlock_core::RequestKind::ConfirmSensitiveChange { .. },
+                    ..
+                })
+            ) {
+            let mut guard = authority
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            guard.begin_sensitive_confirmation()
+        } else {
+            None
+        };
+        let mut response = if let Some(nonce) = confirm_broker_nonce {
+            if run_sensitive_broker_confirmation(nonce, authority) {
+                softlock_core::ResponseKind::Ok
+            } else {
+                softlock_core::ResponseKind::Unauthorized
+            }
+        } else {
             let mut guard = authority
                 .lock()
                 .unwrap_or_else(|poison| poison.into_inner());

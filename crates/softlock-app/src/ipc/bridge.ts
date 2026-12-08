@@ -948,7 +948,10 @@ class FakeBridge implements IpcBridge {
 
 class TauriBridge implements IpcBridge {
   readonly kind = TAURI_BRIDGE;
-  private view: OwnerView = failClosed(emptyView());
+  private view: OwnerView = {
+    ...failClosed(emptyView()),
+    lastSelfCheckUtcMs: null,
+  };
   private listeners = new Set<(view: OwnerView) => void>();
 
   current(): OwnerView {

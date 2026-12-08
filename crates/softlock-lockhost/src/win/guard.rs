@@ -28,9 +28,10 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, GetCursorPos, GetMessageW, KBDLLHOOKSTRUCT, LLKHF_INJECTED, LLKHF_UP,
     LLMHF_INJECTED, MSG, MSLLHOOKSTRUCT, PM_NOREMOVE, PeekMessageW, PostThreadMessageW,
-    SetCursorPos, SetWindowsHookExW, UnhookWindowsHookEx, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN,
-    WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_QUIT,
-    WM_RBUTTONDOWN, WM_SYSKEYDOWN, WM_XBUTTONDOWN,
+    SPI_SETCURSORS, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetCursorPos, SetWindowsHookExW,
+    ShowCursor, SystemParametersInfoW, UnhookWindowsHookEx, WH_KEYBOARD_LL, WH_MOUSE_LL,
+    WM_KEYDOWN, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    WM_QUIT, WM_RBUTTONDOWN, WM_SYSKEYDOWN, WM_XBUTTONDOWN,
 };
 use windows::core::PCWSTR;
 
@@ -124,6 +125,25 @@ pub(crate) fn remove(shared: &Shared) {
             .store(0, std::sync::atomic::Ordering::Release);
     }
     SESSION.store(std::ptr::null_mut(), std::sync::atomic::Ordering::Release);
+    restore_system_cursor();
+}
+
+/// Ensures the Windows cursor sprite is visible and reloaded after disarming or
+/// returning from a secure-desktop transition (Ctrl+Alt+Del / OS lock).
+fn restore_system_cursor() {
+    unsafe {
+        let _ = SystemParametersInfoW(
+            SPI_SETCURSORS,
+            0,
+            None,
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        );
+        for _ in 0..8 {
+            if ShowCursor(true) >= 0 {
+                break;
+            }
+        }
+    }
 }
 
 pub(crate) fn current_thread_is_hook(shared: &Shared) -> bool {
