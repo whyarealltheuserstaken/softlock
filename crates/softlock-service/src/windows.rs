@@ -857,7 +857,7 @@ fn dispatch_arm_now(authority: &Arc<Mutex<Authority>>, arm: &ArmWait) -> bool {
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
         let (pin, password) = guard.unlock_offers();
-        (pin, password, guard.hello_offered())
+        (pin, password, guard.hello_offered() && broker_exe().is_ok())
     };
     let methods_id = ARM_MSG_ID.fetch_add(1, Ordering::Relaxed);
     if let Ok(frame) = encode_service(
@@ -949,7 +949,7 @@ fn supervise(
                             .lock()
                             .unwrap_or_else(|poison| poison.into_inner());
                         let (pin, password) = guard.unlock_offers();
-                        (pin, password, guard.hello_offered())
+                        (pin, password, guard.hello_offered() && broker_exe().is_ok())
                     };
                     let methods_id = ARM_MSG_ID.fetch_add(1, Ordering::Relaxed);
                     if let Ok(frame) = encode_service(
@@ -1767,13 +1767,27 @@ fn run_broker_verification(
     }
     finish_passthrough(&host_replies);
     if let Some(message) = verdict {
-        let unlocked = {
+        let (unlocked, pin, password, hello) = {
             let mut guard = authority
                 .lock()
                 .unwrap_or_else(|poison| poison.into_inner());
-            guard.accept_broker(message).unwrap_or(false)
+            let unlocked = guard.accept_broker(message).unwrap_or(false);
+            let (pin, password) = guard.unlock_offers();
+            let hello = guard.hello_offered() && broker_exe().is_ok();
+            (unlocked, pin, password, hello)
         };
-        if unlocked && let Ok(frame) = encode_service(0, &ServiceToHost::Disarm) {
+        if unlocked {
+            if let Ok(frame) = encode_service(0, &ServiceToHost::Disarm) {
+                let _ = host_replies.send(frame);
+            }
+        } else if let Ok(frame) = encode_service(
+            0,
+            &ServiceToHost::Methods {
+                pin,
+                password,
+                hello,
+            },
+        ) {
             let _ = host_replies.send(frame);
         }
     }
