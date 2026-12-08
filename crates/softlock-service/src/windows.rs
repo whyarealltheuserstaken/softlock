@@ -1860,11 +1860,6 @@ fn run_sensitive_broker_confirmation(
         .ok()
         .and_then(|frame| decode_broker_frame(&frame).ok());
     done.store(true, Ordering::Release);
-    unsafe {
-        let _ = WaitForSingleObject(process, 2_000);
-        let _ = TerminateProcess(process, 0);
-        let _ = CloseHandle(process);
-    }
     let verified = if let Some(message) = verdict {
         let mut guard = authority
             .lock()
@@ -1876,6 +1871,15 @@ fn run_sensitive_broker_confirmation(
         false
     };
     BROKER_ACTIVE.store(false, Ordering::Release);
+    let cleanup_raw = process.0 as usize;
+    thread::spawn(move || {
+        let h = HANDLE(cleanup_raw as *mut std::ffi::c_void);
+        unsafe {
+            let _ = WaitForSingleObject(h, 2_000);
+            let _ = TerminateProcess(h, 0);
+            let _ = CloseHandle(h);
+        }
+    });
     verified
 }
 

@@ -595,12 +595,54 @@ fn publish_current() {
     publish(&view);
 }
 
+fn unvanish_cursor_on_desktop() {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_MOVE, MOUSEINPUT, SendInput,
+    };
+    let wake = [
+        INPUT {
+            r#type: INPUT_MOUSE,
+            Anonymous: INPUT_0 {
+                mi: MOUSEINPUT {
+                    dx: 1,
+                    dy: 0,
+                    mouseData: 0,
+                    dwFlags: MOUSEEVENTF_MOVE,
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        },
+        INPUT {
+            r#type: INPUT_MOUSE,
+            Anonymous: INPUT_0 {
+                mi: MOUSEINPUT {
+                    dx: -1,
+                    dy: 0,
+                    mouseData: 0,
+                    dwFlags: MOUSEEVENTF_MOVE,
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        },
+    ];
+    unsafe {
+        let _ = SendInput(&wake, std::mem::size_of::<INPUT>() as i32);
+    }
+}
+
 fn publish(view: &OwnerView) {
-    {
+    let was_locked = {
         let mut slot = view_slot()
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
+        let prev = slot.locked();
         *slot = view.clone();
+        prev
+    };
+    if was_locked && !view.locked() {
+        unvanish_cursor_on_desktop();
     }
     write_status(view);
     let raw = WINDOW.load(Ordering::Acquire);

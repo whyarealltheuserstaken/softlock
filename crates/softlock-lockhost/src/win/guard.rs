@@ -537,9 +537,12 @@ unsafe fn keyboard_event(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
             shared
                 .shift_down
                 .store(down, std::sync::atomic::Ordering::Release);
-            if shared
-                .passthrough_open
-                .load(std::sync::atomic::Ordering::Acquire)
+            // Always forward key-up so Windows never gets stuck thinking Shift
+            // is held after locking via a shortcut.
+            if !down
+                || shared
+                    .passthrough_open
+                    .load(std::sync::atomic::Ordering::Acquire)
             {
                 return CallNextHookEx(None, code, wparam, lparam);
             }
@@ -549,9 +552,10 @@ unsafe fn keyboard_event(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
             shared
                 .ctrl_down
                 .store(down, std::sync::atomic::Ordering::Release);
-            if shared
-                .passthrough_open
-                .load(std::sync::atomic::Ordering::Acquire)
+            if !down
+                || shared
+                    .passthrough_open
+                    .load(std::sync::atomic::Ordering::Acquire)
             {
                 return CallNextHookEx(None, code, wparam, lparam);
             }
@@ -561,10 +565,11 @@ unsafe fn keyboard_event(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
             shared
                 .alt_down
                 .store(down, std::sync::atomic::Ordering::Release);
-            if shared
-                .passthrough_open
-                .load(std::sync::atomic::Ordering::Acquire)
-            {
+            // Always forward Alt key-up so Windows never gets stuck thinking Alt
+            // is held after locking with Ctrl+Alt+Shift+L, but NEVER forward Alt
+            // key-down (even during passthrough) so Alt+Tab / Alt+F4 / Alt+Esc
+            // can never trigger.
+            if !down {
                 return CallNextHookEx(None, code, wparam, lparam);
             }
             return LRESULT(1);
@@ -575,7 +580,11 @@ unsafe fn keyboard_event(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
         {
             let shift = shared.shift_down.load(std::sync::atomic::Ordering::Acquire);
             let ctrl = shared.ctrl_down.load(std::sync::atomic::Ordering::Acquire);
-            let alt = shared.alt_down.load(std::sync::atomic::Ordering::Acquire);
+            let os_alt = (windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(0x12)
+                as u16)
+                & 0x8000
+                != 0;
+            let alt = shared.alt_down.load(std::sync::atomic::Ordering::Acquire) || os_alt;
             if crate::passthrough_allows_key(true, true, false, vk, ctrl, alt, shift) {
                 return CallNextHookEx(None, code, wparam, lparam);
             }
@@ -668,6 +677,10 @@ unsafe fn mouse_event(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
                 .pass_has_rect
                 .load(std::sync::atomic::Ordering::Acquire)
         {
+            if message == WM_MOUSEMOVE {
+                note_allowed_cursor(shared, info.pt.x, info.pt.y);
+                return CallNextHookEx(None, code, wparam, lparam);
+            }
             let rect = (
                 shared.pass_left.load(std::sync::atomic::Ordering::Acquire),
                 shared.pass_top.load(std::sync::atomic::Ordering::Acquire),

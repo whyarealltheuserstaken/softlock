@@ -184,21 +184,29 @@ fn owner_view() -> OwnerViewDto {
 }
 
 #[tauri::command]
-fn lock_from_app() -> OwnerViewDto {
-    #[cfg(windows)]
-    owner::lock_from_app();
-    view_dto(&shown_view())
+async fn lock_from_app() -> OwnerViewDto {
+    tauri::async_runtime::spawn_blocking(|| {
+        #[cfg(windows)]
+        owner::lock_from_app();
+        view_dto(&shown_view())
+    })
+    .await
+    .unwrap_or_else(|_| view_dto(&shown_view()))
 }
 
 #[tauri::command]
-fn lock_for_real() -> OwnerViewDto {
-    #[cfg(windows)]
-    owner::lock_for_real();
-    view_dto(&shown_view())
+async fn lock_for_real() -> OwnerViewDto {
+    tauri::async_runtime::spawn_blocking(|| {
+        #[cfg(windows)]
+        owner::lock_for_real();
+        view_dto(&shown_view())
+    })
+    .await
+    .unwrap_or_else(|_| view_dto(&shown_view()))
 }
 
 #[tauri::command]
-fn set_pin(mut pin: String) -> PinOutcome {
+async fn set_pin(mut pin: String) -> PinOutcome {
     if let Some(code) = pin_field_error(&pin) {
         pin.zeroize();
         return PinOutcome {
@@ -208,18 +216,25 @@ fn set_pin(mut pin: String) -> PinOutcome {
     }
     let secret = Secret::new(pin.as_bytes());
     pin.zeroize();
-    #[cfg(windows)]
-    {
-        pin_outcome(owner::send_pin(secret))
-    }
-    #[cfg(not(windows))]
-    {
-        drop(secret);
-        PinOutcome {
-            accepted: false,
-            field_error: None,
+    tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(windows)]
+        {
+            pin_outcome(owner::send_pin(secret))
         }
-    }
+        #[cfg(not(windows))]
+        {
+            drop(secret);
+            PinOutcome {
+                accepted: false,
+                field_error: None,
+            }
+        }
+    })
+    .await
+    .unwrap_or(PinOutcome {
+        accepted: false,
+        field_error: None,
+    })
 }
 
 #[cfg(windows)]
@@ -265,115 +280,143 @@ fn update_state() -> updater::UpdateStateDto {
 }
 
 #[tauri::command]
-fn check_updates() -> updater::UpdateStateDto {
-    #[cfg(windows)]
-    {
-        owner::check_updates()
-    }
-    #[cfg(not(windows))]
-    {
-        let mut state = updater::current_state();
-        state.status = "error".to_string();
-        state.error = Some("updates run on Windows".to_string());
-        state
-    }
-}
-
-#[tauri::command]
-fn install_update(confirm_downgrade: bool) -> updater::UpdateStateDto {
-    #[cfg(windows)]
-    {
-        owner::install_update(confirm_downgrade)
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = confirm_downgrade;
-        let mut state = updater::current_state();
-        state.status = "error".to_string();
-        state.error = Some("updates run on Windows".to_string());
-        state
-    }
-}
-
-#[tauri::command]
-fn set_update_channel(channel: String) -> updater::UpdateStateDto {
-    let parsed = updater::parse_channel(&channel);
-    #[cfg(windows)]
-    {
-        if let Some(ch) = parsed {
-            return owner::set_update_settings(Some(ch), None);
+async fn check_updates() -> updater::UpdateStateDto {
+    tauri::async_runtime::spawn_blocking(|| {
+        #[cfg(windows)]
+        {
+            owner::check_updates()
         }
-        owner::update_state()
-    }
-    #[cfg(not(windows))]
-    {
-        if let Some(ch) = parsed {
+        #[cfg(not(windows))]
+        {
+            let mut state = updater::current_state();
+            state.status = "error".to_string();
+            state.error = Some("updates run on Windows".to_string());
+            state
+        }
+    })
+    .await
+    .unwrap_or_else(|_| updater::current_state())
+}
+
+#[tauri::command]
+async fn install_update(confirm_downgrade: bool) -> updater::UpdateStateDto {
+    tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(windows)]
+        {
+            owner::install_update(confirm_downgrade)
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = confirm_downgrade;
+            let mut state = updater::current_state();
+            state.status = "error".to_string();
+            state.error = Some("updates run on Windows".to_string());
+            state
+        }
+    })
+    .await
+    .unwrap_or_else(|_| updater::current_state())
+}
+
+#[tauri::command]
+async fn set_update_channel(channel: String) -> updater::UpdateStateDto {
+    tauri::async_runtime::spawn_blocking(move || {
+        let parsed = updater::parse_channel(&channel);
+        #[cfg(windows)]
+        {
+            if let Some(ch) = parsed {
+                return owner::set_update_settings(Some(ch), None);
+            }
+            owner::update_state()
+        }
+        #[cfg(not(windows))]
+        {
+            if let Some(ch) = parsed {
+                let cur = updater::current_state();
+                return updater::set_channel_state(ch, cur.auto_check);
+            }
+            updater::current_state()
+        }
+    })
+    .await
+    .unwrap_or_else(|_| updater::current_state())
+}
+
+#[tauri::command]
+async fn set_update_auto_check(auto_check: bool) -> updater::UpdateStateDto {
+    tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(windows)]
+        {
+            owner::set_update_settings(None, Some(auto_check))
+        }
+        #[cfg(not(windows))]
+        {
             let cur = updater::current_state();
-            return updater::set_channel_state(ch, cur.auto_check);
+            let ch = updater::parse_channel(&cur.channel)
+                .unwrap_or(softlock_core::UpdateChannel::Stable);
+            updater::set_channel_state(ch, auto_check)
         }
-        updater::current_state()
-    }
+    })
+    .await
+    .unwrap_or_else(|_| updater::current_state())
 }
 
 #[tauri::command]
-fn set_update_auto_check(auto_check: bool) -> updater::UpdateStateDto {
-    #[cfg(windows)]
-    {
-        owner::set_update_settings(None, Some(auto_check))
-    }
-    #[cfg(not(windows))]
-    {
-        let cur = updater::current_state();
-        let ch =
-            updater::parse_channel(&cur.channel).unwrap_or(softlock_core::UpdateChannel::Stable);
-        updater::set_channel_state(ch, auto_check)
-    }
+async fn get_settings() -> softlock_core::UserConfig {
+    tauri::async_runtime::spawn_blocking(|| {
+        #[cfg(windows)]
+        {
+            owner::get_settings()
+        }
+        #[cfg(not(windows))]
+        {
+            softlock_core::UserConfig::default()
+        }
+    })
+    .await
+    .unwrap_or_default()
 }
 
 #[tauri::command]
-fn get_settings() -> softlock_core::UserConfig {
-    #[cfg(windows)]
-    {
-        owner::get_settings()
-    }
-    #[cfg(not(windows))]
-    {
-        softlock_core::UserConfig::default()
-    }
-}
-
-#[tauri::command]
-fn save_settings(settings: softlock_core::UserConfig) -> SettingsSaveOutcome {
-    #[cfg(windows)]
-    {
-        match owner::save_settings(settings.clone()) {
-            Ok(saved) => SettingsSaveOutcome {
-                applied: true,
-                settings: saved,
-                errors: Vec::new(),
-            },
-            Err(errors) => SettingsSaveOutcome {
-                applied: false,
-                settings: owner::get_settings(),
-                errors,
-            },
+async fn save_settings(settings: softlock_core::UserConfig) -> SettingsSaveOutcome {
+    tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(windows)]
+        {
+            match owner::save_settings(settings.clone()) {
+                Ok(saved) => SettingsSaveOutcome {
+                    applied: true,
+                    settings: saved,
+                    errors: Vec::new(),
+                },
+                Err(errors) => SettingsSaveOutcome {
+                    applied: false,
+                    settings: owner::get_settings(),
+                    errors,
+                },
+            }
         }
-    }
-    #[cfg(not(windows))]
-    {
-        match settings.to_toml_document() {
-            Ok(_) => SettingsSaveOutcome {
-                applied: true,
-                settings,
-                errors: Vec::new(),
-            },
-            Err(errors) => SettingsSaveOutcome {
-                applied: false,
-                settings: softlock_core::UserConfig::default(),
-                errors,
-            },
+        #[cfg(not(windows))]
+        {
+            match settings.to_toml_document() {
+                Ok(_) => SettingsSaveOutcome {
+                    applied: true,
+                    settings,
+                    errors: Vec::new(),
+                },
+                Err(errors) => SettingsSaveOutcome {
+                    applied: false,
+                    settings: softlock_core::UserConfig::default(),
+                    errors,
+                },
+            }
         }
-    }
+    })
+    .await
+    .unwrap_or_else(|_| SettingsSaveOutcome {
+        applied: false,
+        settings: softlock_core::UserConfig::default(),
+        errors: vec!["Failed to save settings".to_string()],
+    })
 }
 
 #[tauri::command]
