@@ -190,7 +190,7 @@
       Title="$(var.ProductDisplayName) Core &amp; Service"
       Description="Core application, lock screen host, and background service. Click Browse to choose the installation folder."
       Level="1"
-      Absent="disallow"
+      AllowAbsent="no"
       ConfigurableDirectory="INSTALLFOLDER">
       <ComponentGroupRef Id="ProductComponents" />
       <Feature
@@ -198,7 +198,7 @@
         Title="Service Data &amp; Logs Storage"
         Description="Protected directory for settings, recovery journal, and redacted logs. Click Browse to choose a custom storage location."
         Level="1"
-        Absent="disallow"
+        AllowAbsent="no"
         ConfigurableDirectory="DATADIR">
         <ComponentRef Id="DataStorageComponent" />
       </Feature>
