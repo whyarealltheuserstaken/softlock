@@ -185,7 +185,12 @@ fn run_os_lock(session: u32, caller: softlock_core::Caller) -> Result<(), OsLock
         || ACTIVE_BROKER_PROC.load(Ordering::Acquire) != 0
     {
         cancel_active_broker();
-        thread::sleep(Duration::from_millis(150));
+        // Wait up to 600ms for softlock-broker to finish IAsyncOperation::Cancel()
+        // and dismiss CredentialUIBroker.exe before WTSDisconnectSession runs.
+        let deadline = Instant::now() + Duration::from_millis(600);
+        while BROKER_ACTIVE.load(Ordering::Acquire) && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(25));
+        }
     }
     let clears = softlock_core::clears_disable_lock_workstation(caller);
     if clears {
@@ -1846,15 +1851,17 @@ fn cancel_active_broker() {
     // CredentialUIBroker.exe so the Windows Hello dialog closes immediately.
     let session = console_session();
     thread::spawn(move || {
-        terminate_session_credential_ui_broker(session);
         if proc_raw != 0 {
             let h = HANDLE(proc_raw as *mut std::ffi::c_void);
             unsafe {
-                if WaitForSingleObject(h, 400) != WAIT_OBJECT_0 {
+                // Allow up to 1.2s for the broker's STA message loop to finish
+                // WinRT IAsyncOperation::Cancel() cleanly before fallback kill.
+                if WaitForSingleObject(h, 1_200) != WAIT_OBJECT_0 {
                     let _ = TerminateProcess(h, 1);
                 }
             }
         }
+        terminate_session_credential_ui_broker(session);
     });
 }
 

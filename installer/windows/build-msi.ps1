@@ -5,7 +5,7 @@ param(
     [string]$BinDir,
     [Parameter(Mandatory = $true)]
     [string]$OutPath,
-    [string]$Version = "0.1.7.0"
+    [string]$Version = "0.1.8.0"
 )
 
 Set-StrictMode -Version Latest

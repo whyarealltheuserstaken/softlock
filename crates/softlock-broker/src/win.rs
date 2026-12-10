@@ -230,6 +230,24 @@ fn dismiss_credential_dialog() {
     }
 }
 
+fn cancel_and_drain<T: windows::core::RuntimeType>(op: &IAsyncOperation<T>) {
+    let _ = op.Cancel();
+    // In a WinRT STA, IAsyncOperation::Cancel() dispatches an out-of-process
+    // COM/RPC cancellation to CredentialUIBroker.exe. Pump the STA message
+    // loop until the operation leaves Started (up to 1s) so the Windows Hello
+    // dialog actually closes before the broker exits.
+    let deadline = Instant::now() + Duration::from_millis(1_000);
+    while Instant::now() < deadline {
+        pump_messages();
+        match op.Status() {
+            Ok(AsyncStatus::Started) => std::thread::sleep(Duration::from_millis(15)),
+            _ => break,
+        }
+    }
+    dismiss_credential_dialog();
+    pump_messages();
+}
+
 fn wait_async<T: windows::core::RuntimeType>(
     op: &IAsyncOperation<T>,
     timeout: Duration,
@@ -237,9 +255,7 @@ fn wait_async<T: windows::core::RuntimeType>(
     let started = Instant::now();
     while started.elapsed() < timeout {
         if is_cancelled() {
-            let _ = op.Cancel();
-            dismiss_credential_dialog();
-            pump_messages();
+            cancel_and_drain(op);
             return None;
         }
         pump_messages();
@@ -249,8 +265,7 @@ fn wait_async<T: windows::core::RuntimeType>(
             _ => std::thread::sleep(Duration::from_millis(15)),
         }
     }
-    let _ = op.Cancel();
-    dismiss_credential_dialog();
+    cancel_and_drain(op);
     None
 }
 

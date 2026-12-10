@@ -596,71 +596,49 @@ fn publish_current() {
 
 static CURSOR_REFRESH_ACTIVE: AtomicBool = AtomicBool::new(false);
 
-fn cursor_is_visible() -> bool {
-    use windows::Win32::UI::WindowsAndMessaging::{CURSOR_SHOWING, CURSORINFO, GetCursorInfo};
-    let mut ci = CURSORINFO {
-        cbSize: std::mem::size_of::<CURSORINFO>() as u32,
-        ..Default::default()
+fn switch_desktop_cursor_refresh() -> bool {
+    use windows::Win32::System::StationsAndDesktops::{
+        CloseDesktop, CreateDesktopW, DESKTOP_CONTROL_FLAGS, OpenDesktopW, SwitchDesktop,
     };
-    if unsafe { GetCursorInfo(&mut ci) }.is_ok() {
-        ci.flags == CURSOR_SHOWING
-    } else {
-        true
-    }
-}
 
-fn poke_synthetic_pen_at(x: i32, y: i32) -> bool {
-    use windows::Win32::Foundation::POINT;
-    use windows::Win32::UI::Controls::{
-        CreateSyntheticPointerDevice, DestroySyntheticPointerDevice, POINTER_FEEDBACK_NONE,
-        POINTER_TYPE_INFO, POINTER_TYPE_INFO_0,
-    };
-    use windows::Win32::UI::Input::Pointer::{
-        InjectSyntheticPointerInput, POINTER_FLAG_INRANGE, POINTER_FLAG_UPDATE, POINTER_INFO,
-        POINTER_PEN_INFO,
-    };
-    use windows::Win32::UI::WindowsAndMessaging::PT_PEN;
-
-    let Ok(device) = (unsafe { CreateSyntheticPointerDevice(PT_PEN, 1, POINTER_FEEDBACK_NONE) })
-    else {
-        return false;
-    };
-    let pen_info = POINTER_PEN_INFO {
-        pointerInfo: POINTER_INFO {
-            pointerType: PT_PEN,
-            pointerId: 1,
-            pointerFlags: POINTER_FLAG_INRANGE | POINTER_FLAG_UPDATE,
-            ptPixelLocation: POINT { x, y },
-            ..Default::default()
-        },
-        ..Default::default()
-    };
-    let enter = POINTER_TYPE_INFO {
-        r#type: PT_PEN,
-        Anonymous: POINTER_TYPE_INFO_0 { penInfo: pen_info },
-    };
-    let leave = POINTER_TYPE_INFO {
-        r#type: PT_PEN,
-        Anonymous: POINTER_TYPE_INFO_0 {
-            penInfo: POINTER_PEN_INFO {
-                pointerInfo: POINTER_INFO {
-                    pointerType: PT_PEN,
-                    pointerId: 1,
-                    pointerFlags: POINTER_FLAG_UPDATE,
-                    ptPixelLocation: POINT { x, y },
-                    ..Default::default()
-                },
-                ..Default::default()
-            },
-        },
-    };
-    let ok = unsafe { InjectSyntheticPointerInput(device, &[enter]) }.is_ok();
-    std::thread::sleep(Duration::from_millis(20));
-    let _ = unsafe { InjectSyntheticPointerInput(device, &[leave]) };
+    // On Windows 11 after a WTSDisconnectSession console reconnect, DWM can
+    // leave the hardware mouse cursor plane unbound until a desktop switch
+    // (like Ctrl+Alt+Del -> Esc) occurs. Switching to a temporary desktop and
+    // immediately back to Default (~10ms) triggers the exact same Win32k/DWM
+    // cursor rebind without touching SPI_SETCURSORS, mouse trails, or PT_PEN.
+    const DESKTOP_CREATEWINDOW: u32 = 0x0002;
+    const DESKTOP_SWITCHDESKTOP: u32 = 0x0100;
+    let default_name = wide("Default");
+    let temp_name = wide("SoftLockCursorRefresh");
     unsafe {
-        DestroySyntheticPointerDevice(device);
+        let Ok(default_desk) = OpenDesktopW(
+            PCWSTR(default_name.as_ptr()),
+            DESKTOP_CONTROL_FLAGS(0),
+            false,
+            DESKTOP_SWITCHDESKTOP,
+        ) else {
+            return false;
+        };
+        let Ok(temp_desk) = CreateDesktopW(
+            PCWSTR(temp_name.as_ptr()),
+            PCWSTR::null(),
+            None,
+            DESKTOP_CONTROL_FLAGS(0),
+            DESKTOP_SWITCHDESKTOP | DESKTOP_CREATEWINDOW,
+            None,
+        ) else {
+            let _ = CloseDesktop(default_desk);
+            return false;
+        };
+        let switched = SwitchDesktop(temp_desk).is_ok();
+        if switched {
+            std::thread::sleep(Duration::from_millis(15));
+            let _ = SwitchDesktop(default_desk);
+        }
+        let _ = CloseDesktop(temp_desk);
+        let _ = CloseDesktop(default_desk);
+        switched
     }
-    ok
 }
 
 fn send_mouse_arrow_nudge() {
@@ -671,7 +649,7 @@ fn send_mouse_arrow_nudge() {
         r#type: INPUT_MOUSE,
         Anonymous: INPUT_0 {
             mi: MOUSEINPUT {
-                dx: 12,
+                dx: 4,
                 dy: 0,
                 mouseData: 0,
                 dwFlags: MOUSEEVENTF_MOVE,
@@ -684,7 +662,7 @@ fn send_mouse_arrow_nudge() {
         r#type: INPUT_MOUSE,
         Anonymous: INPUT_0 {
             mi: MOUSEINPUT {
-                dx: -12,
+                dx: -4,
                 dy: 0,
                 mouseData: 0,
                 dwFlags: MOUSEEVENTF_MOVE,
@@ -696,28 +674,18 @@ fn send_mouse_arrow_nudge() {
     unsafe {
         let _ = SendInput(&step_right, std::mem::size_of::<INPUT>() as i32);
     }
-    std::thread::sleep(Duration::from_millis(60));
+    std::thread::sleep(Duration::from_millis(30));
     unsafe {
         let _ = SendInput(&step_left, std::mem::size_of::<INPUT>() as i32);
     }
 }
 
 fn unvanish_cursor_on_desktop(after_os_lock: bool) {
-    use windows::Win32::Foundation::POINT;
-    use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
-
-    // Never touch SPI_SETMOUSETRAILS, SPI_SETCURSORSHADOW, or SPI_SETCURSORS
-    // so user cursor themes, sizes, shadows, and trails are never altered.
+    // Never touch SPI_SETMOUSETRAILS, SPI_SETCURSORSHADOW, SPI_SETCURSORS, or
+    // PT_PEN so user cursor themes, sizes, shadows, and pointer mode stay intact.
     if after_os_lock {
-        let mut pt = POINT { x: 200, y: 200 };
-        unsafe {
-            let _ = GetCursorPos(&mut pt);
-        }
-        let _ = poke_synthetic_pen_at(pt.x, pt.y);
-        // Wait for Windows 11 to finish pen-leave teardown before sending
-        // separate non-zero mouse moves so the cursor icon switches cleanly
-        // from the pen dot back to the normal mouse arrow.
-        std::thread::sleep(Duration::from_millis(160));
+        let _ = switch_desktop_cursor_refresh();
+        std::thread::sleep(Duration::from_millis(40));
     }
     send_mouse_arrow_nudge();
 }
@@ -729,16 +697,10 @@ fn schedule_cursor_refresh(after_os_lock: bool) {
     std::thread::spawn(move || {
         if after_os_lock {
             // Wait for Windows 11's WTSDisconnectSession console reconnect
-            // blackout (~1-1.5s) to finish before waking the DWM cursor plane.
-            std::thread::sleep(Duration::from_millis(1_500));
+            // blackout (~1-1.5s) to finish before triggering the 15ms desktop
+            // switch refresh.
+            std::thread::sleep(Duration::from_millis(1_600));
             unvanish_cursor_on_desktop(true);
-            std::thread::sleep(Duration::from_millis(1_200));
-            if !cursor_is_visible() {
-                unvanish_cursor_on_desktop(true);
-            } else {
-                // One extra mouse nudge to ensure the arrow icon is active.
-                send_mouse_arrow_nudge();
-            }
         } else {
             std::thread::sleep(Duration::from_millis(150));
             unvanish_cursor_on_desktop(false);
