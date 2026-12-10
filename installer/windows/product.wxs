@@ -140,12 +140,10 @@
     </Component>
 
     <!-- Stop any pre-warmed idle lockhost BEFORE InstallValidate on upgrades/repairs so Restart Manager does not prompt about files in use or reboots (no-op if locked). -->
-    <SetProperty
-      Id="WixQuietExecCmdLine"
-      Value="&quot;[#ServiceExe]&quot; --stop-idle-host"
-      Before="StopIdleHostForUpgrade"
-      Sequence="execute"
-      Condition="(WIX_UPGRADE_DETECTED OR Installed) AND NOT (REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE)" />
+    <CustomAction
+      Id="SetStopIdleHostCmd"
+      Property="WixQuietExecCmdLine"
+      Value="&quot;[#ServiceExe]&quot; --stop-idle-host" />
     <CustomAction
       Id="StopIdleHostForUpgrade"
       BinaryRef="Wix4UtilCA_X64"
@@ -154,12 +152,10 @@
       Return="ignore" />
 
     <!-- Refuse uninstall BEFORE InstallValidate so Windows Restart Manager never touches the running Lock Host while locked. -->
-    <SetProperty
-      Id="WixQuietExecCmdLine"
-      Value="&quot;[#ServiceExe]&quot; --guard-uninstall-locked"
-      Before="GuardUninstallLocked"
-      Sequence="execute"
-      Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+    <CustomAction
+      Id="SetGuardUninstallCmd"
+      Property="WixQuietExecCmdLine"
+      Value="&quot;[#ServiceExe]&quot; --guard-uninstall-locked" />
     <CustomAction
       Id="GuardUninstallLocked"
       BinaryRef="Wix4UtilCA_X64"
@@ -198,7 +194,9 @@
       Return="ignore" />
 
     <InstallExecuteSequence>
+      <Custom Action="SetStopIdleHostCmd" Before="StopIdleHostForUpgrade" Condition="(WIX_UPGRADE_DETECTED OR Installed) AND NOT (REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE)" />
       <Custom Action="StopIdleHostForUpgrade" Before="InstallValidate" Condition="(WIX_UPGRADE_DETECTED OR Installed) AND NOT (REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE)" />
+      <Custom Action="SetGuardUninstallCmd" Before="GuardUninstallLocked" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
       <Custom Action="GuardUninstallLocked" Before="InstallValidate" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
       <Custom Action="PrepareUninstall" Before="StopServices" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
       <Custom Action="CleanupUninstall" Before="RemoveFiles" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
