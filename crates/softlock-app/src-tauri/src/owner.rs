@@ -30,11 +30,10 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
-    DispatchMessageW, GetCursorPos, GetMessageW, GetWindowThreadProcessId, HWND_MESSAGE,
-    IDI_APPLICATION, LoadIconW, MF_GRAYED, MF_STRING, MSG, PostMessageW, PostQuitMessage,
-    RegisterClassW, SendMessageW, SetForegroundWindow, TPM_RIGHTBUTTON, TrackPopupMenu,
-    TranslateMessage, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_HOTKEY, WM_LBUTTONUP, WM_RBUTTONUP,
-    WNDCLASSW,
+    DispatchMessageW, GetCursorPos, GetMessageW, GetWindowThreadProcessId, IDI_APPLICATION,
+    LoadIconW, MF_GRAYED, MF_STRING, MSG, PostMessageW, PostQuitMessage, RegisterClassW,
+    SendMessageW, SetForegroundWindow, TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage, WM_CLOSE,
+    WM_COMMAND, WM_DESTROY, WM_HOTKEY, WM_LBUTTONUP, WM_RBUTTONUP, WNDCLASSW,
 };
 use windows::core::PCWSTR;
 
@@ -596,19 +595,43 @@ fn publish_current() {
 }
 
 fn unvanish_cursor_on_desktop() {
+    use windows::Win32::Foundation::POINT;
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_MOVE, MOUSEINPUT, SendInput,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        SPI_GETMOUSETRAILS, SPI_SETMOUSETRAILS, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+        GetCursorPos, SPI_GETCURSORSHADOW, SPI_GETMOUSETRAILS, SPI_SETCURSORSHADOW,
+        SPI_SETMOUSETRAILS, SPIF_SENDCHANGE, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetCursorPos,
         SystemParametersInfoW,
     };
-    // After a WTSDisconnectSession reconnect on Windows 11, DWM can leave the
-    // hardware cursor sprite invisible while clicks still work. Briefly toggling
-    // mouse trails in memory only (fWinIni = 0, zero registry writes) forces
-    // DWM to recreate the cursor plane without touching custom cursor themes,
-    // sizes, or colors.
+    // After a WTSDisconnectSession console reconnect on Windows 11, DWM can
+    // leave the hardware cursor plane invisible while clicks still work.
+    // Toggling pointer shadow (with SPIF_SENDCHANGE) + mouse trails in memory
+    // only (never SPIF_UPDATEINIFILE, never SPI_SETCURSORS) forces DWM/WDDM to
+    // rebuild the cursor sprite while preserving custom cursor themes/sizes.
     unsafe {
+        let mut prev_shadow: i32 = 0;
+        let _ = SystemParametersInfoW(
+            SPI_GETCURSORSHADOW,
+            0,
+            Some(&mut prev_shadow as *mut i32 as *mut core::ffi::c_void),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        );
+        let toggled_shadow: usize = if prev_shadow != 0 { 0 } else { 1 };
+        let _ = SystemParametersInfoW(
+            SPI_SETCURSORSHADOW,
+            0,
+            Some(toggled_shadow as *mut core::ffi::c_void),
+            SPIF_SENDCHANGE,
+        );
+        std::thread::sleep(Duration::from_millis(40));
+        let _ = SystemParametersInfoW(
+            SPI_SETCURSORSHADOW,
+            0,
+            Some((prev_shadow != 0) as usize as *mut core::ffi::c_void),
+            SPIF_SENDCHANGE,
+        );
+
         let mut prev_trails: u32 = 0;
         let _ = SystemParametersInfoW(
             SPI_GETMOUSETRAILS,
@@ -630,6 +653,12 @@ fn unvanish_cursor_on_desktop() {
             None,
             SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
         );
+
+        let mut pt = POINT::default();
+        if GetCursorPos(&mut pt).is_ok() {
+            let _ = SetCursorPos(pt.x + 1, pt.y);
+            let _ = SetCursorPos(pt.x, pt.y);
+        }
     }
     let wake = [
         INPUT {
@@ -664,9 +693,17 @@ fn unvanish_cursor_on_desktop() {
     }
 }
 
-fn schedule_cursor_refresh() {
-    std::thread::spawn(|| {
-        for delay_ms in [150u64, 650u64] {
+fn schedule_cursor_refresh(after_os_lock: bool) {
+    std::thread::spawn(move || {
+        // After WTSDisconnectSession reconnect, Windows 11's console display
+        // re-attachment can show a brief black screen for 1-2s; refresh both
+        // shortly after unlock and after the reconnect finishes settling.
+        let delays: &[u64] = if after_os_lock {
+            &[600, 1_000, 1_400]
+        } else {
+            &[150]
+        };
+        for &delay_ms in delays {
             std::thread::sleep(Duration::from_millis(delay_ms));
             unvanish_cursor_on_desktop();
         }
@@ -687,7 +724,11 @@ fn publish(view: &OwnerView) {
         && view.state == Some(softlock_core::StateName::Unlocked)
     {
         // Refresh the DWM cursor plane after unlock / Winlogon -> Default return.
-        schedule_cursor_refresh();
+        let after_os_lock = matches!(
+            prev_state,
+            Some(softlock_core::StateName::OsLocked | softlock_core::StateName::FailingClosed)
+        );
+        schedule_cursor_refresh(after_os_lock);
     }
     write_status(view);
     let raw = WINDOW.load(Ordering::Acquire);
@@ -1464,7 +1505,7 @@ fn window_loop() -> i32 {
     }
     let hwnd = match unsafe {
         CreateWindowExW(
-            Default::default(),
+            windows::Win32::UI::WindowsAndMessaging::WS_EX_TOOLWINDOW,
             PCWSTR(class_name.as_ptr()),
             PCWSTR(class_name.as_ptr()),
             Default::default(),
@@ -1472,7 +1513,7 @@ fn window_loop() -> i32 {
             0,
             0,
             0,
-            Some(HWND_MESSAGE),
+            None,
             None,
             Some(instance.into()),
             None,
@@ -1557,7 +1598,7 @@ unsafe extern "system" fn wndproc(
             const WTS_CONSOLE_CONNECT: usize = 0x1;
             const WTS_SESSION_UNLOCK: usize = 0x8;
             if matches!(wparam.0, WTS_CONSOLE_CONNECT | WTS_SESSION_UNLOCK) {
-                schedule_cursor_refresh();
+                schedule_cursor_refresh(true);
             }
             LRESULT(0)
         }
