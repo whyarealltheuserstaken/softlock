@@ -1,7 +1,6 @@
 //! Service process. `--print-names` reports the name constants. `--foreground`
 //! serves the pipe in this session. With no flag the process asks the Service
 //! Control Manager to start it.
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
     #[cfg(feature = "simulated-physical")]

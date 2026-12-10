@@ -110,27 +110,45 @@
     </Component>
 
     <!-- Refuse uninstall BEFORE InstallValidate so Windows Restart Manager never touches the running Lock Host while locked. -->
+    <SetProperty
+      Id="WixQuietExecCmdLine"
+      Value="&quot;[#ServiceExe]&quot; --guard-uninstall-locked"
+      Before="GuardUninstallLocked"
+      Sequence="execute"
+      Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
     <CustomAction
       Id="GuardUninstallLocked"
-      FileRef="ServiceExe"
-      ExeCommand="--guard-uninstall-locked"
+      BinaryRef="Wix4UtilCA_X64"
+      DllEntry="WixQuietExec"
       Execute="immediate"
       Return="check" />
 
     <!-- Refuse uninstall while locked (including journal check as LocalSystem) and revert leftover journals before stopping the service. -->
+    <SetProperty
+      Id="PrepareUninstall"
+      Value="&quot;[#ServiceExe]&quot; --prepare-uninstall"
+      Before="PrepareUninstall"
+      Sequence="execute"
+      Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
     <CustomAction
       Id="PrepareUninstall"
-      FileRef="ServiceExe"
-      ExeCommand="--prepare-uninstall"
+      BinaryRef="Wix4UtilCA_X64"
+      DllEntry="WixQuietExec"
       Execute="deferred"
       Impersonate="no"
       Return="check" />
 
     <!-- Remove the sign-in recovery task, Start Menu repair script, and service data dir after service removal. -->
+    <SetProperty
+      Id="CleanupUninstall"
+      Value="&quot;[#ServiceExe]&quot; --cleanup-uninstall"
+      Before="CleanupUninstall"
+      Sequence="execute"
+      Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
     <CustomAction
       Id="CleanupUninstall"
-      FileRef="ServiceExe"
-      ExeCommand="--cleanup-uninstall"
+      BinaryRef="Wix4UtilCA_X64"
+      DllEntry="WixQuietExec"
       Execute="deferred"
       Impersonate="no"
       Return="ignore" />
