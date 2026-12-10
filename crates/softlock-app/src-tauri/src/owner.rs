@@ -594,6 +594,21 @@ fn publish_current() {
     publish(&view);
 }
 
+static CURSOR_REFRESH_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+fn cursor_is_visible() -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{CURSOR_SHOWING, CURSORINFO, GetCursorInfo};
+    let mut ci = CURSORINFO {
+        cbSize: std::mem::size_of::<CURSORINFO>() as u32,
+        ..Default::default()
+    };
+    if unsafe { GetCursorInfo(&mut ci) }.is_ok() {
+        ci.flags == CURSOR_SHOWING
+    } else {
+        true
+    }
+}
+
 fn poke_synthetic_pen_at(x: i32, y: i32) -> bool {
     use windows::Win32::Foundation::POINT;
     use windows::Win32::UI::Controls::{
@@ -640,7 +655,7 @@ fn poke_synthetic_pen_at(x: i32, y: i32) -> bool {
         },
     };
     let ok = unsafe { InjectSyntheticPointerInput(device, &[enter]) }.is_ok();
-    std::thread::sleep(Duration::from_millis(25));
+    std::thread::sleep(Duration::from_millis(20));
     let _ = unsafe { InjectSyntheticPointerInput(device, &[leave]) };
     unsafe {
         DestroySyntheticPointerDevice(device);
@@ -648,88 +663,15 @@ fn poke_synthetic_pen_at(x: i32, y: i32) -> bool {
     ok
 }
 
-fn unvanish_cursor_on_desktop() {
-    use windows::Win32::Foundation::POINT;
+fn send_mouse_arrow_nudge() {
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_MOVE, MOUSEINPUT, SendInput,
     };
-    use windows::Win32::UI::WindowsAndMessaging::{
-        GetCursorPos, SPI_GETCURSORSHADOW, SPI_GETMOUSETRAILS, SPI_SETCURSORSHADOW,
-        SPI_SETMOUSETRAILS, SPIF_SENDCHANGE, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetCursorPos,
-        SystemParametersInfoW,
-    };
-    // After a WTSDisconnectSession console reconnect on Windows 11, DWM can
-    // leave the hardware cursor plane invisible while clicks still work until
-    // an input-device transition (like a pen/stylus hover -> mouse move) occurs.
-    // 1. Inject a single invisible PT_PEN hover-enter/hover-leave via
-    //    CreateSyntheticPointerDevice(POINTER_FEEDBACK_NONE) so Win32k/DWM
-    //    switches pointer modes and re-binds the mouse cursor plane on the
-    //    immediately following mouse move — without touching custom cursors.
-    let mut pt = POINT { x: 200, y: 200 };
-    unsafe {
-        let _ = GetCursorPos(&mut pt);
-    }
-    let _ = poke_synthetic_pen_at(pt.x, pt.y);
-    std::thread::sleep(Duration::from_millis(60));
-
-    // 2. Also toggle pointer shadow & trails in memory only (never
-    //    SPIF_UPDATEINIFILE, never SPI_SETCURSORS) + SetCursorPos poke.
-    unsafe {
-        let mut prev_shadow: i32 = 0;
-        let _ = SystemParametersInfoW(
-            SPI_GETCURSORSHADOW,
-            0,
-            Some(&mut prev_shadow as *mut i32 as *mut core::ffi::c_void),
-            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
-        );
-        let toggled_shadow: usize = if prev_shadow != 0 { 0 } else { 1 };
-        let _ = SystemParametersInfoW(
-            SPI_SETCURSORSHADOW,
-            0,
-            Some(toggled_shadow as *mut core::ffi::c_void),
-            SPIF_SENDCHANGE,
-        );
-        std::thread::sleep(Duration::from_millis(30));
-        let _ = SystemParametersInfoW(
-            SPI_SETCURSORSHADOW,
-            0,
-            Some((prev_shadow != 0) as usize as *mut core::ffi::c_void),
-            SPIF_SENDCHANGE,
-        );
-
-        let mut prev_trails: u32 = 0;
-        let _ = SystemParametersInfoW(
-            SPI_GETMOUSETRAILS,
-            0,
-            Some(&mut prev_trails as *mut u32 as *mut core::ffi::c_void),
-            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
-        );
-        let toggle = if prev_trails <= 1 { 2 } else { 0 };
-        let _ = SystemParametersInfoW(
-            SPI_SETMOUSETRAILS,
-            toggle,
-            None,
-            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
-        );
-        std::thread::sleep(Duration::from_millis(30));
-        let _ = SystemParametersInfoW(
-            SPI_SETMOUSETRAILS,
-            prev_trails,
-            None,
-            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
-        );
-
-        let _ = SetCursorPos(pt.x + 2, pt.y);
-        let _ = SetCursorPos(pt.x, pt.y);
-    }
-    // Send two SEPARATE relative mouse moves (not batched in one SendInput
-    // call) so Windows 11 sees a real non-zero mouse delta after pen-leave and
-    // switches the cursor icon from the pen crosshair back to the normal arrow.
     let step_right = [INPUT {
         r#type: INPUT_MOUSE,
         Anonymous: INPUT_0 {
             mi: MOUSEINPUT {
-                dx: 3,
+                dx: 12,
                 dy: 0,
                 mouseData: 0,
                 dwFlags: MOUSEEVENTF_MOVE,
@@ -742,7 +684,7 @@ fn unvanish_cursor_on_desktop() {
         r#type: INPUT_MOUSE,
         Anonymous: INPUT_0 {
             mi: MOUSEINPUT {
-                dx: -3,
+                dx: -12,
                 dy: 0,
                 mouseData: 0,
                 dwFlags: MOUSEEVENTF_MOVE,
@@ -754,26 +696,54 @@ fn unvanish_cursor_on_desktop() {
     unsafe {
         let _ = SendInput(&step_right, std::mem::size_of::<INPUT>() as i32);
     }
-    std::thread::sleep(Duration::from_millis(45));
+    std::thread::sleep(Duration::from_millis(60));
     unsafe {
         let _ = SendInput(&step_left, std::mem::size_of::<INPUT>() as i32);
     }
 }
 
-fn schedule_cursor_refresh(after_os_lock: bool) {
-    std::thread::spawn(move || {
-        // After WTSDisconnectSession reconnect, Windows 11's console display
-        // re-attachment can show a brief black screen for 1-2s; refresh both
-        // shortly after unlock and after the reconnect finishes settling.
-        let delays: &[u64] = if after_os_lock {
-            &[600, 1_000, 1_400]
-        } else {
-            &[150]
-        };
-        for &delay_ms in delays {
-            std::thread::sleep(Duration::from_millis(delay_ms));
-            unvanish_cursor_on_desktop();
+fn unvanish_cursor_on_desktop(after_os_lock: bool) {
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
+
+    // Never touch SPI_SETMOUSETRAILS, SPI_SETCURSORSHADOW, or SPI_SETCURSORS
+    // so user cursor themes, sizes, shadows, and trails are never altered.
+    if after_os_lock {
+        let mut pt = POINT { x: 200, y: 200 };
+        unsafe {
+            let _ = GetCursorPos(&mut pt);
         }
+        let _ = poke_synthetic_pen_at(pt.x, pt.y);
+        // Wait for Windows 11 to finish pen-leave teardown before sending
+        // separate non-zero mouse moves so the cursor icon switches cleanly
+        // from the pen dot back to the normal mouse arrow.
+        std::thread::sleep(Duration::from_millis(160));
+    }
+    send_mouse_arrow_nudge();
+}
+
+fn schedule_cursor_refresh(after_os_lock: bool) {
+    if CURSOR_REFRESH_ACTIVE.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    std::thread::spawn(move || {
+        if after_os_lock {
+            // Wait for Windows 11's WTSDisconnectSession console reconnect
+            // blackout (~1-1.5s) to finish before waking the DWM cursor plane.
+            std::thread::sleep(Duration::from_millis(1_500));
+            unvanish_cursor_on_desktop(true);
+            std::thread::sleep(Duration::from_millis(1_200));
+            if !cursor_is_visible() {
+                unvanish_cursor_on_desktop(true);
+            } else {
+                // One extra mouse nudge to ensure the arrow icon is active.
+                send_mouse_arrow_nudge();
+            }
+        } else {
+            std::thread::sleep(Duration::from_millis(150));
+            unvanish_cursor_on_desktop(false);
+        }
+        CURSOR_REFRESH_ACTIVE.store(false, Ordering::Release);
     });
 }
 

@@ -1780,8 +1780,58 @@ static ACTIVE_BROKER_PROC: std::sync::atomic::AtomicUsize = std::sync::atomic::A
 static ACTIVE_BROKER_CANCEL: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
 
+fn terminate_session_credential_ui_broker(target_session: u32) {
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+        TH32CS_SNAPPROCESS,
+    };
+    use windows::Win32::System::RemoteDesktop::ProcessIdToSessionId;
+    use windows::Win32::System::Threading::{OpenProcess, PROCESS_TERMINATE};
+
+    let Ok(snap) = (unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }) else {
+        return;
+    };
+    let mut entry = PROCESSENTRY32W {
+        dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+        ..Default::default()
+    };
+    if unsafe { Process32FirstW(snap, &mut entry) }.is_ok() {
+        loop {
+            let nul = entry
+                .szExeFile
+                .iter()
+                .position(|&c| c == 0)
+                .unwrap_or(entry.szExeFile.len());
+            let name = String::from_utf16_lossy(&entry.szExeFile[..nul]);
+            if name.eq_ignore_ascii_case("CredentialUIBroker.exe") {
+                let mut sess = u32::MAX;
+                if unsafe { ProcessIdToSessionId(entry.th32ProcessID, &mut sess) }.is_ok()
+                    && sess == target_session
+                    && let Ok(proc_handle) =
+                        unsafe { OpenProcess(PROCESS_TERMINATE, false, entry.th32ProcessID) }
+                {
+                    unsafe {
+                        let _ = TerminateProcess(proc_handle, 0);
+                        let _ = CloseHandle(proc_handle);
+                    }
+                }
+            }
+            if unsafe { Process32NextW(snap, &mut entry) }.is_err() {
+                break;
+            }
+        }
+    }
+    unsafe {
+        let _ = CloseHandle(snap);
+    }
+}
+
 fn cancel_active_broker() {
     let cancel_raw = ACTIVE_BROKER_CANCEL.swap(0, Ordering::AcqRel);
+    let proc_raw = ACTIVE_BROKER_PROC.swap(0, Ordering::AcqRel);
+    if cancel_raw == 0 && proc_raw == 0 {
+        return;
+    }
     if cancel_raw != 0 {
         unsafe {
             let _ = windows::Win32::System::Threading::SetEvent(HANDLE(
@@ -1789,20 +1839,23 @@ fn cancel_active_broker() {
             ));
         }
     }
-    let proc_raw = ACTIVE_BROKER_PROC.swap(0, Ordering::AcqRel);
-    if proc_raw != 0 {
-        // Give the broker 600ms to call IAsyncOperation::Cancel() so Windows'
-        // CredentialUIBroker.exe dismisses the Hello dialog cleanly before we
-        // fall back to TerminateProcess.
-        thread::spawn(move || {
+    // WinRT UserConsentVerifier ignores IAsyncOperation::Cancel() and UIPI
+    // blocks medium-integrity WM_CLOSE to CredentialUIBroker.exe. Because
+    // SoftLockService runs as LocalSystem and SoftLock itself opened this
+    // prompt (proc_raw != 0), terminate the console session's
+    // CredentialUIBroker.exe so the Windows Hello dialog closes immediately.
+    let session = console_session();
+    thread::spawn(move || {
+        terminate_session_credential_ui_broker(session);
+        if proc_raw != 0 {
             let h = HANDLE(proc_raw as *mut std::ffi::c_void);
             unsafe {
-                if WaitForSingleObject(h, 600) != WAIT_OBJECT_0 {
+                if WaitForSingleObject(h, 400) != WAIT_OBJECT_0 {
                     let _ = TerminateProcess(h, 1);
                 }
             }
-        });
-    }
+        }
+    });
 }
 
 fn create_inheritable_cancel_event() -> Option<HANDLE> {
