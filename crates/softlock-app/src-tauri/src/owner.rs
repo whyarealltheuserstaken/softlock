@@ -599,6 +599,38 @@ fn unvanish_cursor_on_desktop() {
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_MOVE, MOUSEINPUT, SendInput,
     };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SPI_GETMOUSETRAILS, SPI_SETMOUSETRAILS, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+        SystemParametersInfoW,
+    };
+    // After a WTSDisconnectSession reconnect on Windows 11, DWM can leave the
+    // hardware cursor sprite invisible while clicks still work. Briefly toggling
+    // mouse trails in memory only (fWinIni = 0, zero registry writes) forces
+    // DWM to recreate the cursor plane without touching custom cursor themes,
+    // sizes, or colors.
+    unsafe {
+        let mut prev_trails: u32 = 0;
+        let _ = SystemParametersInfoW(
+            SPI_GETMOUSETRAILS,
+            0,
+            Some(&mut prev_trails as *mut u32 as *mut core::ffi::c_void),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        );
+        let toggle = if prev_trails <= 1 { 2 } else { 0 };
+        let _ = SystemParametersInfoW(
+            SPI_SETMOUSETRAILS,
+            toggle,
+            None,
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        );
+        std::thread::sleep(Duration::from_millis(40));
+        let _ = SystemParametersInfoW(
+            SPI_SETMOUSETRAILS,
+            prev_trails,
+            None,
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        );
+    }
     let wake = [
         INPUT {
             r#type: INPUT_MOUSE,
@@ -632,6 +664,15 @@ fn unvanish_cursor_on_desktop() {
     }
 }
 
+fn schedule_cursor_refresh() {
+    std::thread::spawn(|| {
+        for delay_ms in [150u64, 650u64] {
+            std::thread::sleep(Duration::from_millis(delay_ms));
+            unvanish_cursor_on_desktop();
+        }
+    });
+}
+
 fn publish(view: &OwnerView) {
     let prev_state = {
         let mut slot = view_slot()
@@ -645,15 +686,8 @@ fn publish(view: &OwnerView) {
         && prev_state != Some(softlock_core::StateName::Unlocked)
         && view.state == Some(softlock_core::StateName::Unlocked)
     {
-        // Un-vanish the cursor immediately AND after the Winlogon -> Default
-        // desktop switch settles (for Ctrl+Alt+Del -> Windows lock -> unlock).
-        unvanish_cursor_on_desktop();
-        std::thread::spawn(|| {
-            for delay_ms in [200u64, 600u64] {
-                std::thread::sleep(Duration::from_millis(delay_ms));
-                unvanish_cursor_on_desktop();
-            }
-        });
+        // Refresh the DWM cursor plane after unlock / Winlogon -> Default return.
+        schedule_cursor_refresh();
     }
     write_status(view);
     let raw = WINDOW.load(Ordering::Acquire);
@@ -799,6 +833,7 @@ fn replace_registered_hotkey_on_window_thread(
     next: &actions::Hotkey,
 ) -> bool {
     unsafe {
+        let _ = windows::Win32::System::RemoteDesktop::WTSUnRegisterSessionNotification(hwnd);
         let _ = UnregisterHotKey(Some(hwnd), 1);
     }
     if register_hotkey(hwnd, next) {
@@ -1463,6 +1498,12 @@ fn window_loop() -> i32 {
         Ordering::Release,
     );
     add_tray(hwnd);
+    unsafe {
+        let _ = windows::Win32::System::RemoteDesktop::WTSRegisterSessionNotification(
+            hwnd,
+            windows::Win32::System::RemoteDesktop::NOTIFY_FOR_THIS_SESSION,
+        );
+    }
     publish(&current_view());
     let mut message = MSG::default();
     loop {
@@ -1476,6 +1517,7 @@ fn window_loop() -> i32 {
         }
     }
     unsafe {
+        let _ = windows::Win32::System::RemoteDesktop::WTSUnRegisterSessionNotification(hwnd);
         let _ = UnregisterHotKey(Some(hwnd), 1);
     }
     remove_tray(hwnd);
@@ -1508,6 +1550,14 @@ unsafe extern "system" fn wndproc(
             let event = (lparam.0 as u32) & 0xffff;
             if event == WM_LBUTTONUP || event == WM_RBUTTONUP {
                 show_menu(hwnd);
+            }
+            LRESULT(0)
+        }
+        windows::Win32::UI::WindowsAndMessaging::WM_WTSSESSION_CHANGE => {
+            const WTS_CONSOLE_CONNECT: usize = 0x1;
+            const WTS_SESSION_UNLOCK: usize = 0x8;
+            if matches!(wparam.0, WTS_CONSOLE_CONNECT | WTS_SESSION_UNLOCK) {
+                schedule_cursor_refresh();
             }
             LRESULT(0)
         }

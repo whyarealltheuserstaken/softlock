@@ -7,15 +7,20 @@
 //! Spike #9 findings).
 
 use std::os::windows::io::FromRawHandle;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use softlock_core::{BrokerVerdictKind, HelloAvailability, PRODUCT_DISPLAY_NAME};
 use windows::Security::Credentials::UI::{
     UserConsentVerificationResult, UserConsentVerifier, UserConsentVerifierAvailability,
 };
-use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{
+    CloseHandle, HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, WAIT_OBJECT_0, WPARAM,
+};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+use windows::Win32::System::Threading::{
+    AttachThreadInput, GetCurrentThreadId, WaitForSingleObject,
+};
 use windows::Win32::System::WinRT::{
     IUserConsentVerifierInterop, RO_INIT_SINGLETHREADED, RoGetActivationFactory, RoInitialize,
     RoUninitialize,
@@ -35,6 +40,16 @@ use crate::{ConsentOutcome, ConsentVerifier, run_broker_io};
 
 const VERIFY_TIMEOUT: Duration = Duration::from_secs(60);
 
+static CANCEL_EVENT: AtomicUsize = AtomicUsize::new(0);
+
+fn is_cancelled() -> bool {
+    let raw = CANCEL_EVENT.load(Ordering::Acquire);
+    if raw == 0 {
+        return false;
+    }
+    unsafe { WaitForSingleObject(HANDLE(raw as *mut std::ffi::c_void), 0) == WAIT_OBJECT_0 }
+}
+
 struct WindowsHelloVerifier;
 
 impl ConsentVerifier for WindowsHelloVerifier {
@@ -46,11 +61,13 @@ impl ConsentVerifier for WindowsHelloVerifier {
 pub fn run_service_broker() -> i32 {
     let mut read_handle = None;
     let mut write_handle = None;
+    let mut cancel_handle = None;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--read" => read_handle = args.next().and_then(|v| v.parse::<usize>().ok()),
             "--write" => write_handle = args.next().and_then(|v| v.parse::<usize>().ok()),
+            "--cancel" => cancel_handle = args.next().and_then(|v| v.parse::<usize>().ok()),
             _ => {}
         }
     }
@@ -58,15 +75,25 @@ pub fn run_service_broker() -> i32 {
         eprintln!("usage: softlock-broker --service-broker --read HANDLE --write HANDLE");
         return 2;
     };
+    if let Some(cancel) = cancel_handle {
+        CANCEL_EVENT.store(cancel, Ordering::Release);
+    }
     let mut read_file =
         unsafe { std::fs::File::from_raw_handle(read_handle as *mut std::ffi::c_void) };
     let mut write_file =
         unsafe { std::fs::File::from_raw_handle(write_handle as *mut std::ffi::c_void) };
 
-    match run_broker_io(&mut read_file, &mut write_file, &WindowsHelloVerifier) {
+    let code = match run_broker_io(&mut read_file, &mut write_file, &WindowsHelloVerifier) {
         Ok(_) => 0,
         Err(_) => 1,
+    };
+    let raw = CANCEL_EVENT.swap(0, Ordering::AcqRel);
+    if raw != 0 {
+        unsafe {
+            let _ = CloseHandle(HANDLE(raw as *mut std::ffi::c_void));
+        }
     }
+    code
 }
 
 fn verify_windows_hello(reason: &str) -> ConsentOutcome {
@@ -188,6 +215,11 @@ fn wait_async<T: windows::core::RuntimeType>(
 ) -> Option<T> {
     let started = Instant::now();
     while started.elapsed() < timeout {
+        if is_cancelled() {
+            let _ = op.Cancel();
+            pump_messages();
+            return None;
+        }
         pump_messages();
         match op.Status().ok()? {
             AsyncStatus::Completed => return op.GetResults().ok(),

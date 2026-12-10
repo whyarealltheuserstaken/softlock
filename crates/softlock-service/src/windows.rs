@@ -594,6 +594,7 @@ fn product_state_from_status(text: &str) -> softlock_core::ProductState {
 fn serve(probe: Option<PathBuf>) -> i32 {
     let data_dir = crate::service_data_directory();
     let store = crate::secrets::verify_service_directory(&data_dir);
+    crate::platform::restore_leftover_lid_action();
     maybe_relaunch_app_after_update(&data_dir);
     let log = log_path();
     let mut logged = false;
@@ -1755,13 +1756,42 @@ fn lock_host_exe() -> std::io::Result<PathBuf> {
 
 static BROKER_ACTIVE: AtomicBool = AtomicBool::new(false);
 static ACTIVE_BROKER_PROC: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static ACTIVE_BROKER_CANCEL: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
 
 fn cancel_active_broker() {
-    let raw = ACTIVE_BROKER_PROC.swap(0, Ordering::AcqRel);
-    if raw != 0 {
+    let cancel_raw = ACTIVE_BROKER_CANCEL.swap(0, Ordering::AcqRel);
+    if cancel_raw != 0 {
         unsafe {
-            let _ = TerminateProcess(HANDLE(raw as *mut std::ffi::c_void), 1);
+            let _ = windows::Win32::System::Threading::SetEvent(HANDLE(
+                cancel_raw as *mut std::ffi::c_void,
+            ));
         }
+    }
+    let proc_raw = ACTIVE_BROKER_PROC.swap(0, Ordering::AcqRel);
+    if proc_raw != 0 {
+        // Give the broker 600ms to call IAsyncOperation::Cancel() so Windows'
+        // CredentialUIBroker.exe dismisses the Hello dialog cleanly before we
+        // fall back to TerminateProcess.
+        thread::spawn(move || {
+            let h = HANDLE(proc_raw as *mut std::ffi::c_void);
+            unsafe {
+                if WaitForSingleObject(h, 600) != WAIT_OBJECT_0 {
+                    let _ = TerminateProcess(h, 1);
+                }
+            }
+        });
+    }
+}
+
+fn create_inheritable_cancel_event() -> Option<HANDLE> {
+    let sa = SECURITY_ATTRIBUTES {
+        nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+        lpSecurityDescriptor: core::ptr::null_mut(),
+        bInheritHandle: true.into(),
+    };
+    unsafe {
+        windows::Win32::System::Threading::CreateEventW(Some(&sa), true, false, PCWSTR::null()).ok()
     }
 }
 
@@ -1816,7 +1846,8 @@ fn run_broker_verification(
         BROKER_ACTIVE.store(false, Ordering::Release);
         return;
     };
-    let process = match launch_broker(child_read, child_write) {
+    let cancel_event = create_inheritable_cancel_event();
+    let process = match launch_broker(child_read, child_write, cancel_event) {
         Ok(process) => process,
         Err(_) => {
             unsafe {
@@ -1824,6 +1855,9 @@ fn run_broker_verification(
                 let _ = CloseHandle(child_write);
                 let _ = CloseHandle(parent_read);
                 let _ = CloseHandle(parent_write);
+                if let Some(ev) = cancel_event {
+                    let _ = CloseHandle(ev);
+                }
             }
             finish_passthrough(&host_replies);
             BROKER_ACTIVE.store(false, Ordering::Release);
@@ -1849,7 +1883,11 @@ fn run_broker_verification(
     let done = Arc::new(AtomicBool::new(false));
     let watchdog_done = Arc::clone(&done);
     let proc_raw = process.0 as usize;
+    let cancel_raw = cancel_event.map(|h| h.0 as usize).unwrap_or(0);
     ACTIVE_BROKER_PROC.store(proc_raw, Ordering::Release);
+    if cancel_raw != 0 {
+        ACTIVE_BROKER_CANCEL.store(cancel_raw, Ordering::Release);
+    }
     thread::spawn(move || {
         let deadline = Instant::now() + Duration::from_millis(PASSTHROUGH_TIMEOUT_MS + 5_000);
         while Instant::now() < deadline {
@@ -1859,6 +1897,14 @@ fn run_broker_verification(
             thread::sleep(Duration::from_millis(100));
         }
         if !watchdog_done.load(Ordering::Acquire) {
+            if cancel_raw != 0 {
+                unsafe {
+                    let _ = windows::Win32::System::Threading::SetEvent(HANDLE(
+                        cancel_raw as *mut std::ffi::c_void,
+                    ));
+                }
+                thread::sleep(Duration::from_millis(500));
+            }
             unsafe {
                 let _ = TerminateProcess(HANDLE(proc_raw as *mut std::ffi::c_void), 1);
             }
@@ -1869,10 +1915,21 @@ fn run_broker_verification(
         .and_then(|frame| decode_broker_frame(&frame).ok());
     done.store(true, Ordering::Release);
     let _ = ACTIVE_BROKER_PROC.compare_exchange(proc_raw, 0, Ordering::AcqRel, Ordering::Acquire);
+    if cancel_raw != 0 {
+        let _ = ACTIVE_BROKER_CANCEL.compare_exchange(
+            cancel_raw,
+            0,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        );
+    }
     unsafe {
         let _ = WaitForSingleObject(process, 2_000);
         let _ = TerminateProcess(process, 0);
         let _ = CloseHandle(process);
+        if let Some(ev) = cancel_event {
+            let _ = CloseHandle(ev);
+        }
     }
     finish_passthrough(&host_replies);
     if let Some(message) = verdict {
@@ -1908,7 +1965,7 @@ fn run_sensitive_broker_confirmation(
         BROKER_ACTIVE.store(false, Ordering::Release);
         return false;
     };
-    let process = match launch_broker(child_read, child_write) {
+    let process = match launch_broker(child_read, child_write, None) {
         Ok(process) => process,
         Err(_) => {
             unsafe {
@@ -1986,14 +2043,28 @@ fn run_sensitive_broker_confirmation(
     verified
 }
 
-fn launch_broker(read: HANDLE, write: HANDLE) -> std::io::Result<HANDLE> {
+fn launch_broker(
+    read: HANDLE,
+    write: HANDLE,
+    cancel_event: Option<HANDLE>,
+) -> std::io::Result<HANDLE> {
     let broker = broker_exe()?;
-    let command = format!(
-        "\"{}\" --service-broker --read {} --write {}",
-        broker.display(),
-        read.0 as usize,
-        write.0 as usize
-    );
+    let command = if let Some(ev) = cancel_event {
+        format!(
+            "\"{}\" --service-broker --read {} --write {} --cancel {}",
+            broker.display(),
+            read.0 as usize,
+            write.0 as usize,
+            ev.0 as usize,
+        )
+    } else {
+        format!(
+            "\"{}\" --service-broker --read {} --write {}",
+            broker.display(),
+            read.0 as usize,
+            write.0 as usize,
+        )
+    };
     let mut command_wide = wide(&command);
     let mut desktop = wide(r"winsta0\default");
     let startup = STARTUPINFOW {

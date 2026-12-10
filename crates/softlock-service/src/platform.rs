@@ -42,9 +42,165 @@ pub struct ServicePlatform {
 }
 
 #[cfg(windows)]
+const GUID_SYSTEM_BUTTON_SUBGROUP: windows::core::GUID =
+    windows::core::GUID::from_u128(0x4f971e89_eebd_4455_a8de_9e59040e7347);
+#[cfg(windows)]
+const GUID_LIDCLOSE_ACTION: windows::core::GUID =
+    windows::core::GUID::from_u128(0x5ca83367_6e45_459f_a27b_476b1d01c936);
+
+#[cfg(windows)]
+struct LidActionGuard {
+    scheme: windows::core::GUID,
+    prev_ac: u32,
+    prev_dc: u32,
+}
+
+#[cfg(windows)]
+impl LidActionGuard {
+    fn restore_file_path() -> std::path::PathBuf {
+        crate::authority::service_data_directory().join("lid-restore.txt")
+    }
+
+    fn acquire() -> Option<Self> {
+        use windows::Win32::Foundation::{HLOCAL, LocalFree};
+        use windows::Win32::System::Power::{
+            PowerGetActiveScheme, PowerReadACValueIndex, PowerReadDCValueIndex,
+            PowerSetActiveScheme, PowerWriteACValueIndex, PowerWriteDCValueIndex,
+        };
+
+        let mut scheme_ptr: *mut windows::core::GUID = core::ptr::null_mut();
+        let err = unsafe { PowerGetActiveScheme(None, &mut scheme_ptr) };
+        if err.0 != 0 || scheme_ptr.is_null() {
+            return None;
+        }
+        let scheme = unsafe { *scheme_ptr };
+        unsafe {
+            let _ = LocalFree(Some(HLOCAL(scheme_ptr as *mut core::ffi::c_void)));
+        }
+
+        let mut prev_ac: u32 = 1;
+        let mut prev_dc: u32 = 1;
+        let ac_ok = unsafe {
+            PowerReadACValueIndex(
+                None,
+                Some(&scheme),
+                Some(&GUID_SYSTEM_BUTTON_SUBGROUP),
+                Some(&GUID_LIDCLOSE_ACTION),
+                &mut prev_ac,
+            )
+            .0 == 0
+        };
+        let dc_ok = unsafe {
+            PowerReadDCValueIndex(
+                None,
+                Some(&scheme),
+                Some(&GUID_SYSTEM_BUTTON_SUBGROUP),
+                Some(&GUID_LIDCLOSE_ACTION),
+                &mut prev_dc,
+            ) == 0
+        };
+        if !ac_ok && !dc_ok {
+            return None;
+        }
+        // Only change if AC or DC lid action is not already "Do nothing" (0).
+        if prev_ac == 0 && prev_dc == 0 {
+            return None;
+        }
+
+        // Persist original values before modifying so a sudden power loss
+        // restores the user's lid-close setting on next service boot.
+        let restore_path = Self::restore_file_path();
+        if !restore_path.exists() {
+            let payload = format!("{:032x},{prev_ac},{prev_dc}", scheme.to_u128());
+            let _ = std::fs::write(&restore_path, payload);
+        }
+
+        unsafe {
+            let _ = PowerWriteACValueIndex(
+                None,
+                &scheme,
+                Some(&GUID_SYSTEM_BUTTON_SUBGROUP),
+                Some(&GUID_LIDCLOSE_ACTION),
+                0,
+            );
+            let _ = PowerWriteDCValueIndex(
+                None,
+                &scheme,
+                Some(&GUID_SYSTEM_BUTTON_SUBGROUP),
+                Some(&GUID_LIDCLOSE_ACTION),
+                0,
+            );
+            let _ = PowerSetActiveScheme(None, Some(&scheme));
+        }
+        Some(Self {
+            scheme,
+            prev_ac,
+            prev_dc,
+        })
+    }
+
+    fn apply_restore(scheme: windows::core::GUID, prev_ac: u32, prev_dc: u32) {
+        use windows::Win32::System::Power::{
+            PowerSetActiveScheme, PowerWriteACValueIndex, PowerWriteDCValueIndex,
+        };
+        unsafe {
+            let _ = PowerWriteACValueIndex(
+                None,
+                &scheme,
+                Some(&GUID_SYSTEM_BUTTON_SUBGROUP),
+                Some(&GUID_LIDCLOSE_ACTION),
+                prev_ac,
+            );
+            let _ = PowerWriteDCValueIndex(
+                None,
+                &scheme,
+                Some(&GUID_SYSTEM_BUTTON_SUBGROUP),
+                Some(&GUID_LIDCLOSE_ACTION),
+                prev_dc,
+            );
+            let _ = PowerSetActiveScheme(None, Some(&scheme));
+        }
+    }
+}
+
+#[cfg(windows)]
+impl Drop for LidActionGuard {
+    fn drop(&mut self) {
+        Self::apply_restore(self.scheme, self.prev_ac, self.prev_dc);
+        let _ = std::fs::remove_file(Self::restore_file_path());
+    }
+}
+
+/// Restores any leftover lid-close override persisted before a power loss.
+#[cfg(windows)]
+pub fn restore_leftover_lid_action() {
+    let path = LidActionGuard::restore_file_path();
+    let Ok(meta) = std::fs::symlink_metadata(&path) else {
+        return;
+    };
+    if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+        return;
+    }
+    if let Ok(text) = std::fs::read_to_string(&path) {
+        let mut parts = text.trim().split(',');
+        if let (Some(guid_hex), Some(ac_s), Some(dc_s)) = (parts.next(), parts.next(), parts.next())
+            && let (Ok(raw), Ok(ac), Ok(dc)) = (
+                u128::from_str_radix(guid_hex, 16),
+                ac_s.parse::<u32>(),
+                dc_s.parse::<u32>(),
+            )
+        {
+            LidActionGuard::apply_restore(windows::core::GUID::from_u128(raw), ac, dc);
+        }
+    }
+    let _ = std::fs::remove_file(&path);
+}
+
+#[cfg(windows)]
 struct WindowsPowerRequest {
     handle: windows::Win32::Foundation::HANDLE,
     display: bool,
+    _lid_guard: Option<LidActionGuard>,
 }
 
 #[cfg(windows)]
@@ -90,7 +246,12 @@ impl WindowsPowerRequest {
                 let _ = PowerSetRequest(handle, PowerRequestDisplayRequired);
             }
         }
-        Some(Self { handle, display })
+        let lid_guard = LidActionGuard::acquire();
+        Some(Self {
+            handle,
+            display,
+            _lid_guard: lid_guard,
+        })
     }
 }
 
