@@ -178,6 +178,15 @@ fn run_os_lock(session: u32, caller: softlock_core::Caller) -> Result<(), OsLock
     if stub_os_lock() {
         return Err(OsLockError::Failed);
     }
+    // Dismiss any open Windows Hello broker cleanly via IAsyncOperation::Cancel()
+    // BEFORE disconnecting/locking the session so CredentialUIBroker.exe never
+    // leaves a lingering Hello dialog on the desktop after OS unlock.
+    if ACTIVE_BROKER_CANCEL.load(Ordering::Acquire) != 0
+        || ACTIVE_BROKER_PROC.load(Ordering::Acquire) != 0
+    {
+        cancel_active_broker();
+        thread::sleep(Duration::from_millis(150));
+    }
     let clears = softlock_core::clears_disable_lock_workstation(caller);
     if clears {
         match crate::settings::clear_disable_lock_workstation_for_os_lock() {
@@ -360,10 +369,21 @@ unsafe extern "system" fn control_handler(
         STOP_REQUESTED.store(true, Ordering::Release);
         cancel_active_broker();
     }
-    if let Some(event) = session_event(control, event_type, data, console_session()) {
-        if matches!(event, SessionEvent::OsLocked | SessionEvent::OsUnlocked) {
+    if control == SERVICE_CONTROL_SESSIONCHANGE {
+        const WTS_CONSOLE_CONNECT: u32 = 0x1;
+        const WTS_CONSOLE_DISCONNECT: u32 = 0x2;
+        if matches!(
+            event_type,
+            WTS_CONSOLE_CONNECT
+                | WTS_CONSOLE_DISCONNECT
+                | WTS_SESSION_LOCK
+                | WTS_SESSION_UNLOCK
+                | WTS_SESSION_LOGON
+        ) {
             cancel_active_broker();
         }
+    }
+    if let Some(event) = session_event(control, event_type, data, console_session()) {
         if let Some(sender) = SESSION_TX
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
@@ -1102,6 +1122,7 @@ fn release_returned_owner(authority: &Arc<Mutex<Authority>>) -> bool {
 }
 
 fn finish_sign_in(guard: &mut Authority) {
+    cancel_active_broker();
     MARKER_SEEN.store(false, Ordering::Release);
     OWNER_WAS_AWAY.store(false, Ordering::Release);
     DISCONNECT_HELD.store(false, Ordering::Release);

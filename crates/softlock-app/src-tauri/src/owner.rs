@@ -594,6 +594,60 @@ fn publish_current() {
     publish(&view);
 }
 
+fn poke_synthetic_pen_at(x: i32, y: i32) -> bool {
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::UI::Controls::{
+        CreateSyntheticPointerDevice, DestroySyntheticPointerDevice, POINTER_FEEDBACK_NONE,
+        POINTER_TYPE_INFO, POINTER_TYPE_INFO_0,
+    };
+    use windows::Win32::UI::Input::Pointer::{
+        InjectSyntheticPointerInput, POINTER_FLAG_INRANGE, POINTER_FLAG_UPDATE, POINTER_INFO,
+        POINTER_PEN_INFO,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::PT_PEN;
+
+    let Ok(device) = (unsafe { CreateSyntheticPointerDevice(PT_PEN, 1, POINTER_FEEDBACK_NONE) })
+    else {
+        return false;
+    };
+    let pen_info = POINTER_PEN_INFO {
+        pointerInfo: POINTER_INFO {
+            pointerType: PT_PEN,
+            pointerId: 1,
+            pointerFlags: POINTER_FLAG_INRANGE | POINTER_FLAG_UPDATE,
+            ptPixelLocation: POINT { x, y },
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let enter = POINTER_TYPE_INFO {
+        r#type: PT_PEN,
+        Anonymous: POINTER_TYPE_INFO_0 { penInfo: pen_info },
+    };
+    let leave = POINTER_TYPE_INFO {
+        r#type: PT_PEN,
+        Anonymous: POINTER_TYPE_INFO_0 {
+            penInfo: POINTER_PEN_INFO {
+                pointerInfo: POINTER_INFO {
+                    pointerType: PT_PEN,
+                    pointerId: 1,
+                    pointerFlags: POINTER_FLAG_UPDATE,
+                    ptPixelLocation: POINT { x, y },
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        },
+    };
+    let ok = unsafe { InjectSyntheticPointerInput(device, &[enter]) }.is_ok();
+    std::thread::sleep(Duration::from_millis(25));
+    let _ = unsafe { InjectSyntheticPointerInput(device, &[leave]) };
+    unsafe {
+        DestroySyntheticPointerDevice(device);
+    }
+    ok
+}
+
 fn unvanish_cursor_on_desktop() {
     use windows::Win32::Foundation::POINT;
     use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -605,10 +659,21 @@ fn unvanish_cursor_on_desktop() {
         SystemParametersInfoW,
     };
     // After a WTSDisconnectSession console reconnect on Windows 11, DWM can
-    // leave the hardware cursor plane invisible while clicks still work.
-    // Toggling pointer shadow (with SPIF_SENDCHANGE) + mouse trails in memory
-    // only (never SPIF_UPDATEINIFILE, never SPI_SETCURSORS) forces DWM/WDDM to
-    // rebuild the cursor sprite while preserving custom cursor themes/sizes.
+    // leave the hardware cursor plane invisible while clicks still work until
+    // an input-device transition (like a pen/stylus hover -> mouse move) occurs.
+    // 1. Inject a single invisible PT_PEN hover-enter/hover-leave via
+    //    CreateSyntheticPointerDevice(POINTER_FEEDBACK_NONE) so Win32k/DWM
+    //    switches pointer modes and re-binds the mouse cursor plane on the
+    //    immediately following mouse move — without touching custom cursors.
+    let mut pt = POINT { x: 200, y: 200 };
+    unsafe {
+        let _ = GetCursorPos(&mut pt);
+    }
+    let _ = poke_synthetic_pen_at(pt.x, pt.y);
+    std::thread::sleep(Duration::from_millis(25));
+
+    // 2. Also toggle pointer shadow & trails in memory only (never
+    //    SPIF_UPDATEINIFILE, never SPI_SETCURSORS) + SetCursorPos poke.
     unsafe {
         let mut prev_shadow: i32 = 0;
         let _ = SystemParametersInfoW(
@@ -624,7 +689,7 @@ fn unvanish_cursor_on_desktop() {
             Some(toggled_shadow as *mut core::ffi::c_void),
             SPIF_SENDCHANGE,
         );
-        std::thread::sleep(Duration::from_millis(40));
+        std::thread::sleep(Duration::from_millis(30));
         let _ = SystemParametersInfoW(
             SPI_SETCURSORSHADOW,
             0,
@@ -646,7 +711,7 @@ fn unvanish_cursor_on_desktop() {
             None,
             SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
         );
-        std::thread::sleep(Duration::from_millis(40));
+        std::thread::sleep(Duration::from_millis(30));
         let _ = SystemParametersInfoW(
             SPI_SETMOUSETRAILS,
             prev_trails,
@@ -654,11 +719,8 @@ fn unvanish_cursor_on_desktop() {
             SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
         );
 
-        let mut pt = POINT::default();
-        if GetCursorPos(&mut pt).is_ok() {
-            let _ = SetCursorPos(pt.x + 1, pt.y);
-            let _ = SetCursorPos(pt.x, pt.y);
-        }
+        let _ = SetCursorPos(pt.x + 1, pt.y);
+        let _ = SetCursorPos(pt.x, pt.y);
     }
     let wake = [
         INPUT {
