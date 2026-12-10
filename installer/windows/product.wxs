@@ -10,6 +10,10 @@
     Scope="perMachine"
     InstallerVersion="500">
 
+    <SummaryInformation
+      Description="$(var.ProductDisplayName) Installer"
+      Comments="Installs $(var.ProductDisplayName)" />
+
     <MajorUpgrade
       AllowSameVersionUpgrades="yes"
       DowngradeErrorMessage="A newer version of [ProductName] is already installed." />
@@ -135,6 +139,20 @@
         KeyPath="yes" />
     </Component>
 
+    <!-- Stop any pre-warmed idle lockhost BEFORE InstallValidate on upgrades/repairs so Restart Manager does not prompt about files in use or reboots (no-op if locked). -->
+    <SetProperty
+      Id="WixQuietExecCmdLine"
+      Value="&quot;[#ServiceExe]&quot; --stop-idle-host"
+      Before="StopIdleHostForUpgrade"
+      Sequence="execute"
+      Condition="(WIX_UPGRADE_DETECTED OR Installed) AND NOT (REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE)" />
+    <CustomAction
+      Id="StopIdleHostForUpgrade"
+      BinaryRef="Wix4UtilCA_X64"
+      DllEntry="WixQuietExec"
+      Execute="immediate"
+      Return="ignore" />
+
     <!-- Refuse uninstall BEFORE InstallValidate so Windows Restart Manager never touches the running Lock Host while locked. -->
     <SetProperty
       Id="WixQuietExecCmdLine"
@@ -180,6 +198,7 @@
       Return="ignore" />
 
     <InstallExecuteSequence>
+      <Custom Action="StopIdleHostForUpgrade" Before="InstallValidate" Condition="(WIX_UPGRADE_DETECTED OR Installed) AND NOT (REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE)" />
       <Custom Action="GuardUninstallLocked" Before="InstallValidate" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
       <Custom Action="PrepareUninstall" Before="StopServices" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
       <Custom Action="CleanupUninstall" Before="RemoveFiles" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />

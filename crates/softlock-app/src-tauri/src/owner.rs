@@ -670,7 +670,7 @@ fn unvanish_cursor_on_desktop() {
         let _ = GetCursorPos(&mut pt);
     }
     let _ = poke_synthetic_pen_at(pt.x, pt.y);
-    std::thread::sleep(Duration::from_millis(25));
+    std::thread::sleep(Duration::from_millis(60));
 
     // 2. Also toggle pointer shadow & trails in memory only (never
     //    SPIF_UPDATEINIFILE, never SPI_SETCURSORS) + SetCursorPos poke.
@@ -719,39 +719,44 @@ fn unvanish_cursor_on_desktop() {
             SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
         );
 
-        let _ = SetCursorPos(pt.x + 1, pt.y);
+        let _ = SetCursorPos(pt.x + 2, pt.y);
         let _ = SetCursorPos(pt.x, pt.y);
     }
-    let wake = [
-        INPUT {
-            r#type: INPUT_MOUSE,
-            Anonymous: INPUT_0 {
-                mi: MOUSEINPUT {
-                    dx: 1,
-                    dy: 0,
-                    mouseData: 0,
-                    dwFlags: MOUSEEVENTF_MOVE,
-                    time: 0,
-                    dwExtraInfo: 0,
-                },
+    // Send two SEPARATE relative mouse moves (not batched in one SendInput
+    // call) so Windows 11 sees a real non-zero mouse delta after pen-leave and
+    // switches the cursor icon from the pen crosshair back to the normal arrow.
+    let step_right = [INPUT {
+        r#type: INPUT_MOUSE,
+        Anonymous: INPUT_0 {
+            mi: MOUSEINPUT {
+                dx: 3,
+                dy: 0,
+                mouseData: 0,
+                dwFlags: MOUSEEVENTF_MOVE,
+                time: 0,
+                dwExtraInfo: 0,
             },
         },
-        INPUT {
-            r#type: INPUT_MOUSE,
-            Anonymous: INPUT_0 {
-                mi: MOUSEINPUT {
-                    dx: -1,
-                    dy: 0,
-                    mouseData: 0,
-                    dwFlags: MOUSEEVENTF_MOVE,
-                    time: 0,
-                    dwExtraInfo: 0,
-                },
+    }];
+    let step_left = [INPUT {
+        r#type: INPUT_MOUSE,
+        Anonymous: INPUT_0 {
+            mi: MOUSEINPUT {
+                dx: -3,
+                dy: 0,
+                mouseData: 0,
+                dwFlags: MOUSEEVENTF_MOVE,
+                time: 0,
+                dwExtraInfo: 0,
             },
         },
-    ];
+    }];
     unsafe {
-        let _ = SendInput(&wake, std::mem::size_of::<INPUT>() as i32);
+        let _ = SendInput(&step_right, std::mem::size_of::<INPUT>() as i32);
+    }
+    std::thread::sleep(Duration::from_millis(45));
+    unsafe {
+        let _ = SendInput(&step_left, std::mem::size_of::<INPUT>() as i32);
     }
 }
 

@@ -37,6 +37,17 @@ fn main() {
                 std::process::exit(1);
             }
         }
+        Some("--stop-idle-host") => {
+            #[cfg(windows)]
+            {
+                softlock_service::request_stop_idle_host();
+                std::process::exit(0);
+            }
+            #[cfg(not(windows))]
+            {
+                std::process::exit(0);
+            }
+        }
         Some("--prepare-uninstall") => {
             #[cfg(windows)]
             {

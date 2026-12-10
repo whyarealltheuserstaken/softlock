@@ -27,11 +27,11 @@ use windows::Win32::System::WinRT::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     ASFW_ANY, AllowSetForegroundWindow, BringWindowToTop, CreateWindowExW, DefWindowProcW,
-    DestroyWindow, DispatchMessageW, GetForegroundWindow, GetSystemMetrics,
-    GetWindowThreadProcessId, HWND_TOPMOST, MSG, PM_REMOVE, PeekMessageW, RegisterClassW,
-    SM_CXSCREEN, SM_CYSCREEN, SW_SHOW, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetForegroundWindow,
-    SetWindowPos, ShowWindow, TranslateMessage, WINDOW_EX_STYLE, WNDCLASSW, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST, WS_POPUP,
+    DestroyWindow, DispatchMessageW, EnumWindows, GetClassNameW, GetForegroundWindow,
+    GetSystemMetrics, GetWindowThreadProcessId, HWND_TOPMOST, IsWindowVisible, MSG, PM_REMOVE,
+    PeekMessageW, PostMessageW, RegisterClassW, SM_CXSCREEN, SM_CYSCREEN, SW_SHOW, SWP_NOMOVE,
+    SWP_NOSIZE, SWP_SHOWWINDOW, SetForegroundWindow, SetWindowPos, ShowWindow, TranslateMessage,
+    WINDOW_EX_STYLE, WM_CLOSE, WNDCLASSW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 use windows::core::{HSTRING, PCWSTR, w};
 use windows_future::{AsyncStatus, IAsyncOperation};
@@ -209,6 +209,27 @@ fn request_for_window(hwnd: HWND, message: &str) -> Option<UserConsentVerificati
     wait_async(&op, VERIFY_TIMEOUT)
 }
 
+fn dismiss_credential_dialog() {
+    unsafe extern "system" fn enum_proc(hwnd: HWND, _lparam: LPARAM) -> windows::core::BOOL {
+        unsafe {
+            if IsWindowVisible(hwnd).as_bool() {
+                let mut buf = [0u16; 128];
+                let len = GetClassNameW(hwnd, &mut buf) as usize;
+                if len > 0 {
+                    let class_name = String::from_utf16_lossy(&buf[..len]);
+                    if class_name == "Credential Dialog Xaml Host" {
+                        let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
+                    }
+                }
+            }
+        }
+        true.into()
+    }
+    unsafe {
+        let _ = EnumWindows(Some(enum_proc), LPARAM(0));
+    }
+}
+
 fn wait_async<T: windows::core::RuntimeType>(
     op: &IAsyncOperation<T>,
     timeout: Duration,
@@ -217,6 +238,7 @@ fn wait_async<T: windows::core::RuntimeType>(
     while started.elapsed() < timeout {
         if is_cancelled() {
             let _ = op.Cancel();
+            dismiss_credential_dialog();
             pump_messages();
             return None;
         }
@@ -228,6 +250,7 @@ fn wait_async<T: windows::core::RuntimeType>(
         }
     }
     let _ = op.Cancel();
+    dismiss_credential_dialog();
     None
 }
 

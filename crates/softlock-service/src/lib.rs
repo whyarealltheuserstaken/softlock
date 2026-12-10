@@ -33,6 +33,8 @@ mod updater;
 
 #[cfg(windows)]
 mod windows;
+#[cfg(windows)]
+pub use windows::request_stop_idle_host;
 
 pub use authority::{
     Authority, HostAction, HostFault, HostLoss, admit_client, dev_pin_allowed, fallback_is_new,

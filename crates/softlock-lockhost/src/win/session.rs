@@ -1177,14 +1177,21 @@ fn on_key(
             publish(shared, PipeReport::RequestHello);
             return;
         }
-        if shared.offer_pin.load(Ordering::Acquire)
+        let target_method = if shared.offer_pin.load(Ordering::Acquire) {
+            Some(METHOD_PIN)
+        } else if shared.offer_password.load(Ordering::Acquire) {
+            Some(METHOD_PASSWORD)
+        } else {
+            None
+        };
+        if let Some(next_method) = target_method
             && event.vk != VK_BACK
             && matches!(
-                translate(entry.layout, event, false),
+                translate(entry.layout, event, next_method == METHOD_PASSWORD),
                 crate::key_decode::DecodedKey::Text(_)
             )
         {
-            shared.prompt_method.store(METHOD_PIN, Ordering::Release);
+            shared.prompt_method.store(next_method, Ordering::Release);
             shared.wrong_attempt.store(false, Ordering::Release);
         } else {
             return;
