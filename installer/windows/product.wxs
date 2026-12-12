@@ -108,7 +108,7 @@
         Key="SOFTWARE\Microsoft\Windows\CurrentVersion\Run"
         Name="$(var.ProductDisplayName)"
         Type="string"
-        Value="&quot;[INSTALLFOLDER]softlock-app.exe&quot;"
+        Value="&quot;[INSTALLFOLDER]softlock-app.exe&quot; --tray"
         KeyPath="yes" />
     </Component>
 

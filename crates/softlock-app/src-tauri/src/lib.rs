@@ -479,8 +479,13 @@ fn quit_app(app: tauri::AppHandle) {
 }
 
 pub fn run() {
+    let start_in_tray = std::env::args().any(|arg| arg == "--tray");
+    #[cfg(windows)]
+    if owner::focus_existing_instance(!start_in_tray) {
+        return;
+    }
     tauri::Builder::default()
-        .setup(|app| {
+        .setup(move |app| {
             let status = current_platform_status();
             if status.supported && status.message.is_some() {
                 eprintln!("error: platform_status reported support together with a message");
@@ -495,6 +500,9 @@ pub fn run() {
                 .get_webview_window("main")
                 .expect("the config declares the main window");
             window.set_title(softlock_core::PRODUCT_DISPLAY_NAME)?;
+            if start_in_tray {
+                let _ = window.hide();
+            }
             #[cfg(windows)]
             {
                 let handle = app.handle().clone();
@@ -503,6 +511,15 @@ pub fn run() {
                 });
             }
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                // Keep SoftLock running in the system tray so the global lock
+                // shortcut and background update checks remain active. Users
+                // can exit completely via "Quit" in the tray menu.
+                api.prevent_close();
+                let _ = window.hide();
+            }
         })
         .invoke_handler(tauri::generate_handler![
             platform_status,

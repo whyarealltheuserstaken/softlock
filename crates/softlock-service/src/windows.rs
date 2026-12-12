@@ -1128,6 +1128,12 @@ fn release_returned_owner(authority: &Arc<Mutex<Authority>>) -> bool {
 
 fn finish_sign_in(guard: &mut Authority) {
     cancel_active_broker();
+    if BROKER_USED_IN_LOCK.swap(false, Ordering::AcqRel) {
+        let session = console_session();
+        thread::spawn(move || {
+            terminate_session_credential_ui_broker(session);
+        });
+    }
     MARKER_SEEN.store(false, Ordering::Release);
     OWNER_WAS_AWAY.store(false, Ordering::Release);
     DISCONNECT_HELD.store(false, Ordering::Release);
@@ -1781,6 +1787,7 @@ fn lock_host_exe() -> std::io::Result<PathBuf> {
 }
 
 static BROKER_ACTIVE: AtomicBool = AtomicBool::new(false);
+static BROKER_USED_IN_LOCK: AtomicBool = AtomicBool::new(false);
 static ACTIVE_BROKER_PROC: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 static ACTIVE_BROKER_CANCEL: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
@@ -1808,7 +1815,9 @@ fn terminate_session_credential_ui_broker(target_session: u32) {
                 .position(|&c| c == 0)
                 .unwrap_or(entry.szExeFile.len());
             let name = String::from_utf16_lossy(&entry.szExeFile[..nul]);
-            if name.eq_ignore_ascii_case("CredentialUIBroker.exe") {
+            if name.eq_ignore_ascii_case("CredentialUIBroker.exe")
+                || name.eq_ignore_ascii_case("CredDialogHost.exe")
+            {
                 let mut sess = u32::MAX;
                 if unsafe { ProcessIdToSessionId(entry.th32ProcessID, &mut sess) }.is_ok()
                     && sess == target_session
@@ -1965,6 +1974,7 @@ fn run_broker_verification(
     let watchdog_done = Arc::clone(&done);
     let proc_raw = process.0 as usize;
     let cancel_raw = cancel_event.map(|h| h.0 as usize).unwrap_or(0);
+    BROKER_USED_IN_LOCK.store(true, Ordering::Release);
     ACTIVE_BROKER_PROC.store(proc_raw, Ordering::Release);
     if cancel_raw != 0 {
         ACTIVE_BROKER_CANCEL.store(cancel_raw, Ordering::Release);
@@ -2023,6 +2033,7 @@ fn run_broker_verification(
             (unlocked, methods_msg)
         };
         if unlocked {
+            BROKER_USED_IN_LOCK.store(false, Ordering::Release);
             if let Ok(frame) = encode_service(0, &ServiceToHost::Disarm) {
                 let _ = host_replies.send(frame);
             }

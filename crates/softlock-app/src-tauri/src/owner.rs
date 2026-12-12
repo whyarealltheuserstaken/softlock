@@ -45,9 +45,11 @@ const WM_REFRESH: u32 = 0x8001;
 /// The settings command posts this. The window proc runs the same lock as the tray.
 pub const WM_LOCK_APP: u32 = 0x8002;
 const WM_REPLACE_HOTKEY: u32 = 0x8003;
+const WM_SHOW_MAIN: u32 = 0x8004;
 pub const CMD_LOCK: usize = 10;
 pub const CMD_QUIT: usize = 11;
 pub const CMD_HARD_LOCK: usize = 12;
+pub const CMD_OPEN: usize = 13;
 
 const HOTKEY_UNKNOWN: u8 = 0;
 const HOTKEY_REGISTERED: u8 = 1;
@@ -156,11 +158,16 @@ pub fn run(app: Option<AppHandle>) -> i32 {
 
 pub fn request_quit() -> bool {
     let raw = WINDOW.load(Ordering::Acquire);
-    if raw == 0 {
-        return false;
+    let posted = if raw != 0 {
+        let hwnd = HWND(raw as *mut core::ffi::c_void);
+        unsafe { PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) }.is_ok()
+    } else {
+        false
+    };
+    if let Some(app) = APP.get() {
+        app.exit(0);
     }
-    let hwnd = HWND(raw as *mut core::ffi::c_void);
-    unsafe { PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) }.is_ok()
+    posted
 }
 
 /// Same lock the settings button uses. The window proc only queues it.
@@ -596,6 +603,81 @@ fn publish_current() {
 
 static CURSOR_REFRESH_ACTIVE: AtomicBool = AtomicBool::new(false);
 
+pub fn focus_existing_instance(show_window: bool) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::FindWindowW;
+    let class_name = wide(&owner_class_name());
+    let Ok(existing) = (unsafe { FindWindowW(PCWSTR(class_name.as_ptr()), PCWSTR::null()) }) else {
+        return false;
+    };
+    if existing.0.is_null() {
+        return false;
+    }
+    if show_window {
+        let _ = unsafe { PostMessageW(Some(existing), WM_SHOW_MAIN, WPARAM(0), LPARAM(0)) };
+    }
+    true
+}
+
+fn show_main_window() {
+    use tauri::Manager;
+    if let Some(app) = APP.get()
+        && let Some(window) = app.get_webview_window("main")
+    {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
+fn input_desktop_is_default() -> bool {
+    use windows::Win32::System::StationsAndDesktops::{
+        CloseDesktop, DESKTOP_ACCESS_FLAGS, DESKTOP_CONTROL_FLAGS, GetUserObjectInformationW,
+        OpenInputDesktop, UOI_NAME,
+    };
+
+    let Ok(desk) = (unsafe {
+        OpenInputDesktop(
+            DESKTOP_CONTROL_FLAGS(0),
+            false,
+            DESKTOP_ACCESS_FLAGS(0x0001),
+        )
+    }) else {
+        return false;
+    };
+    let mut buf = [0u16; 64];
+    let mut needed: u32 = 0;
+    let ok = unsafe {
+        GetUserObjectInformationW(
+            windows::Win32::Foundation::HANDLE(desk.0),
+            UOI_NAME,
+            Some(buf.as_mut_ptr().cast::<core::ffi::c_void>()),
+            (buf.len() * 2) as u32,
+            Some(&mut needed),
+        )
+    }
+    .is_ok();
+    unsafe {
+        let _ = CloseDesktop(desk);
+    }
+    if !ok {
+        return false;
+    }
+    let nul = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    let name = String::from_utf16_lossy(&buf[..nul]);
+    name.eq_ignore_ascii_case("Default")
+}
+
+fn wait_for_default_desktop(timeout: Duration) -> bool {
+    let deadline = Instant::now() + timeout;
+    while Instant::now() < deadline {
+        if input_desktop_is_default() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    input_desktop_is_default()
+}
+
 fn switch_desktop_cursor_refresh() -> bool {
     use windows::Win32::System::StationsAndDesktops::{
         CloseDesktop, CreateDesktopW, DESKTOP_CONTROL_FLAGS, OpenDesktopW, SwitchDesktop,
@@ -604,10 +686,10 @@ fn switch_desktop_cursor_refresh() -> bool {
     // On Windows 11 after a WTSDisconnectSession console reconnect, DWM can
     // leave the hardware mouse cursor plane unbound until a desktop switch
     // (like Ctrl+Alt+Del -> Esc) occurs. Switching to a temporary desktop and
-    // immediately back to Default (~10ms) triggers the exact same Win32k/DWM
+    // immediately back to Default (~15ms) triggers the exact same Win32k/DWM
     // cursor rebind without touching SPI_SETCURSORS, mouse trails, or PT_PEN.
-    const DESKTOP_CREATEWINDOW: u32 = 0x0002;
     const DESKTOP_SWITCHDESKTOP: u32 = 0x0100;
+    const DESKTOP_ALL_ACCESS: u32 = 0x000F_01FF;
     let default_name = wide("Default");
     let temp_name = wide("SoftLockCursorRefresh");
     unsafe {
@@ -624,7 +706,7 @@ fn switch_desktop_cursor_refresh() -> bool {
             PCWSTR::null(),
             None,
             DESKTOP_CONTROL_FLAGS(0),
-            DESKTOP_SWITCHDESKTOP | DESKTOP_CREATEWINDOW,
+            DESKTOP_ALL_ACCESS,
             None,
         ) else {
             let _ = CloseDesktop(default_desk);
@@ -632,7 +714,7 @@ fn switch_desktop_cursor_refresh() -> bool {
         };
         let switched = SwitchDesktop(temp_desk).is_ok();
         if switched {
-            std::thread::sleep(Duration::from_millis(15));
+            std::thread::sleep(Duration::from_millis(20));
             let _ = SwitchDesktop(default_desk);
         }
         let _ = CloseDesktop(temp_desk);
@@ -696,11 +778,12 @@ fn schedule_cursor_refresh(after_os_lock: bool) {
     }
     std::thread::spawn(move || {
         if after_os_lock {
-            // Wait for Windows 11's WTSDisconnectSession console reconnect
-            // blackout (~1-1.5s) to finish before triggering the 15ms desktop
-            // switch refresh.
-            std::thread::sleep(Duration::from_millis(1_600));
-            unvanish_cursor_on_desktop(true);
+            // Wait until Windows actually switches back from Winlogon to the
+            // Default desktop, then pause briefly for DWM reconnect to finish.
+            if wait_for_default_desktop(Duration::from_secs(5)) {
+                std::thread::sleep(Duration::from_millis(450));
+                unvanish_cursor_on_desktop(true);
+            }
         } else {
             std::thread::sleep(Duration::from_millis(150));
             unvanish_cursor_on_desktop(false);
@@ -1588,21 +1671,27 @@ unsafe extern "system" fn wndproc(
         }
         WM_TRAY => {
             let event = (lparam.0 as u32) & 0xffff;
-            if event == WM_LBUTTONUP || event == WM_RBUTTONUP {
+            if event == WM_LBUTTONUP {
+                show_main_window();
+            } else if event == WM_RBUTTONUP {
                 show_menu(hwnd);
             }
             LRESULT(0)
         }
+        WM_SHOW_MAIN => {
+            show_main_window();
+            LRESULT(0)
+        }
         windows::Win32::UI::WindowsAndMessaging::WM_WTSSESSION_CHANGE => {
-            const WTS_CONSOLE_CONNECT: usize = 0x1;
             const WTS_SESSION_UNLOCK: usize = 0x8;
-            if matches!(wparam.0, WTS_CONSOLE_CONNECT | WTS_SESSION_UNLOCK) {
+            if wparam.0 == WTS_SESSION_UNLOCK {
                 schedule_cursor_refresh(true);
             }
             LRESULT(0)
         }
         WM_COMMAND => {
             match wparam.0 & 0xffff {
+                CMD_OPEN => show_main_window(),
                 CMD_LOCK => enqueue_lock(LockSource::Tray),
                 CMD_HARD_LOCK => enqueue_hard_lock(),
                 CMD_QUIT => {
@@ -1651,6 +1740,8 @@ fn show_menu(hwnd: HWND) {
         if !notice_text().is_empty() {
             let _ = AppendMenuW(menu, MF_STRING | MF_GRAYED, 3, PCWSTR(notice.as_ptr()));
         }
+        let open_label = wide(&format!("Open {}", softlock_core::PRODUCT_DISPLAY_NAME));
+        let _ = AppendMenuW(menu, MF_STRING, CMD_OPEN, PCWSTR(open_label.as_ptr()));
         let _ = AppendMenuW(menu, MF_STRING, CMD_LOCK, PCWSTR(lock_now.as_ptr()));
         let _ = AppendMenuW(
             menu,
