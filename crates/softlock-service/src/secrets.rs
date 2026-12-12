@@ -49,17 +49,82 @@ impl PinStore {
     }
 
     pub fn remove(&self) -> io::Result<()> {
+        let reveal_path = self.reveal_path();
         #[cfg(windows)]
         {
+            let _ = remove_pin(&reveal_path);
             remove_pin(&self.path)
         }
         #[cfg(not(windows))]
         {
+            let _ = fs::remove_file(&reveal_path);
             match fs::remove_file(&self.path) {
                 Ok(()) => Ok(()),
                 Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
                 Err(error) => Err(error),
             }
+        }
+    }
+
+    fn reveal_path(&self) -> PathBuf {
+        self.path.with_file_name("pin.dpapi")
+    }
+
+    /// Saves a DPAPI-encrypted copy of the PIN in the verified LocalSystem
+    /// directory so the owner can later view it after Windows Hello verification.
+    pub fn save_reveal_pin(&self, pin: &[u8]) -> io::Result<()> {
+        #[cfg(windows)]
+        {
+            if !running_as_system() {
+                return Ok(());
+            }
+            let Some(parent) = self.path.parent() else {
+                return Err(io::Error::other("pin path has no directory"));
+            };
+            verify_service_directory(parent)?;
+            let protected = dpapi_protect(pin)?;
+            let reveal_path = self.reveal_path();
+            let tmp = parent.join("pin.dpapi.tmp");
+            fs::write(&tmp, &protected)?;
+            if let Err(err) = fs::rename(&tmp, &reveal_path) {
+                let _ = fs::remove_file(&tmp);
+                return Err(err);
+            }
+            Ok(())
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = pin;
+            Ok(())
+        }
+    }
+
+    /// Loads and decrypts the DPAPI-protected copy of the PIN.
+    pub fn load_reveal_pin(&self) -> io::Result<Option<String>> {
+        #[cfg(windows)]
+        {
+            if !running_as_system() {
+                return Ok(None);
+            }
+            let Some(parent) = self.path.parent() else {
+                return Err(io::Error::other("pin path has no directory"));
+            };
+            verify_service_directory(parent)?;
+            let reveal_path = self.reveal_path();
+            let encrypted = match fs::read(&reveal_path) {
+                Ok(bytes) => bytes,
+                Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
+                Err(err) => return Err(err),
+            };
+            let mut plain = dpapi_unprotect(&encrypted)?;
+            let text = String::from_utf8(plain.clone())
+                .map_err(|_| io::Error::other("stored pin is not valid utf-8"))?;
+            zeroize::Zeroize::zeroize(&mut plain);
+            Ok(Some(text))
+        }
+        #[cfg(not(windows))]
+        {
+            Ok(None)
         }
     }
 
@@ -120,6 +185,71 @@ impl PinStore {
             }
         }
     }
+}
+
+#[cfg(windows)]
+fn dpapi_protect(plain: &[u8]) -> io::Result<Vec<u8>> {
+    use windows::Win32::Foundation::{HLOCAL, LocalFree};
+    use windows::Win32::Security::Cryptography::{
+        CRYPT_INTEGER_BLOB, CRYPTPROTECT_LOCAL_MACHINE, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData,
+    };
+
+    let input = CRYPT_INTEGER_BLOB {
+        cbData: u32::try_from(plain.len()).map_err(|_| io::Error::other("pin too large"))?,
+        pbData: plain.as_ptr().cast_mut(),
+    };
+    let mut output = CRYPT_INTEGER_BLOB::default();
+    unsafe {
+        CryptProtectData(
+            &input,
+            windows::core::PCWSTR::null(),
+            None,
+            None,
+            None,
+            CRYPTPROTECT_LOCAL_MACHINE | CRYPTPROTECT_UI_FORBIDDEN,
+            &mut output,
+        )
+    }
+    .map_err(|e| io::Error::other(format!("CryptProtectData failed: {e}")))?;
+    let bytes =
+        unsafe { std::slice::from_raw_parts(output.pbData, output.cbData as usize) }.to_vec();
+    unsafe {
+        let _ = LocalFree(Some(HLOCAL(output.pbData.cast())));
+    }
+    Ok(bytes)
+}
+
+#[cfg(windows)]
+fn dpapi_unprotect(cipher: &[u8]) -> io::Result<Vec<u8>> {
+    use windows::Win32::Foundation::{HLOCAL, LocalFree};
+    use windows::Win32::Security::Cryptography::{
+        CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptUnprotectData,
+    };
+
+    let input = CRYPT_INTEGER_BLOB {
+        cbData: u32::try_from(cipher.len()).map_err(|_| io::Error::other("cipher too large"))?,
+        pbData: cipher.as_ptr().cast_mut(),
+    };
+    let mut output = CRYPT_INTEGER_BLOB::default();
+    unsafe {
+        CryptUnprotectData(
+            &input,
+            None,
+            None,
+            None,
+            None,
+            CRYPTPROTECT_UI_FORBIDDEN,
+            &mut output,
+        )
+    }
+    .map_err(|e| io::Error::other(format!("CryptUnprotectData failed: {e}")))?;
+    let slice = unsafe { std::slice::from_raw_parts_mut(output.pbData, output.cbData as usize) };
+    let bytes = slice.to_vec();
+    slice.fill(0);
+    unsafe {
+        let _ = LocalFree(Some(HLOCAL(output.pbData.cast())));
+    }
+    Ok(bytes)
 }
 
 #[cfg(not(windows))]

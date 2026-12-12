@@ -7,7 +7,10 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::name::PRODUCT_DISPLAY_NAME;
-use crate::platform::{DisplayMode, LockScreenLook};
+use crate::platform::{
+    DEFAULT_LOCK_BG_COLOR, DEFAULT_LOCK_TEXT_COLOR, DEFAULT_LOCK_TEXT_OPACITY, DisplayMode,
+    LockScreenLook,
+};
 
 /// Largest config document accepted from disk or from `PutConfig`.
 pub const MAX_CONFIG_BYTES: usize = 64 * 1024;
@@ -186,8 +189,14 @@ pub struct LockSection {
     pub hotkey: String,
     pub message: String,
     pub show_clock: bool,
+    pub clock_24h: bool,
+    pub show_date: bool,
+    pub show_unlock_hint: bool,
     pub display: ScreenDisplay,
     pub dim_percent: u8,
+    pub background_color: String,
+    pub text_color: String,
+    pub text_opacity: u8,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -354,8 +363,14 @@ impl Default for LockSection {
             hotkey: DEFAULT_HOTKEY.to_string(),
             message: String::new(),
             show_clock: true,
+            clock_24h: true,
+            show_date: true,
+            show_unlock_hint: true,
             display: ScreenDisplay::Opaque,
             dim_percent: 50,
+            background_color: DEFAULT_LOCK_BG_COLOR.to_string(),
+            text_color: DEFAULT_LOCK_TEXT_COLOR.to_string(),
+            text_opacity: DEFAULT_LOCK_TEXT_OPACITY,
         }
     }
 }
@@ -440,6 +455,12 @@ impl UserConfig {
             display,
             message,
             show_clock: self.lock.show_clock,
+            clock_24h: self.lock.clock_24h,
+            show_date: self.lock.show_date,
+            show_unlock_hint: self.lock.show_unlock_hint,
+            background_color: self.lock.background_color.clone(),
+            text_color: self.lock.text_color.clone(),
+            text_opacity: self.lock.text_opacity.clamp(30, 100),
         }
     }
 
@@ -530,6 +551,15 @@ impl UserConfig {
         {
             errors.push("lock.dim_percent: out of range".to_string());
         }
+        if !is_valid_hex_color(&self.lock.background_color) {
+            errors.push("lock.background_color: expected #RRGGBB".to_string());
+        }
+        if !is_valid_hex_color(&self.lock.text_color) {
+            errors.push("lock.text_color: expected #RRGGBB".to_string());
+        }
+        if !(30..=100).contains(&self.lock.text_opacity) {
+            errors.push("lock.text_opacity: out of range".to_string());
+        }
         if !(5..=50).contains(&self.keep_awake.battery_floor_percent) {
             errors.push("keep_awake.battery_floor_percent: out of range".to_string());
         }
@@ -565,6 +595,11 @@ impl UserConfig {
         }
         errors
     }
+}
+
+fn is_valid_hex_color(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    bytes.len() == 7 && bytes[0] == b'#' && bytes[1..].iter().all(|b| b.is_ascii_hexdigit())
 }
 
 pub fn hotkey_in_document(document: &str) -> Option<HotkeyChord> {

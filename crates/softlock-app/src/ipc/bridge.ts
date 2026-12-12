@@ -25,8 +25,14 @@ export interface UserSettings {
     hotkey: string;
     message: string;
     show_clock: boolean;
+    clock_24h: boolean;
+    show_date: boolean;
+    show_unlock_hint: boolean;
     display: ScreenDisplayMode;
     dim_percent: number;
+    background_color: string;
+    text_color: string;
+    text_opacity: number;
   };
   unlock: {
     methods: string[];
@@ -156,6 +162,9 @@ export interface IpcBridge {
   lock(source: LockSourceName): Promise<OwnerView>;
   hardLock(): Promise<OwnerView>;
   setPin(pin: string): Promise<OwnerView>;
+  revealPin(): Promise<{ pin: string | null; error: string | null }>;
+  getAutostart(): Promise<boolean>;
+  setAutostart(enabled: boolean): Promise<{ enabled: boolean; error: string | null }>;
   subscribe(onChange: (view: OwnerView) => void): () => void;
   quit(): OwnerView;
   current(): OwnerView;
@@ -200,8 +209,14 @@ export function defaultSettings(): UserSettings {
       hotkey: "Ctrl+Alt+Shift+L",
       message: "",
       show_clock: true,
+      clock_24h: true,
+      show_date: true,
+      show_unlock_hint: true,
       display: "opaque",
       dim_percent: 50,
+      background_color: "#0F1726",
+      text_color: "#FFFFFF",
+      text_opacity: 100,
     },
     unlock: {
       methods: ["windows_hello"],
@@ -581,6 +596,9 @@ class FakeBridge implements IpcBridge {
     return this.view;
   }
 
+  private savedFakePin: string | null = null;
+  private fakeAutostart = true;
+
   async setPin(pin: string): Promise<OwnerView> {
     if ([...pin].length < MIN_PIN_LEN) {
       this.view = { ...this.view, fieldError: "too-short" };
@@ -597,6 +615,7 @@ class FakeBridge implements IpcBridge {
       this.emit();
       return this.view;
     }
+    this.savedFakePin = pin;
     this.view = {
       ...this.view,
       fieldError: null,
@@ -605,6 +624,28 @@ class FakeBridge implements IpcBridge {
     };
     this.emit();
     return this.view;
+  }
+
+  async revealPin(): Promise<{ pin: string | null; error: string | null }> {
+    if (this.view.locked) {
+      return { pin: null, error: "Unlock the computer before viewing the PIN." };
+    }
+    if (!this.savedFakePin) {
+      return {
+        pin: null,
+        error: "No viewable PIN is saved yet. Set a new PIN to enable viewing it.",
+      };
+    }
+    return { pin: this.savedFakePin, error: null };
+  }
+
+  async getAutostart(): Promise<boolean> {
+    return this.fakeAutostart;
+  }
+
+  async setAutostart(enabled: boolean): Promise<{ enabled: boolean; error: string | null }> {
+    this.fakeAutostart = enabled;
+    return { enabled, error: null };
   }
 
   async saveSettings(settings: UserSettings): Promise<OwnerView> {
@@ -1053,6 +1094,12 @@ class TauriBridge implements IpcBridge {
           display: look.display,
           dim_percent: look.dim_percent,
           show_clock: look.show_clock,
+          clock_24h: look.clock_24h,
+          show_date: look.show_date,
+          show_unlock_hint: look.show_unlock_hint,
+          background_color: look.background_color,
+          text_color: look.text_color,
+          text_opacity: look.text_opacity,
           message: look.message,
         },
       });
@@ -1165,6 +1212,41 @@ class TauriBridge implements IpcBridge {
     this.view = { ...this.view, failClosedAcknowledged: true, lockError: null };
     this.emit();
     return this.view;
+  }
+
+  async revealPin(): Promise<{ pin: string | null; error: string | null }> {
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      const pin = await invoke<string>("reveal_pin");
+      return { pin, error: null };
+    } catch (err) {
+      return {
+        pin: null,
+        error: typeof err === "string" ? err : "Could not retrieve the saved PIN.",
+      };
+    }
+  }
+
+  async getAutostart(): Promise<boolean> {
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      return await invoke<boolean>("get_autostart");
+    } catch {
+      return false;
+    }
+  }
+
+  async setAutostart(enabled: boolean): Promise<{ enabled: boolean; error: string | null }> {
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      const actual = await invoke<boolean>("set_autostart", { enabled });
+      return { enabled: actual, error: null };
+    } catch (err) {
+      return {
+        enabled: !enabled,
+        error: typeof err === "string" ? err : "Could not update startup setting.",
+      };
+    }
   }
 
   async exportDiagnostics(): Promise<OwnerView> {

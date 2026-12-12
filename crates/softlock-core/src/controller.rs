@@ -1140,6 +1140,7 @@ impl<P: Platform> LockController<P> {
             RequestKind::ConfirmSensitiveChange { .. }
             | RequestKind::SetPin { .. }
             | RequestKind::ClearPin
+            | RequestKind::RevealPin
             | RequestKind::CheckUpdate
             | RequestKind::InstallUpdate { .. } => {
                 self.reject(name);
@@ -1192,6 +1193,7 @@ fn request_name(kind: &RequestKind) -> &'static str {
         RequestKind::ConfirmSensitiveChange { .. } => "ConfirmSensitiveChange",
         RequestKind::SetPin { .. } => "SetPin",
         RequestKind::ClearPin => "ClearPin",
+        RequestKind::RevealPin => "RevealPin",
         RequestKind::Subscribe => "Subscribe",
         RequestKind::ListRunningApps => "ListRunningApps",
         RequestKind::AcknowledgeFailClosed => "AcknowledgeFailClosed",

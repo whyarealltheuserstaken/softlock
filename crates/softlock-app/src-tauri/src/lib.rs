@@ -54,7 +54,35 @@ struct PreviewRequest {
     display: String,
     dim_percent: u8,
     show_clock: bool,
+    #[serde(default = "default_preview_true")]
+    clock_24h: bool,
+    #[serde(default = "default_preview_true")]
+    show_date: bool,
+    #[serde(default = "default_preview_true")]
+    show_unlock_hint: bool,
+    #[serde(default = "default_preview_bg")]
+    background_color: String,
+    #[serde(default = "default_preview_text")]
+    text_color: String,
+    #[serde(default = "default_preview_opacity")]
+    text_opacity: u8,
     message: String,
+}
+
+fn default_preview_true() -> bool {
+    true
+}
+
+fn default_preview_bg() -> String {
+    softlock_core::DEFAULT_LOCK_BG_COLOR.to_string()
+}
+
+fn default_preview_text() -> String {
+    softlock_core::DEFAULT_LOCK_TEXT_COLOR.to_string()
+}
+
+fn default_preview_opacity() -> u8 {
+    softlock_core::DEFAULT_LOCK_TEXT_OPACITY
 }
 
 #[derive(Clone, serde::Serialize)]
@@ -436,6 +464,12 @@ fn open_preview(request: PreviewRequest) -> PreviewOutcome {
             Some(request.message)
         },
         show_clock: request.show_clock,
+        clock_24h: request.clock_24h,
+        show_date: request.show_date,
+        show_unlock_hint: request.show_unlock_hint,
+        background_color: request.background_color,
+        text_color: request.text_color,
+        text_opacity: request.text_opacity.clamp(30, 100),
     };
     #[cfg(windows)]
     {
@@ -467,6 +501,48 @@ fn export_diagnostics() -> Result<String, String> {
     let path = std::env::temp_dir().join("softlock-diagnostics.zip");
     std::fs::write(&path, zip).map_err(|err| err.to_string())?;
     Ok(path.display().to_string())
+}
+
+#[tauri::command]
+async fn get_autostart() -> bool {
+    #[cfg(windows)]
+    {
+        tauri::async_runtime::spawn_blocking(owner::autostart_enabled)
+            .await
+            .unwrap_or(false)
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+#[tauri::command]
+async fn set_autostart(enabled: bool) -> Result<bool, String> {
+    #[cfg(windows)]
+    {
+        tauri::async_runtime::spawn_blocking(move || owner::set_autostart_enabled(enabled))
+            .await
+            .map_err(|_| "Failed to update startup setting".to_string())?
+    }
+    #[cfg(not(windows))]
+    {
+        Ok(enabled)
+    }
+}
+
+#[tauri::command]
+async fn reveal_pin() -> Result<String, String> {
+    #[cfg(windows)]
+    {
+        tauri::async_runtime::spawn_blocking(owner::reveal_pin)
+            .await
+            .map_err(|_| "Failed to verify Windows Hello".to_string())?
+    }
+    #[cfg(not(windows))]
+    {
+        Err("Viewing the saved PIN requires Windows Hello on Windows.".to_string())
+    }
 }
 
 #[tauri::command]
@@ -502,6 +578,8 @@ pub fn run() {
             window.set_title(softlock_core::PRODUCT_DISPLAY_NAME)?;
             if start_in_tray {
                 let _ = window.hide();
+            } else {
+                let _ = window.show();
             }
             #[cfg(windows)]
             {
@@ -538,6 +616,9 @@ pub fn run() {
             save_settings,
             open_preview,
             export_diagnostics,
+            get_autostart,
+            set_autostart,
+            reveal_pin,
             quit_app
         ])
         .run(tauri::generate_context!())

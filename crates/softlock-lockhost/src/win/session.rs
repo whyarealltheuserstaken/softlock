@@ -439,6 +439,7 @@ pub(crate) struct Shared {
     #[cfg(feature = "simulated-physical")]
     pub test_cred_hwnd: AtomicIsize,
     pub windows: Mutex<Vec<isize>>,
+    pub hud_windows: Mutex<Vec<isize>>,
     pub hook: Mutex<Option<JoinHandle<()>>>,
     pub liveness: Mutex<Option<JoinHandle<()>>>,
     pub authority: Mutex<Box<dyn PinAuthority>>,
@@ -522,6 +523,7 @@ impl Shared {
             #[cfg(feature = "simulated-physical")]
             test_cred_hwnd: AtomicIsize::new(0),
             windows: Mutex::new(Vec::new()),
+            hud_windows: Mutex::new(Vec::new()),
             hook: Mutex::new(None),
             liveness: Mutex::new(None),
             authority: Mutex::new(authority),
@@ -1906,6 +1908,7 @@ fn apply_arm_look(message: Option<String>, look: Option<LockScreenLook>) {
                 display: DisplayMode::Opaque,
                 message,
                 show_clock: true,
+                ..LockScreenLook::default()
             });
         }
     }
@@ -1920,6 +1923,12 @@ where
     let mut display_name = String::from("opaque");
     let mut dim_percent: u8 = 50;
     let mut show_clock = true;
+    let mut clock_24h = true;
+    let mut show_date = true;
+    let mut show_unlock_hint = true;
+    let mut background_color = softlock_core::DEFAULT_LOCK_BG_COLOR.to_string();
+    let mut text_color = softlock_core::DEFAULT_LOCK_TEXT_COLOR.to_string();
+    let mut text_opacity = softlock_core::DEFAULT_LOCK_TEXT_OPACITY;
     let mut message: Option<String> = None;
     let mut timeout_ms: Option<u64> = None;
 
@@ -1942,6 +1951,38 @@ where
             "--show-clock" => {
                 if let Some(val) = iter.next() {
                     show_clock = !matches!(val.as_ref(), "false" | "0" | "off");
+                }
+            }
+            "--clock-24h" => {
+                if let Some(val) = iter.next() {
+                    clock_24h = !matches!(val.as_ref(), "false" | "0" | "off");
+                }
+            }
+            "--show-date" => {
+                if let Some(val) = iter.next() {
+                    show_date = !matches!(val.as_ref(), "false" | "0" | "off");
+                }
+            }
+            "--show-unlock-hint" => {
+                if let Some(val) = iter.next() {
+                    show_unlock_hint = !matches!(val.as_ref(), "false" | "0" | "off");
+                }
+            }
+            "--bg-color" => {
+                if let Some(val) = iter.next() {
+                    background_color = val.as_ref().to_string();
+                }
+            }
+            "--text-color" => {
+                if let Some(val) = iter.next() {
+                    text_color = val.as_ref().to_string();
+                }
+            }
+            "--text-opacity" => {
+                if let Some(val) = iter.next()
+                    && let Ok(parsed) = val.as_ref().parse::<u8>()
+                {
+                    text_opacity = parsed.clamp(30, 100);
                 }
             }
             "--message" => {
@@ -1980,6 +2021,12 @@ where
             display,
             message,
             show_clock,
+            clock_24h,
+            show_date,
+            show_unlock_hint,
+            background_color,
+            text_color,
+            text_opacity,
         },
         timeout_ms,
     ))

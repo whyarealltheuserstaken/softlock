@@ -8,10 +8,10 @@ use softlock_core::{DisplayMode, LockScreenLook, PRODUCT_DISPLAY_NAME};
 use windows::Win32::Foundation::HINSTANCE;
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, CreateSolidBrush, DT_CENTER, DT_NOPREFIX, DT_WORDBREAK, DeleteObject, DrawTextW,
-    EndPaint, EnumDisplayMonitors, FillRect, GetStockObject, HBRUSH, HDC, HGDIOBJ, HMONITOR,
-    InvalidateRect, NULL_BRUSH, PAINTSTRUCT, SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
-    UpdateWindow,
+    BeginPaint, CreateFontW, CreateSolidBrush, DT_CENTER, DT_NOPREFIX, DT_WORDBREAK, DeleteObject,
+    DrawTextW, EndPaint, EnumDisplayMonitors, FillRect, GetStockObject, HBRUSH, HDC, HFONT,
+    HGDIOBJ, HMONITOR, InvalidateRect, NULL_BRUSH, PAINTSTRUCT, SelectObject, SetBkMode,
+    SetTextColor, TRANSPARENT, UpdateWindow,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::SystemInformation::GetLocalTime;
@@ -29,9 +29,12 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{BOOL, PCWSTR, w};
 
-use super::session::{OVERLAY_MARKER, Shared};
+#[cfg(feature = "simulated-physical")]
+use super::session::OVERLAY_MARKER;
+use super::session::Shared;
 
 const CLASS_NAME: PCWSTR = w!("softlock_overlay");
+const HUD_CLASS_NAME: PCWSTR = w!("softlock_overlay_hud");
 const PREVIEW_CLASS_NAME: PCWSTR = w!("softlock_preview");
 const PREVIEW_TIMER_ID: usize = 1;
 
@@ -39,16 +42,79 @@ static LOCK_LOOK: std::sync::Mutex<LockScreenLook> = std::sync::Mutex::new(LockS
     display: DisplayMode::Opaque,
     message: None,
     show_clock: true,
+    clock_24h: true,
+    show_date: true,
+    show_unlock_hint: true,
+    background_color: String::new(),
+    text_color: String::new(),
+    text_opacity: 100,
 });
 
 static PREVIEW_LOOK: std::sync::Mutex<LockScreenLook> = std::sync::Mutex::new(LockScreenLook {
     display: DisplayMode::Opaque,
     message: None,
     show_clock: true,
+    clock_24h: true,
+    show_date: true,
+    show_unlock_hint: true,
+    background_color: String::new(),
+    text_color: String::new(),
+    text_opacity: 100,
 });
 
 pub fn dimmed_alpha(percent: u8) -> u8 {
     ((u16::from(percent.clamp(10, 90)) * 255 + 50) / 100) as u8
+}
+
+fn text_alpha(percent: u8) -> u8 {
+    ((u16::from(percent.clamp(30, 100)) * 255 + 50) / 100) as u8
+}
+
+fn parse_hex_color(value: &str) -> Option<(u8, u8, u8)> {
+    let hex = value.strip_prefix('#')?;
+    if hex.len() != 6 {
+        return None;
+    }
+    let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
+    let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
+    let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
+    Some((r, g, b))
+}
+
+fn rgb_to_colorref(r: u8, g: u8, b: u8) -> COLORREF {
+    COLORREF(u32::from(b) << 16 | u32::from(g) << 8 | u32::from(r))
+}
+
+fn backdrop_color(look: &LockScreenLook) -> COLORREF {
+    #[cfg(feature = "simulated-physical")]
+    {
+        let _ = look;
+        marker_color()
+    }
+    #[cfg(not(feature = "simulated-physical"))]
+    {
+        let (r, g, b) = parse_hex_color(&look.background_color).unwrap_or((15, 23, 38));
+        rgb_to_colorref(r, g, b)
+    }
+}
+
+fn text_color_ref(look: &LockScreenLook) -> COLORREF {
+    let (r, g, b) = parse_hex_color(&look.text_color).unwrap_or((255, 255, 255));
+    rgb_to_colorref(r, g, b)
+}
+
+/// Chooses a colorkey close to `backdrop_color` (1 LSB away) that never matches
+/// `text_color`, so antialiased GDI text blends smoothly without haloing while
+/// keeping the HUD background completely transparent.
+fn hud_colorkey(look: &LockScreenLook) -> COLORREF {
+    let bg = backdrop_color(look).0;
+    let fg = text_color_ref(look).0;
+    let candidate = bg ^ 0x0001_0101;
+    if candidate == fg {
+        COLORREF(bg ^ 0x0002_0202)
+    } else {
+        COLORREF(candidate)
+    }
 }
 
 fn sanitize_look(mut look: LockScreenLook) -> LockScreenLook {
@@ -62,6 +128,13 @@ fn sanitize_look(mut look: LockScreenLook) -> LockScreenLook {
             && message.chars().count() <= 200
             && !message.chars().any(|c| c.is_control())
     });
+    if parse_hex_color(&look.background_color).is_none() {
+        look.background_color = softlock_core::DEFAULT_LOCK_BG_COLOR.to_string();
+    }
+    if parse_hex_color(&look.text_color).is_none() {
+        look.text_color = softlock_core::DEFAULT_LOCK_TEXT_COLOR.to_string();
+    }
+    look.text_opacity = look.text_opacity.clamp(30, 100);
     look
 }
 
@@ -99,23 +172,27 @@ fn capture_exclusion_disabled_for_test() -> bool {
 /// destroyed, so no moment has the desktop uncovered. If the new set cannot
 /// be built, the old windows stay up and the caller reports the guard down.
 pub(crate) fn create(shared: &Shared) -> Result<(), ()> {
-    let created = build_windows()?;
-    let old = install(shared, created);
+    let (created, hud_created) = build_windows()?;
+    let (old, old_hud) = install(shared, created, hud_created);
+    destroy_handles(&old_hud);
     destroy_handles(&old);
     Ok(())
 }
 
-fn build_windows() -> Result<Vec<isize>, ()> {
+fn build_windows() -> Result<(Vec<isize>, Vec<isize>), ()> {
     register_class()?;
+    register_hud_class()?;
     let monitors = monitor_rects();
     if monitors.is_empty() {
         return Err(());
     }
     let mut created = Vec::with_capacity(monitors.len());
+    let mut hud_created = Vec::with_capacity(monitors.len());
     for rect in monitors {
         let hwnd = match create_one(rect) {
             Ok(hwnd) => hwnd,
             Err(()) => {
+                destroy_handles(&hud_created);
                 destroy_handles(&created);
                 return Err(());
             }
@@ -123,6 +200,7 @@ fn build_windows() -> Result<Vec<isize>, ()> {
         if !capture_exclusion_disabled_for_test()
             && unsafe { SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE) }.is_err()
         {
+            destroy_handles(&hud_created);
             destroy_handles(&created);
             unsafe {
                 let _ = DestroyWindow(hwnd);
@@ -130,12 +208,27 @@ fn build_windows() -> Result<Vec<isize>, ()> {
             return Err(());
         }
         created.push(hwnd.0 as isize);
+        if !capture_exclusion_disabled_for_test()
+            && let Ok(hud) = create_one_hud(rect)
+        {
+            if unsafe { SetWindowDisplayAffinity(hud, WDA_EXCLUDEFROMCAPTURE) }.is_ok() {
+                hud_created.push(hud.0 as isize);
+            } else {
+                unsafe {
+                    let _ = DestroyWindow(hud);
+                }
+            }
+        }
     }
-    Ok(created)
+    Ok((created, hud_created))
 }
 
 /// Publishes `created` as the overlay and returns the windows it replaced.
-fn install(shared: &Shared, created: Vec<isize>) -> Vec<isize> {
+fn install(
+    shared: &Shared,
+    created: Vec<isize>,
+    hud_created: Vec<isize>,
+) -> (Vec<isize>, Vec<isize>) {
     let count = created.len() as u32;
     let old = std::mem::replace(
         &mut *shared
@@ -143,6 +236,13 @@ fn install(shared: &Shared, created: Vec<isize>) -> Vec<isize> {
             .lock()
             .unwrap_or_else(|poison| poison.into_inner()),
         created,
+    );
+    let old_hud = std::mem::replace(
+        &mut *shared
+            .hud_windows
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()),
+        hud_created,
     );
     shared
         .monitors
@@ -153,10 +253,17 @@ fn install(shared: &Shared, created: Vec<isize>) -> Vec<isize> {
     shared
         .topmost
         .store(true, std::sync::atomic::Ordering::Release);
-    old
+    (old, old_hud)
 }
 
 pub(crate) fn destroy(shared: &Shared) {
+    let hud_handles = std::mem::take(
+        &mut *shared
+            .hud_windows
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()),
+    );
+    destroy_handles(&hud_handles);
     let handles = std::mem::take(
         &mut *shared
             .windows
@@ -184,6 +291,16 @@ pub(crate) fn invalidate(shared: &Shared) {
     for hwnd in windows.iter().copied() {
         unsafe {
             let _ = SetWindowTextW(hwnd_from(hwnd), PCWSTR(title.as_ptr()));
+            let _ = InvalidateRect(Some(hwnd_from(hwnd)), None, true);
+        }
+    }
+    drop(windows);
+    let hud_windows = shared
+        .hud_windows
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
+    for hwnd in hud_windows.iter().copied() {
+        unsafe {
             let _ = InvalidateRect(Some(hwnd_from(hwnd)), None, true);
         }
     }
@@ -245,7 +362,7 @@ fn create_one(rect: RECT) -> Result<HWND, ()> {
     };
     let look = current_look();
     unsafe {
-        apply_display_mode(hwnd, look.display);
+        apply_display_mode(hwnd, &look);
         let _ = SetWindowPos(
             hwnd,
             Some(HWND_TOPMOST),
@@ -262,9 +379,58 @@ fn create_one(rect: RECT) -> Result<HWND, ()> {
     Ok(hwnd)
 }
 
-unsafe fn apply_display_mode(hwnd: HWND, display: DisplayMode) {
+fn create_one_hud(rect: RECT) -> Result<HWND, ()> {
+    let width = rect.right - rect.left;
+    let height = rect.bottom - rect.top;
+    if width <= 0 || height <= 0 {
+        return Err(());
+    }
+    let mut title = utf16(PRODUCT_DISPLAY_NAME);
+    title.push(0);
+    let hwnd = unsafe {
+        CreateWindowExW(
+            WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+            HUD_CLASS_NAME,
+            PCWSTR(title.as_ptr()),
+            WS_POPUP | WS_VISIBLE,
+            rect.left,
+            rect.top,
+            width,
+            height,
+            None,
+            None,
+            Some(instance()),
+            None,
+        )
+        .map_err(|_| ())?
+    };
+    let look = current_look();
     unsafe {
-        match display {
+        let _ = SetLayeredWindowAttributes(
+            hwnd,
+            hud_colorkey(&look),
+            text_alpha(look.text_opacity),
+            LWA_COLORKEY | LWA_ALPHA,
+        );
+        let _ = SetWindowPos(
+            hwnd,
+            Some(HWND_TOPMOST),
+            rect.left,
+            rect.top,
+            width,
+            height,
+            SWP_NOACTIVATE | SWP_SHOWWINDOW,
+        );
+        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        let _ = InvalidateRect(Some(hwnd), None, true);
+        let _ = UpdateWindow(hwnd);
+    }
+    Ok(hwnd)
+}
+
+unsafe fn apply_display_mode(hwnd: HWND, look: &LockScreenLook) {
+    unsafe {
+        match look.display {
             DisplayMode::Opaque => {
                 let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA);
             }
@@ -273,7 +439,7 @@ unsafe fn apply_display_mode(hwnd: HWND, display: DisplayMode) {
                     SetLayeredWindowAttributes(hwnd, COLORREF(0), dimmed_alpha(percent), LWA_ALPHA);
             }
             DisplayMode::Transparent => {
-                let _ = SetLayeredWindowAttributes(hwnd, marker_color(), 255, LWA_COLORKEY);
+                let _ = SetLayeredWindowAttributes(hwnd, backdrop_color(look), 255, LWA_COLORKEY);
             }
         }
     }
@@ -324,6 +490,23 @@ fn register_class() -> Result<(), ()> {
     })
 }
 
+fn register_hud_class() -> Result<(), ()> {
+    static CLASS: OnceLock<Result<(), ()>> = OnceLock::new();
+    *CLASS.get_or_init(|| {
+        let class = WNDCLASSEXW {
+            cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+            lpfnWndProc: Some(hud_wnd_proc),
+            hInstance: instance(),
+            hCursor: unsafe { LoadCursorW(None, IDC_ARROW) }.unwrap_or_default(),
+            hbrBackground: HBRUSH(unsafe { GetStockObject(NULL_BRUSH) }.0),
+            lpszClassName: HUD_CLASS_NAME,
+            ..WNDCLASSEXW::default()
+        };
+        let atom = unsafe { RegisterClassExW(&class) };
+        if atom == 0 { Err(()) } else { Ok(()) }
+    })
+}
+
 fn instance() -> HINSTANCE {
     let module = unsafe { GetModuleHandleW(PCWSTR::null()) }.unwrap_or_default();
     HINSTANCE(module.0)
@@ -339,13 +522,15 @@ unsafe extern "system" fn wnd_proc(
         match message {
             WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
             WM_ERASEBKGND => {
-                fill(hwnd, HDC(wparam.0 as *mut _));
+                let look = current_look();
+                fill_color(hwnd, HDC(wparam.0 as *mut _), backdrop_color(&look));
                 LRESULT(1)
             }
             WM_PAINT => {
                 let mut paint = PAINTSTRUCT::default();
                 let dc = BeginPaint(hwnd, &mut paint);
-                paint_screen(hwnd, dc);
+                let look = current_look();
+                fill_color(hwnd, dc, backdrop_color(&look));
                 let _ = EndPaint(hwnd, &paint);
                 LRESULT(0)
             }
@@ -378,9 +563,51 @@ unsafe extern "system" fn wnd_proc(
     }
 }
 
-unsafe fn fill(hwnd: HWND, dc: HDC) {
+unsafe extern "system" fn hud_wnd_proc(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
     unsafe {
-        let brush = CreateSolidBrush(marker_color());
+        match message {
+            WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+            WM_ERASEBKGND => {
+                let look = current_look();
+                fill_color(hwnd, HDC(wparam.0 as *mut _), hud_colorkey(&look));
+                LRESULT(1)
+            }
+            WM_PAINT => {
+                let mut paint = PAINTSTRUCT::default();
+                let dc = BeginPaint(hwnd, &mut paint);
+                paint_hud(hwnd, dc);
+                let _ = EndPaint(hwnd, &paint);
+                LRESULT(0)
+            }
+            WM_WINDOWPOSCHANGED => {
+                let pos = &*(lparam.0 as *const WINDOWPOS);
+                if pos.hwndInsertAfter != HWND_TOPMOST {
+                    let _ = SetWindowPos(
+                        hwnd,
+                        Some(HWND_TOPMOST),
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                    );
+                }
+                LRESULT(0)
+            }
+            WM_DESTROY => LRESULT(0),
+            _ => DefWindowProcW(hwnd, message, wparam, lparam),
+        }
+    }
+}
+
+unsafe fn fill_color(hwnd: HWND, dc: HDC, color: COLORREF) {
+    unsafe {
+        let brush = CreateSolidBrush(color);
         if brush.0.is_null() {
             return;
         }
@@ -391,26 +618,139 @@ unsafe fn fill(hwnd: HWND, dc: HDC) {
     }
 }
 
-unsafe fn paint_screen(hwnd: HWND, dc: HDC) {
+unsafe fn create_ui_font(pixel_height: i32, weight: i32) -> HFONT {
+    use windows::Win32::Graphics::Gdi::{
+        FONT_CHARSET, FONT_CLIP_PRECISION, FONT_OUTPUT_PRECISION, FONT_QUALITY,
+    };
     unsafe {
-        fill(hwnd, dc);
-        let font = GetStockObject(windows::Win32::Graphics::Gdi::DEFAULT_GUI_FONT);
-        let previous = SelectObject(dc, font);
+        CreateFontW(
+            -pixel_height,
+            0,
+            0,
+            0,
+            weight,
+            0,
+            0,
+            0,
+            FONT_CHARSET(0),
+            FONT_OUTPUT_PRECISION(0),
+            FONT_CLIP_PRECISION(0),
+            FONT_QUALITY(4), // ANTIALIASED_QUALITY
+            0,
+            w!("Segoe UI"),
+        )
+    }
+}
+
+fn format_clock_str(clock_24h: bool) -> String {
+    let time = unsafe { GetLocalTime() };
+    if clock_24h {
+        format!("{:02}:{:02}", time.wHour, time.wMinute)
+    } else {
+        let (hour12, suffix) = match time.wHour {
+            0 => (12, "AM"),
+            1..=11 => (time.wHour, "AM"),
+            12 => (12, "PM"),
+            h => (h - 12, "PM"),
+        };
+        format!("{hour12}:{:02} {suffix}", time.wMinute)
+    }
+}
+
+fn format_date_str() -> String {
+    let time = unsafe { GetLocalTime() };
+    let weekday = match time.wDayOfWeek {
+        0 => "Sunday",
+        1 => "Monday",
+        2 => "Tuesday",
+        3 => "Wednesday",
+        4 => "Thursday",
+        5 => "Friday",
+        _ => "Saturday",
+    };
+    let month = match time.wMonth {
+        1 => "January",
+        2 => "February",
+        3 => "March",
+        4 => "April",
+        5 => "May",
+        6 => "June",
+        7 => "July",
+        8 => "August",
+        9 => "September",
+        10 => "October",
+        11 => "November",
+        _ => "December",
+    };
+    format!("{weekday}, {month} {}", time.wDay)
+}
+
+unsafe fn paint_hud(hwnd: HWND, dc: HDC) {
+    unsafe {
+        let look = current_look();
+        fill_color(hwnd, dc, hud_colorkey(&look));
         let _ = SetBkMode(dc, TRANSPARENT);
-        let _ = SetTextColor(dc, COLORREF(0x00FF_FFFF));
+        let _ = SetTextColor(dc, text_color_ref(&look));
         let mut rect = RECT::default();
         let _ = GetClientRect(hwnd, &mut rect);
         let height = rect.bottom - rect.top;
-        rect.top += height / 3;
-        let mut text = caption();
+        let mut cursor_y = height / 4;
+
+        if look.show_clock {
+            let clock_font = create_ui_font(76, 300);
+            let prev = SelectObject(dc, HGDIOBJ(clock_font.0));
+            let mut clock_rect = RECT {
+                left: rect.left,
+                top: cursor_y,
+                right: rect.right,
+                bottom: cursor_y + 92,
+            };
+            let mut clock_text = utf16(&format_clock_str(look.clock_24h));
+            let _ = DrawTextW(
+                dc,
+                &mut clock_text,
+                &mut clock_rect,
+                DT_CENTER | DT_NOPREFIX,
+            );
+            let _ = SelectObject(dc, prev);
+            let _ = DeleteObject(HGDIOBJ(clock_font.0));
+            cursor_y += 92;
+        }
+
+        if look.show_date {
+            let date_font = create_ui_font(22, 400);
+            let prev = SelectObject(dc, HGDIOBJ(date_font.0));
+            let mut date_rect = RECT {
+                left: rect.left,
+                top: cursor_y,
+                right: rect.right,
+                bottom: cursor_y + 36,
+            };
+            let mut date_text = utf16(&format_date_str());
+            let _ = DrawTextW(dc, &mut date_text, &mut date_rect, DT_CENTER | DT_NOPREFIX);
+            let _ = SelectObject(dc, prev);
+            let _ = DeleteObject(HGDIOBJ(date_font.0));
+            cursor_y += 44;
+        }
+
+        let body_font = create_ui_font(22, 400);
+        let prev = SelectObject(dc, HGDIOBJ(body_font.0));
+        let mut body_rect = RECT {
+            left: rect.left + 40,
+            top: cursor_y + 12,
+            right: rect.right - 40,
+            bottom: rect.bottom - 40,
+        };
+        let mut text = caption_body(&look);
         let _ = DrawTextW(
             dc,
             &mut text,
-            &mut rect,
+            &mut body_rect,
             DT_CENTER | DT_WORDBREAK | DT_NOPREFIX,
         );
         text.fill(0);
-        let _ = SelectObject(dc, previous);
+        let _ = SelectObject(dc, prev);
+        let _ = DeleteObject(HGDIOBJ(body_font.0));
     }
 }
 
@@ -419,7 +759,7 @@ unsafe fn paint_screen(hwnd: HWND, dc: HDC) {
 pub(crate) const OS_LOCK_NOTICE: &str =
     "Windows lock did not engage. Enter PIN. Ctrl+Alt+Del still reaches Windows.";
 
-fn caption() -> Vec<u16> {
+fn caption_body(look: &LockScreenLook) -> Vec<u16> {
     let shared = super::guard::session_ptr();
     let prompt = shared
         .map(|shared| {
@@ -438,20 +778,13 @@ fn caption() -> Vec<u16> {
                 .load(std::sync::atomic::Ordering::Acquire)
         })
         .unwrap_or(false);
-    let look = current_look();
-    let time = unsafe { GetLocalTime() };
-    let clock = if look.show_clock {
-        format!("\n{:02}:{:02}", time.wHour, time.wMinute)
-    } else {
-        String::new()
-    };
     let notice = if failed {
         format!("\n{OS_LOCK_NOTICE}")
     } else {
         String::new()
     };
-    let custom = match look.message {
-        Some(message) if !message.is_empty() => format!("\n{message}"),
+    let custom = match &look.message {
+        Some(message) if !message.is_empty() => format!("\n\n{message}"),
         _ => String::new(),
     };
     let text = if prompt {
@@ -511,7 +844,7 @@ fn caption() -> Vec<u16> {
                 (label, format!("{switch}{pin_unset_note}{feedback}"))
             })
             .unwrap_or_else(|| (format!("Enter {PRODUCT_DISPLAY_NAME} PIN"), String::new()));
-        format!("{PRODUCT_DISPLAY_NAME}{clock}\n{label}{switch}\n{dots}{notice}{custom}")
+        format!("{label}{switch}\n\n{dots}{notice}{custom}")
     } else {
         let pin_unset_idle = shared
             .map(|s| !s.offer_pin.load(std::sync::atomic::Ordering::Acquire))
@@ -523,7 +856,12 @@ fn caption() -> Vec<u16> {
         } else {
             String::new()
         };
-        format!("{PRODUCT_DISPLAY_NAME}{clock}\nPress any key to unlock{hint}{notice}{custom}")
+        let unlock_line = if look.show_unlock_hint {
+            format!("{PRODUCT_DISPLAY_NAME}\nPress any key to unlock")
+        } else {
+            PRODUCT_DISPLAY_NAME.to_string()
+        };
+        format!("{unlock_line}{hint}{notice}{custom}")
     };
     utf16(&text)
 }
@@ -569,7 +907,7 @@ pub fn run_preview(look: LockScreenLook, timeout_ms: Option<u64>) -> i32 {
         return 1;
     };
     unsafe {
-        apply_display_mode(hwnd, look.display);
+        apply_display_mode(hwnd, &look);
         let _ = ShowWindow(hwnd, SW_SHOW);
         let _ = InvalidateRect(Some(hwnd), None, true);
         let _ = UpdateWindow(hwnd);
@@ -617,7 +955,11 @@ unsafe extern "system" fn preview_wnd_proc(
     unsafe {
         match message {
             WM_ERASEBKGND => {
-                fill(hwnd, HDC(wparam.0 as *mut _));
+                let look = PREVIEW_LOOK
+                    .lock()
+                    .unwrap_or_else(|poison| poison.into_inner())
+                    .clone();
+                fill_color(hwnd, HDC(wparam.0 as *mut _), backdrop_color(&look));
                 LRESULT(1)
             }
             WM_PAINT => {
@@ -657,43 +999,85 @@ unsafe extern "system" fn preview_wnd_proc(
 
 unsafe fn paint_preview(hwnd: HWND, dc: HDC) {
     unsafe {
-        fill(hwnd, dc);
-        let font = GetStockObject(windows::Win32::Graphics::Gdi::DEFAULT_GUI_FONT);
-        let previous = SelectObject(dc, font);
-        let _ = SetBkMode(dc, TRANSPARENT);
-        let _ = SetTextColor(dc, COLORREF(0x00FF_FFFF));
-        let mut rect = RECT::default();
-        let _ = GetClientRect(hwnd, &mut rect);
-        let height = rect.bottom - rect.top;
-        rect.top += height / 3;
         let look = PREVIEW_LOOK
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
             .clone();
-        let time = GetLocalTime();
-        let clock = if look.show_clock {
-            format!("\n{:02}:{:02}", time.wHour, time.wMinute)
-        } else {
-            String::new()
-        };
+        fill_color(hwnd, dc, backdrop_color(&look));
+        let _ = SetBkMode(dc, TRANSPARENT);
+        let _ = SetTextColor(dc, text_color_ref(&look));
+        let mut rect = RECT::default();
+        let _ = GetClientRect(hwnd, &mut rect);
+        let mut cursor_y = (rect.bottom - rect.top) / 5;
+
+        if look.show_clock {
+            let clock_font = create_ui_font(60, 300);
+            let prev = SelectObject(dc, HGDIOBJ(clock_font.0));
+            let mut clock_rect = RECT {
+                left: rect.left,
+                top: cursor_y,
+                right: rect.right,
+                bottom: cursor_y + 72,
+            };
+            let mut clock_text = utf16(&format_clock_str(look.clock_24h));
+            let _ = DrawTextW(
+                dc,
+                &mut clock_text,
+                &mut clock_rect,
+                DT_CENTER | DT_NOPREFIX,
+            );
+            let _ = SelectObject(dc, prev);
+            let _ = DeleteObject(HGDIOBJ(clock_font.0));
+            cursor_y += 72;
+        }
+
+        if look.show_date {
+            let date_font = create_ui_font(18, 400);
+            let prev = SelectObject(dc, HGDIOBJ(date_font.0));
+            let mut date_rect = RECT {
+                left: rect.left,
+                top: cursor_y,
+                right: rect.right,
+                bottom: cursor_y + 30,
+            };
+            let mut date_text = utf16(&format_date_str());
+            let _ = DrawTextW(dc, &mut date_text, &mut date_rect, DT_CENTER | DT_NOPREFIX);
+            let _ = SelectObject(dc, prev);
+            let _ = DeleteObject(HGDIOBJ(date_font.0));
+            cursor_y += 36;
+        }
+
+        let body_font = create_ui_font(18, 400);
+        let prev = SelectObject(dc, HGDIOBJ(body_font.0));
         let custom = match look.message {
-            Some(message) if !message.is_empty() => format!("\n{message}"),
+            Some(message) if !message.is_empty() => format!("\n\n{message}"),
             _ => String::new(),
         };
-        let mut text = utf16(&format!(
-            "{PRODUCT_DISPLAY_NAME}{clock}\nPreview — press Esc or close window{custom}"
-        ));
+        let hint_line = if look.show_unlock_hint {
+            "\nPreview — press Esc or close window"
+        } else {
+            "\nPress Esc to close preview"
+        };
+        let mut body_rect = RECT {
+            left: rect.left + 24,
+            top: cursor_y + 8,
+            right: rect.right - 24,
+            bottom: rect.bottom - 24,
+        };
+        let mut text = utf16(&format!("{PRODUCT_DISPLAY_NAME}{hint_line}{custom}"));
         let _ = DrawTextW(
             dc,
             &mut text,
-            &mut rect,
+            &mut body_rect,
             DT_CENTER | DT_WORDBREAK | DT_NOPREFIX,
         );
         text.fill(0);
-        let _ = SelectObject(dc, previous);
+        let _ = SelectObject(dc, prev);
+        let _ = DeleteObject(HGDIOBJ(body_font.0));
     }
 }
 
+#[cfg(feature = "simulated-physical")]
 fn marker_color() -> COLORREF {
     COLORREF(
         u32::from(OVERLAY_MARKER.2) << 16
