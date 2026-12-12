@@ -7,22 +7,31 @@
 //! Spike #9 findings).
 
 use std::os::windows::io::FromRawHandle;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use softlock_core::{BrokerVerdictKind, HelloAvailability, PRODUCT_DISPLAY_NAME};
 use windows::Security::Credentials::UI::{
     UserConsentVerificationResult, UserConsentVerifier, UserConsentVerifierAvailability,
 };
-use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{
+    CloseHandle, HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, WAIT_OBJECT_0, WPARAM,
+};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Threading::{
+    AttachThreadInput, GetCurrentThreadId, WaitForSingleObject,
+};
 use windows::Win32::System::WinRT::{
     IUserConsentVerifierInterop, RO_INIT_SINGLETHREADED, RoGetActivationFactory, RoInitialize,
     RoUninitialize,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    ASFW_ANY, AllowSetForegroundWindow, CreateWindowExW, DefWindowProcW, DestroyWindow,
-    DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, RegisterClassW, SW_SHOW, SetForegroundWindow,
-    ShowWindow, TranslateMessage, WINDOW_EX_STYLE, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
+    ASFW_ANY, AllowSetForegroundWindow, BringWindowToTop, CreateWindowExW, DefWindowProcW,
+    DestroyWindow, DispatchMessageW, EnumWindows, GetClassNameW, GetForegroundWindow,
+    GetSystemMetrics, GetWindowThreadProcessId, HWND_TOPMOST, IsWindowVisible, MSG, PM_REMOVE,
+    PeekMessageW, PostMessageW, RegisterClassW, SM_CXSCREEN, SM_CYSCREEN, SW_SHOW, SWP_NOMOVE,
+    SWP_NOSIZE, SWP_SHOWWINDOW, SetForegroundWindow, SetWindowPos, ShowWindow, TranslateMessage,
+    WINDOW_EX_STYLE, WM_CLOSE, WNDCLASSW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 use windows::core::{HSTRING, PCWSTR, w};
 use windows_future::{AsyncStatus, IAsyncOperation};
@@ -30,6 +39,16 @@ use windows_future::{AsyncStatus, IAsyncOperation};
 use crate::{ConsentOutcome, ConsentVerifier, run_broker_io};
 
 const VERIFY_TIMEOUT: Duration = Duration::from_secs(60);
+
+static CANCEL_EVENT: AtomicUsize = AtomicUsize::new(0);
+
+fn is_cancelled() -> bool {
+    let raw = CANCEL_EVENT.load(Ordering::Acquire);
+    if raw == 0 {
+        return false;
+    }
+    unsafe { WaitForSingleObject(HANDLE(raw as *mut std::ffi::c_void), 0) == WAIT_OBJECT_0 }
+}
 
 struct WindowsHelloVerifier;
 
@@ -42,11 +61,13 @@ impl ConsentVerifier for WindowsHelloVerifier {
 pub fn run_service_broker() -> i32 {
     let mut read_handle = None;
     let mut write_handle = None;
+    let mut cancel_handle = None;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--read" => read_handle = args.next().and_then(|v| v.parse::<usize>().ok()),
             "--write" => write_handle = args.next().and_then(|v| v.parse::<usize>().ok()),
+            "--cancel" => cancel_handle = args.next().and_then(|v| v.parse::<usize>().ok()),
             _ => {}
         }
     }
@@ -54,15 +75,25 @@ pub fn run_service_broker() -> i32 {
         eprintln!("usage: softlock-broker --service-broker --read HANDLE --write HANDLE");
         return 2;
     };
+    if let Some(cancel) = cancel_handle {
+        CANCEL_EVENT.store(cancel, Ordering::Release);
+    }
     let mut read_file =
         unsafe { std::fs::File::from_raw_handle(read_handle as *mut std::ffi::c_void) };
     let mut write_file =
         unsafe { std::fs::File::from_raw_handle(write_handle as *mut std::ffi::c_void) };
 
-    match run_broker_io(&mut read_file, &mut write_file, &WindowsHelloVerifier) {
+    let code = match run_broker_io(&mut read_file, &mut write_file, &WindowsHelloVerifier) {
         Ok(_) => 0,
         Err(_) => 1,
+    };
+    let raw = CANCEL_EVENT.swap(0, Ordering::AcqRel);
+    if raw != 0 {
+        unsafe {
+            let _ = CloseHandle(HANDLE(raw as *mut std::ffi::c_void));
+        }
     }
+    code
 }
 
 fn verify_windows_hello(reason: &str) -> ConsentOutcome {
@@ -112,8 +143,30 @@ fn verify_inner(reason: &str) -> ConsentOutcome {
     };
     unsafe {
         let _ = AllowSetForegroundWindow(ASFW_ANY);
+        let fg = GetForegroundWindow();
+        let fg_tid = if !fg.0.is_null() {
+            GetWindowThreadProcessId(fg, None)
+        } else {
+            0
+        };
+        let my_tid = GetCurrentThreadId();
+        let attached =
+            fg_tid != 0 && fg_tid != my_tid && AttachThreadInput(my_tid, fg_tid, true).as_bool();
+        let _ = SetWindowPos(
+            anchor,
+            Some(HWND_TOPMOST),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
+        );
         let _ = ShowWindow(anchor, SW_SHOW);
+        let _ = BringWindowToTop(anchor);
         let _ = SetForegroundWindow(anchor);
+        if attached {
+            let _ = AttachThreadInput(my_tid, fg_tid, false);
+        }
     }
 
     let prompt = if reason.is_empty() {
@@ -156,12 +209,55 @@ fn request_for_window(hwnd: HWND, message: &str) -> Option<UserConsentVerificati
     wait_async(&op, VERIFY_TIMEOUT)
 }
 
+fn dismiss_credential_dialog() {
+    unsafe extern "system" fn enum_proc(hwnd: HWND, _lparam: LPARAM) -> windows::core::BOOL {
+        unsafe {
+            if IsWindowVisible(hwnd).as_bool() {
+                let mut buf = [0u16; 128];
+                let len = GetClassNameW(hwnd, &mut buf) as usize;
+                if len > 0 {
+                    let class_name = String::from_utf16_lossy(&buf[..len]);
+                    if class_name == "Credential Dialog Xaml Host" {
+                        let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
+                    }
+                }
+            }
+        }
+        true.into()
+    }
+    unsafe {
+        let _ = EnumWindows(Some(enum_proc), LPARAM(0));
+    }
+}
+
+fn cancel_and_drain<T: windows::core::RuntimeType>(op: &IAsyncOperation<T>) {
+    let _ = op.Cancel();
+    // In a WinRT STA, IAsyncOperation::Cancel() dispatches an out-of-process
+    // COM/RPC cancellation to CredentialUIBroker.exe. Pump the STA message
+    // loop until the operation leaves Started (up to 1s) so the Windows Hello
+    // dialog actually closes before the broker exits.
+    let deadline = Instant::now() + Duration::from_millis(1_000);
+    while Instant::now() < deadline {
+        pump_messages();
+        match op.Status() {
+            Ok(AsyncStatus::Started) => std::thread::sleep(Duration::from_millis(15)),
+            _ => break,
+        }
+    }
+    dismiss_credential_dialog();
+    pump_messages();
+}
+
 fn wait_async<T: windows::core::RuntimeType>(
     op: &IAsyncOperation<T>,
     timeout: Duration,
 ) -> Option<T> {
     let started = Instant::now();
     while started.elapsed() < timeout {
+        if is_cancelled() {
+            cancel_and_drain(op);
+            return None;
+        }
         pump_messages();
         match op.Status().ok()? {
             AsyncStatus::Completed => return op.GetResults().ok(),
@@ -169,7 +265,7 @@ fn wait_async<T: windows::core::RuntimeType>(
             _ => std::thread::sleep(Duration::from_millis(15)),
         }
     }
-    let _ = op.Cancel();
+    cancel_and_drain(op);
     None
 }
 
@@ -195,13 +291,17 @@ fn create_anchor_window() -> windows::core::Result<HWND> {
             ..WNDCLASSW::default()
         };
         let _ = RegisterClassW(&class);
+        let cx = GetSystemMetrics(SM_CXSCREEN);
+        let cy = GetSystemMetrics(SM_CYSCREEN);
+        let x = (cx / 2).max(0);
+        let y = (cy / 2).max(0);
         CreateWindowExW(
-            WINDOW_EX_STYLE(WS_EX_TOOLWINDOW.0),
+            WINDOW_EX_STYLE(WS_EX_TOOLWINDOW.0 | WS_EX_TOPMOST.0),
             class_name,
             w!(""),
             WS_POPUP,
-            0,
-            0,
+            x,
+            y,
             1,
             1,
             None,

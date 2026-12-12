@@ -18,14 +18,14 @@ use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect, GetMessageW,
-    GetSystemMetrics, HWND_TOPMOST, KillTimer, LWA_ALPHA, LWA_COLORKEY, MA_NOACTIVATE, MSG,
-    PostQuitMessage, RegisterClassExW, SM_CXSCREEN, SM_CYSCREEN, SW_SHOW, SW_SHOWNOACTIVATE,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetLayeredWindowAttributes, SetTimer,
-    SetWindowDisplayAffinity, SetWindowPos, SetWindowTextW, ShowWindow, TranslateMessage,
-    WDA_EXCLUDEFROMCAPTURE, WINDOWPOS, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_ERASEBKGND,
-    WM_KEYDOWN, WM_MOUSEACTIVATE, WM_PAINT, WM_TIMER, WM_WINDOWPOSCHANGED, WNDCLASSEXW,
-    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
-    WS_OVERLAPPEDWINDOW, WS_POPUP, WS_VISIBLE,
+    GetSystemMetrics, HWND_TOPMOST, IDC_ARROW, KillTimer, LWA_ALPHA, LWA_COLORKEY, LoadCursorW,
+    MA_NOACTIVATE, MSG, PostQuitMessage, RegisterClassExW, SM_CXSCREEN, SM_CYSCREEN, SW_SHOW,
+    SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW,
+    SetLayeredWindowAttributes, SetTimer, SetWindowDisplayAffinity, SetWindowPos, SetWindowTextW,
+    ShowWindow, TranslateMessage, WDA_EXCLUDEFROMCAPTURE, WINDOWPOS, WM_CLOSE, WM_DESTROY,
+    WM_DISPLAYCHANGE, WM_ERASEBKGND, WM_KEYDOWN, WM_MOUSEACTIVATE, WM_PAINT, WM_TIMER,
+    WM_WINDOWPOSCHANGED, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_OVERLAPPEDWINDOW, WS_POPUP, WS_VISIBLE,
 };
 use windows::core::{BOOL, PCWSTR, w};
 
@@ -314,6 +314,7 @@ fn register_class() -> Result<(), ()> {
             cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
             lpfnWndProc: Some(wnd_proc),
             hInstance: instance(),
+            hCursor: unsafe { LoadCursorW(None, IDC_ARROW) }.unwrap_or_default(),
             hbrBackground: HBRUSH(unsafe { GetStockObject(NULL_BRUSH) }.0),
             lpszClassName: CLASS_NAME,
             ..WNDCLASSEXW::default()
@@ -461,32 +462,68 @@ fn caption() -> Vec<u16> {
                 let password = shared
                     .offer_password
                     .load(std::sync::atomic::Ordering::Acquire);
+                let hello = shared
+                    .offer_hello
+                    .load(std::sync::atomic::Ordering::Acquire);
                 let method = shared
                     .prompt_method
                     .load(std::sync::atomic::Ordering::Acquire);
                 let exhausted = shared
                     .password_exhausted
                     .load(std::sync::atomic::Ordering::Acquire);
-                let label = if exhausted {
-                    "Password unavailable"
+                let offered_count = usize::from(pin) + usize::from(password) + usize::from(hello);
+                let label = if method == super::session::METHOD_HELLO {
+                    "Windows Hello\nPress Enter to verify".to_string()
+                } else if exhausted && method == 1 {
+                    "Windows password unavailable".to_string()
                 } else if method == 1 {
-                    "Enter password"
+                    "Enter Windows account password".to_string()
                 } else {
-                    "Enter PIN"
+                    format!("Enter {PRODUCT_DISPLAY_NAME} PIN")
                 };
-                let switch = if exhausted && pin {
-                    "\nEnter PIN"
-                } else if pin && password {
-                    "\nTab switches"
+                let pin_unset_note = if !pin {
+                    format!(
+                        "\n{PRODUCT_DISPLAY_NAME} PIN is not set — use Windows Hello or your Windows password"
+                    )
                 } else {
-                    ""
+                    String::new()
                 };
-                (label, switch)
+                let switch = if exhausted && method == 1 && pin {
+                    format!("\nEnter {PRODUCT_DISPLAY_NAME} PIN")
+                } else if offered_count > 1 {
+                    "\nTab switches unlock method".to_string()
+                } else {
+                    String::new()
+                };
+                let wrong = shared
+                    .wrong_attempt
+                    .load(std::sync::atomic::Ordering::Acquire);
+                let wait_secs = super::session::backoff_remaining_secs(shared);
+                let feedback = if wait_secs > 0 {
+                    format!("\nToo many attempts — try again in {wait_secs}s")
+                } else if wrong && method == 1 {
+                    "\nIncorrect Windows password — try again".to_string()
+                } else if wrong && method == 0 {
+                    format!("\nIncorrect {PRODUCT_DISPLAY_NAME} PIN — try again")
+                } else {
+                    String::new()
+                };
+                (label, format!("{switch}{pin_unset_note}{feedback}"))
             })
-            .unwrap_or(("Enter PIN", ""));
+            .unwrap_or_else(|| (format!("Enter {PRODUCT_DISPLAY_NAME} PIN"), String::new()));
         format!("{PRODUCT_DISPLAY_NAME}{clock}\n{label}{switch}\n{dots}{notice}{custom}")
     } else {
-        format!("{PRODUCT_DISPLAY_NAME}{clock}\nPress any key to unlock{notice}{custom}")
+        let pin_unset_idle = shared
+            .map(|s| !s.offer_pin.load(std::sync::atomic::Ordering::Acquire))
+            .unwrap_or(false);
+        let hint = if pin_unset_idle {
+            format!(
+                "\n{PRODUCT_DISPLAY_NAME} PIN is not set — unlock with Windows Hello or Windows password"
+            )
+        } else {
+            String::new()
+        };
+        format!("{PRODUCT_DISPLAY_NAME}{clock}\nPress any key to unlock{hint}{notice}{custom}")
     };
     utf16(&text)
 }

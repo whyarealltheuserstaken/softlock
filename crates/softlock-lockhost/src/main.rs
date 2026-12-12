@@ -1,6 +1,8 @@
 //! Lock host process. The service spawns it with `--service-host` and two
 //! inherited pipe handles. The PIN and the nonce are not command-line arguments.
 
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 fn main() {
     #[cfg(feature = "dev-launch")]
     let _ = softlock_lockhost::dev_launch_marker_bytes();

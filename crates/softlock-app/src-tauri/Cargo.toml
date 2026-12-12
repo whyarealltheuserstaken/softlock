@@ -17,6 +17,8 @@ crate-type = ["rlib"]
 tauri-build = { version = "2", features = [] }
 
 [features]
+# Embeds `frontendDist` (`../dist`) into the binary instead of connecting to `devUrl`.
+custom-protocol = ["tauri/custom-protocol"]
 # Test-only. Release builds do not enable this. It lets a seam test point
 # the app at the service's temporary pipe. The product tree leaves it off.
 simulated-physical = []
@@ -47,6 +49,8 @@ windows = { version = "0.62", features = [
     "Win32_System_Com",
     "Win32_System_IO",
     "Win32_System_LibraryLoader",
+    "Win32_System_RemoteDesktop",
+    "Win32_System_StationsAndDesktops",
     "Win32_System_Threading",
     "Win32_System_Time",
     "Win32_System_Registry",

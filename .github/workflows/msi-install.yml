@@ -73,7 +73,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $env:PATH = "$env:USERPROFILE\.dotnet\tools;$env:PATH"
-          cargo build --release --locked -p softlock-service -p softlock-lockhost -p softlock-broker -p softlock-app
+          cargo build --release --locked -p softlock-service -p softlock-lockhost -p softlock-broker -p softlock-app --features softlock-app/custom-protocol
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:SOFTLOCK_RELEASE_SCAN_DIR = "$PWD\target\release"
           cargo test --locked -p softlock-lockhost --test release_binary -- --nocapture product_release_binaries
@@ -85,7 +85,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $env:PATH = "$env:USERPROFILE\.dotnet\tools;$env:PATH"
-          cargo build --locked -p softlock-service -p softlock-lockhost -p softlock-broker -p softlock-app --features softlock-service/live-fail-closed,softlock-lockhost/live-fail-closed --target-dir target/msi-live
+          cargo build --locked -p softlock-service -p softlock-lockhost -p softlock-broker -p softlock-app --features softlock-service/live-fail-closed,softlock-lockhost/live-fail-closed,softlock-app/custom-protocol --target-dir target/msi-live
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           .\installer\windows\build-msi.ps1 -BinDir target\msi-live\debug -OutPath target\msi\live-test.msi
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -98,6 +98,13 @@ jobs:
           $ErrorActionPreference = 'Stop'
           cargo test --locked -p softlock-seam3 --test msi_install -- --test-threads=1 --nocapture
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Upload release MSI artifact
+        if: matrix.image == 'windows-2025'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: softlock-release-msi
+          path: target/msi/release.msi
+          retention-days: 14
       - name: Upload MSI test logs on failure
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

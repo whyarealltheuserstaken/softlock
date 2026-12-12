@@ -148,5 +148,11 @@
   "wizardTestLockActive": "Test lock is active. Unlock using Windows Hello, your account password, or your backup PIN.",
   "wizardTestLockDone": "Test lock completed and returned cleanly.",
   "exportDiagnosticsButton": "Export diagnostics",
-  "exportDiagnosticsDone": "Diagnostics exported to {path}"
+  "exportDiagnosticsDone": "Diagnostics exported to {path}",
+  "updateChecking": "Checking for updates...",
+  "updateBannerAction": "View update",
+  "updateCurrentVersionLabel": "Installed version",
+  "updatePublishedLabel": "Published",
+  "updateLastCheckedLabel": "Last checked",
+  "updateRetry": "Retry"
 }

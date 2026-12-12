@@ -24,6 +24,8 @@ pub struct UpdateStateDto {
     pub current_version: String,
     pub available_version: Option<String>,
     pub notes: String,
+    pub published_at: Option<String>,
+    pub last_checked_utc_ms: Option<u64>,
     pub is_downgrade: bool,
     pub error: Option<String>,
 }
@@ -37,10 +39,19 @@ impl Default for UpdateStateDto {
             current_version: env!("CARGO_PKG_VERSION").to_string(),
             available_version: None,
             notes: String::new(),
+            published_at: None,
+            last_checked_utc_ms: None,
             is_downgrade: false,
             error: None,
         }
     }
+}
+
+fn now_utc_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+        .unwrap_or(0)
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -124,6 +135,7 @@ pub fn check_updates_with_base(
         ))
     })();
 
+    let checked_at = Some(now_utc_ms());
     let next = match result {
         Ok((UpdateDecision::UpToDate, _)) => {
             *CACHED.lock().unwrap_or_else(|p| p.into_inner()) = None;
@@ -134,11 +146,14 @@ pub fn check_updates_with_base(
                 current_version: current_version.to_string(),
                 available_version: None,
                 notes: String::new(),
+                published_at: None,
+                last_checked_utc_ms: checked_at,
                 is_downgrade: false,
                 error: None,
             }
         }
         Ok((UpdateDecision::UpgradeAvailable { version, notes }, cached)) => {
+            let published_at = Some(cached.manifest.published_at.clone());
             *CACHED.lock().unwrap_or_else(|p| p.into_inner()) = Some(cached);
             UpdateStateDto {
                 channel: channel_name(channel).to_string(),
@@ -147,6 +162,8 @@ pub fn check_updates_with_base(
                 current_version: current_version.to_string(),
                 available_version: Some(version),
                 notes,
+                published_at,
+                last_checked_utc_ms: checked_at,
                 is_downgrade: false,
                 error: None,
             }
@@ -156,6 +173,7 @@ pub fn check_updates_with_base(
             | UpdateDecision::DowngradeConfirmed { version, notes },
             cached,
         )) => {
+            let published_at = Some(cached.manifest.published_at.clone());
             *CACHED.lock().unwrap_or_else(|p| p.into_inner()) = Some(cached);
             UpdateStateDto {
                 channel: channel_name(channel).to_string(),
@@ -164,6 +182,8 @@ pub fn check_updates_with_base(
                 current_version: current_version.to_string(),
                 available_version: Some(version),
                 notes,
+                published_at,
+                last_checked_utc_ms: checked_at,
                 is_downgrade: true,
                 error: None,
             }
@@ -177,6 +197,8 @@ pub fn check_updates_with_base(
                 current_version: current_version.to_string(),
                 available_version: None,
                 notes: String::new(),
+                published_at: None,
+                last_checked_utc_ms: checked_at,
                 is_downgrade: false,
                 error: Some(err),
             }
@@ -216,7 +238,9 @@ pub fn download_and_install(
             channel_name(cached.channel),
             cached.manifest.version
         ));
-        std::fs::write(&file, &bytes).map_err(|_| "failed to write downloaded installer")?;
+        let part = file.with_extension("msi.part");
+        std::fs::write(&part, &bytes).map_err(|_| "failed to write downloaded installer")?;
+        std::fs::rename(&part, &file).map_err(|_| "failed to finalize downloaded installer")?;
         Ok((file, artifact_sig))
     })();
 
@@ -336,11 +360,22 @@ pub fn fetch_url_bytes(url: &str, max_bytes: usize) -> Result<Vec<u8>, String> {
     use std::ffi::c_void;
     use windows::Win32::Networking::WinHttp::{
         URL_COMPONENTS, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_FLAG_SECURE,
-        WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_STATUS_CODE, WinHttpCloseHandle, WinHttpConnect,
-        WinHttpCrackUrl, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryHeaders, WinHttpReadData,
-        WinHttpReceiveResponse, WinHttpSendRequest,
+        WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2, WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3,
+        WINHTTP_OPTION_REDIRECT_POLICY, WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP,
+        WINHTTP_OPTION_SECURE_PROTOCOLS, WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_STATUS_CODE,
+        WinHttpCloseHandle, WinHttpConnect, WinHttpCrackUrl, WinHttpOpen, WinHttpOpenRequest,
+        WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest,
+        WinHttpSetOption, WinHttpSetTimeouts,
     };
     use windows::core::{PCWSTR, PWSTR};
+
+    let is_https = url.starts_with("https://");
+    let is_loopback_http = url.starts_with("http://127.0.0.1:")
+        || url.starts_with("http://localhost:")
+        || url.starts_with("http://[::1]:");
+    if !is_https && !is_loopback_http {
+        return Err("update URL must use HTTPS".to_string());
+    }
 
     struct HandleGuard(*mut c_void);
     impl Drop for HandleGuard {
@@ -396,6 +431,15 @@ pub fn fetch_url_bytes(url: &str, max_bytes: usize) -> Result<Vec<u8>, String> {
         return Err("failed to initialize HTTP session".to_string());
     }
     let _session = HandleGuard(session);
+    unsafe {
+        let _ = WinHttpSetTimeouts(session, 10_000, 15_000, 15_000, 30_000);
+        let protocols = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2 | WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3;
+        let _ = WinHttpSetOption(
+            Some(session),
+            WINHTTP_OPTION_SECURE_PROTOCOLS,
+            Some(&protocols.to_ne_bytes()),
+        );
+    }
 
     let connect = unsafe { WinHttpConnect(session, PCWSTR(host_wide.as_ptr()), parts.nPort, 0) };
     if connect.is_null() {
@@ -424,6 +468,14 @@ pub fn fetch_url_bytes(url: &str, max_bytes: usize) -> Result<Vec<u8>, String> {
         return Err("failed to open update request".to_string());
     }
     let _request = HandleGuard(request);
+    unsafe {
+        let redirect_policy = WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP;
+        let _ = WinHttpSetOption(
+            Some(request),
+            WINHTTP_OPTION_REDIRECT_POLICY,
+            Some(&redirect_policy.to_ne_bytes()),
+        );
+    }
 
     unsafe {
         WinHttpSendRequest(request, None, None, 0, 0, 0)

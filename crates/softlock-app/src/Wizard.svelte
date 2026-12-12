@@ -455,7 +455,7 @@
     border: 1px solid #2b3344;
     border-radius: 10px;
   }
-  .wizard-header h1 {
+  .wizard-header h2 {
     margin: 0 0 0.25rem;
     font-size: 1.4rem;
   }
@@ -467,11 +467,11 @@
   .wizard-body {
     margin: 1.25rem 0;
   }
-  .wizard-body h2 {
+  .wizard-body h3 {
     margin: 0 0 0.75rem;
     font-size: 1.2rem;
   }
-  .wizard-body h3 {
+  .wizard-body h4 {
     margin: 0.75rem 0 0.25rem;
     font-size: 1rem;
   }

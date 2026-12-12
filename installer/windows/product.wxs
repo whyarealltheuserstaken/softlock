@@ -10,15 +10,49 @@
     Scope="perMachine"
     InstallerVersion="500">
 
-    <MajorUpgrade DowngradeErrorMessage="A newer version of [ProductName] is already installed." />
+    <SummaryInformation
+      Description="$(var.ProductDisplayName) Installer"
+      Comments="Installs $(var.ProductDisplayName)" />
+
+    <MajorUpgrade
+      AllowSameVersionUpgrades="yes"
+      DowngradeErrorMessage="A newer version of [ProductName] is already installed." />
     <MediaTemplate EmbedCab="yes" />
+
+    <!-- Close the user-session tray app and any stray broker cleanly before InstallValidate so upgrades and uninstalls do not prompt about files in use. -->
+    <util:CloseApplication
+      Id="CloseSoftLockApp"
+      Target="softlock-app.exe"
+      CloseMessage="yes"
+      TerminateProcess="1"
+      Timeout="5"
+      RebootPrompt="no" />
+    <util:CloseApplication
+      Id="CloseSoftLockBroker"
+      Target="softlock-broker.exe"
+      CloseMessage="yes"
+      TerminateProcess="1"
+      Timeout="5"
+      RebootPrompt="no" />
 
     <!-- Plain-language service transparency page shared with the App's About page. -->
     <WixVariable Id="WixUILicenseRtf" Value="$(var.TransparencyRtf)" />
-    <ui:WixUI Id="WixUI_Minimal" />
+    <ui:WixUI Id="WixUI_FeatureTree" />
 
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="INSTALLFOLDER" Name="$(var.ProductDisplayName)" />
+    </StandardDirectory>
+
+    <StandardDirectory Id="System64Folder">
+      <Directory Id="SystemConfigDir" Name="config">
+        <Directory Id="SystemProfileDir" Name="systemprofile">
+          <Directory Id="SystemAppDataDir" Name="AppData">
+            <Directory Id="SystemLocalDir" Name="Local">
+              <Directory Id="DATADIR" Name="$(var.ServiceName)" />
+            </Directory>
+          </Directory>
+        </Directory>
+      </Directory>
     </StandardDirectory>
 
     <StandardDirectory Id="ProgramMenuFolder">
@@ -65,14 +99,28 @@
 
       <Component Id="AppComponent" Guid="6E3F4A5B-0C1D-4E7F-B081-4D5E6F708192">
         <File Id="AppExe" Source="$(var.BinDir)\softlock-app.exe" KeyPath="yes" />
-        <RegistryValue
-          Root="HKLM"
-          Key="SOFTWARE\Microsoft\Windows\CurrentVersion\Run"
-          Name="$(var.ProductDisplayName)"
-          Type="string"
-          Value="&quot;[INSTALLFOLDER]softlock-app.exe&quot;" />
       </Component>
     </ComponentGroup>
+
+    <Component Id="AutoStartComponent" Directory="INSTALLFOLDER" Guid="8A5B6C7D-2E3F-4091-D2A3-6F708192A3B4">
+      <RegistryValue
+        Root="HKLM"
+        Key="SOFTWARE\Microsoft\Windows\CurrentVersion\Run"
+        Name="$(var.ProductDisplayName)"
+        Type="string"
+        Value="&quot;[INSTALLFOLDER]softlock-app.exe&quot; --tray"
+        KeyPath="yes" />
+    </Component>
+
+    <Component Id="DataStorageComponent" Directory="DATADIR" Guid="9B6C7D8E-3F40-41A2-E3B4-708192A3B4C5">
+      <RegistryValue
+        Root="HKLM"
+        Key="Software\$(var.ServiceName)\Installer"
+        Name="DataDir"
+        Type="string"
+        Value="[DATADIR]"
+        KeyPath="yes" />
+    </Component>
 
     <Component Id="ApplicationShortcut" Directory="ApplicationProgramsFolder" Guid="7F4A5B6C-1D2E-4F80-C192-5E6F708192A3">
       <Shortcut
@@ -91,41 +139,100 @@
         KeyPath="yes" />
     </Component>
 
+    <!-- Stop any pre-warmed idle lockhost BEFORE InstallValidate on upgrades/repairs so Restart Manager does not prompt about files in use or reboots (no-op if locked). -->
+    <CustomAction
+      Id="SetStopIdleHostCmd"
+      Property="WixQuietExecCmdLine"
+      Value="&quot;[#ServiceExe]&quot; --stop-idle-host" />
+    <CustomAction
+      Id="StopIdleHostForUpgrade"
+      BinaryRef="Wix4UtilCA_X64"
+      DllEntry="WixQuietExec"
+      Execute="immediate"
+      Return="ignore" />
+
     <!-- Refuse uninstall BEFORE InstallValidate so Windows Restart Manager never touches the running Lock Host while locked. -->
     <CustomAction
+      Id="SetGuardUninstallCmd"
+      Property="WixQuietExecCmdLine"
+      Value="&quot;[#ServiceExe]&quot; --guard-uninstall-locked" />
+    <CustomAction
       Id="GuardUninstallLocked"
-      FileRef="ServiceExe"
-      ExeCommand="--guard-uninstall-locked"
+      BinaryRef="Wix4UtilCA_X64"
+      DllEntry="WixQuietExec"
       Execute="immediate"
       Return="check" />
 
     <!-- Refuse uninstall while locked (including journal check as LocalSystem) and revert leftover journals before stopping the service. -->
+    <SetProperty
+      Id="PrepareUninstall"
+      Value="&quot;[#ServiceExe]&quot; --prepare-uninstall"
+      Before="PrepareUninstall"
+      Sequence="execute"
+      Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
     <CustomAction
       Id="PrepareUninstall"
-      FileRef="ServiceExe"
-      ExeCommand="--prepare-uninstall"
+      BinaryRef="Wix4UtilCA_X64"
+      DllEntry="WixQuietExec"
       Execute="deferred"
       Impersonate="no"
       Return="check" />
 
     <!-- Remove the sign-in recovery task, Start Menu repair script, and service data dir after service removal. -->
+    <SetProperty
+      Id="CleanupUninstall"
+      Value="&quot;[#ServiceExe]&quot; --cleanup-uninstall"
+      Before="CleanupUninstall"
+      Sequence="execute"
+      Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
     <CustomAction
       Id="CleanupUninstall"
-      FileRef="ServiceExe"
-      ExeCommand="--cleanup-uninstall"
+      BinaryRef="Wix4UtilCA_X64"
+      DllEntry="WixQuietExec"
       Execute="deferred"
       Impersonate="no"
       Return="ignore" />
 
     <InstallExecuteSequence>
+      <Custom Action="SetStopIdleHostCmd" Before="StopIdleHostForUpgrade" Condition="(WIX_UPGRADE_DETECTED OR Installed) AND NOT (REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE)" />
+      <Custom Action="StopIdleHostForUpgrade" Before="InstallValidate" Condition="(WIX_UPGRADE_DETECTED OR Installed) AND NOT (REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE)" />
+      <Custom Action="SetGuardUninstallCmd" Before="GuardUninstallLocked" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
       <Custom Action="GuardUninstallLocked" Before="InstallValidate" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
       <Custom Action="PrepareUninstall" Before="StopServices" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
       <Custom Action="CleanupUninstall" Before="RemoveFiles" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
     </InstallExecuteSequence>
 
-    <Feature Id="MainFeature" Title="$(var.ProductDisplayName)" Level="1">
+    <Feature
+      Id="MainFeature"
+      Title="$(var.ProductDisplayName) Core &amp; Service"
+      Description="Core application, lock screen host, and background service. Click Browse to choose the installation folder."
+      Level="1"
+      AllowAbsent="no"
+      ConfigurableDirectory="INSTALLFOLDER">
       <ComponentGroupRef Id="ProductComponents" />
-      <ComponentRef Id="ApplicationShortcut" />
+      <Feature
+        Id="DataStorageFeature"
+        Title="Service Data &amp; Logs Storage"
+        Description="Protected directory for settings, recovery journal, and redacted logs. Click Browse to choose a custom storage location."
+        Level="1"
+        AllowAbsent="no"
+        ConfigurableDirectory="DATADIR">
+        <ComponentRef Id="DataStorageComponent" />
+      </Feature>
+      <Feature
+        Id="AutoStartFeature"
+        Title="Start $(var.ProductDisplayName) at sign-in"
+        Description="Automatically launch the $(var.ProductDisplayName) tray app when you sign in to Windows."
+        Level="1">
+        <ComponentRef Id="AutoStartComponent" />
+      </Feature>
+      <Feature
+        Id="ShortcutFeature"
+        Title="Start Menu Shortcut"
+        Description="Create a Start Menu shortcut for $(var.ProductDisplayName)."
+        Level="1">
+        <ComponentRef Id="ApplicationShortcut" />
+      </Feature>
     </Feature>
   </Package>
 </Wix>

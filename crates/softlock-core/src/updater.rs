@@ -33,13 +33,13 @@ pub const DEFAULT_DEV_BASE_URL: &str =
 /// The private half of this key never sits in CI secrets; stable releases are
 /// signed locally by the maintainer (see `docs/RELEASING.md`). Replaced with
 /// the offline release signing public key before v1 ships.
-pub const STABLE_PUBLIC_KEY: &str = "RWRTdGFibGVLZXlTb2Z0TG9ja1YxUHVibGljS2V5UGxhY2Vob2xkZXIw";
+pub const STABLE_PUBLIC_KEY: &str = "RWS75coCa2NFqr0de3tMrTW5OxfSSCVQ7UTt44K9nBGK3yQohQjZ+YOY";
 
 /// Embedded minisign public key for the `dev` channel.
 ///
 /// Separate from `STABLE_PUBLIC_KEY` so the CI dev-channel signing secret can
 /// never sign a stable release.
-pub const DEV_PUBLIC_KEY: &str = "RWRkZXZLZXlTb2Z0TG9ja1YxUHVibGljS2V5UGxhY2Vob2xkZXIwMDAx";
+pub const DEV_PUBLIC_KEY: &str = "RWSFbZT43sRrXyUzvvMQjQSlHeVPXM1Z6r1Z5+aFiZZ8gdB3ti6FHZSt";
 
 /// Static update manifest published per channel.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

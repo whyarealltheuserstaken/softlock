@@ -53,7 +53,13 @@ jobs:
           dotnet tool install --global wix --version 5.0.2
           $env:PATH = "$env:USERPROFILE\.dotnet\tools;$env:PATH"
           wix extension add -g WixToolset.UI.wixext/5.0.2 WixToolset.Util.wixext/5.0.2
-          choco install -y minisign --no-progress
+          $miniDir = Join-Path $env:RUNNER_TEMP 'minisign'
+          New-Item -ItemType Directory -Force -Path $miniDir | Out-Null
+          $miniZip = Join-Path $miniDir 'minisign.zip'
+          Invoke-WebRequest -Uri 'https://github.com/jedisct1/minisign/releases/download/0.12/minisign-0.12-win64.zip' -OutFile $miniZip
+          Expand-Archive -Force -Path $miniZip -DestinationPath $miniDir
+          $miniBin = Split-Path -Parent (Get-ChildItem -Path $miniDir -Filter minisign.exe -Recurse | Where-Object { $_.FullName -match 'x86_64' } | Select-Object -First 1).FullName
+          $miniBin | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
       - name: Build front end
         working-directory: crates/softlock-app
         shell: bash
@@ -71,10 +77,13 @@ jobs:
           $env:PATH = "$env:USERPROFILE\.dotnet\tools;$env:PATH"
           $version = if ($env:INPUT_VERSION) { $env:INPUT_VERSION } else { $env:GITHUB_REF_NAME -replace '^v', '' }
           $msiVersion = ($version -split '-')[0] + '.0'
-          cargo build --release --locked -p softlock-service -p softlock-lockhost -p softlock-broker -p softlock-app
+          # Stamp the dev SemVer into the workspace and Tauri config so installed binaries report the exact version.
+          (Get-Content -Raw Cargo.toml) -replace '(?m)^version = "[^"]+"', "version = `"$version`"" | Set-Content -NoNewline Cargo.toml
+          (Get-Content -Raw crates/softlock-app/src-tauri/tauri.conf.json) -replace '"version":\s*"[^"]+"', "`"version`": `"$version`"" | Set-Content -NoNewline crates/softlock-app/src-tauri/tauri.conf.json
+          cargo build --release -p softlock-service -p softlock-lockhost -p softlock-broker -p softlock-app --features softlock-app/custom-protocol
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:SOFTLOCK_RELEASE_SCAN_DIR = "$PWD\target\release"
-          cargo test --locked -p softlock-lockhost --test release_binary -- --nocapture product_release_binaries
+          cargo test -p softlock-lockhost --test release_binary -- --nocapture product_release_binaries
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           New-Item -ItemType Directory -Force -Path target\release-dev | Out-Null
           $msiPath = "target\release-dev\softlock-$version.msi"
@@ -93,11 +102,14 @@ jobs:
           $keyPath = Join-Path $env:RUNNER_TEMP 'dev.minisign.key'
           [System.IO.File]::WriteAllText($keyPath, $env:DEV_MINISIGN_SECRET_KEY, (New-Object System.Text.UTF8Encoding $false))
           try {
-            $pass = if ($env:DEV_MINISIGN_PASSWORD) { $env:DEV_MINISIGN_PASSWORD } else { '' }
             $msiPath = $env:MSI_PATH
             $msiName = Split-Path -Leaf $msiPath
             $sha = (Get-FileHash -Algorithm SHA256 -Path $msiPath).Hash.ToLowerInvariant()
-            $pass | minisign -S -s $keyPath -m $msiPath -t "channel:dev version:$($env:VERSION) file:$msiName"
+            if ([string]::IsNullOrEmpty($env:DEV_MINISIGN_PASSWORD)) {
+              minisign -S -s $keyPath -m $msiPath -t "channel:dev version:$($env:VERSION) file:$msiName"
+            } else {
+              $env:DEV_MINISIGN_PASSWORD | minisign -S -s $keyPath -m $msiPath -t "channel:dev version:$($env:VERSION) file:$msiName"
+            }
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             $msiSig = Get-Content -Raw -Path "$msiPath.minisig"
             $manifest = [ordered]@{
@@ -112,7 +124,11 @@ jobs:
             } | ConvertTo-Json -Depth 4
             $manifestPath = "target\release-dev\manifest-dev.json"
             [System.IO.File]::WriteAllText($manifestPath, $manifest, (New-Object System.Text.UTF8Encoding $false))
-            $pass | minisign -S -s $keyPath -m $manifestPath -t "channel:dev version:$($env:VERSION)"
+            if ([string]::IsNullOrEmpty($env:DEV_MINISIGN_PASSWORD)) {
+              minisign -S -s $keyPath -m $manifestPath -t "channel:dev version:$($env:VERSION)"
+            } else {
+              $env:DEV_MINISIGN_PASSWORD | minisign -S -s $keyPath -m $manifestPath -t "channel:dev version:$($env:VERSION)"
+            }
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           } finally {
             Remove-Item -Force -ErrorAction SilentlyContinue $keyPath
@@ -124,20 +140,27 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $msiPath = $env:MSI_PATH
-          gh release create dev-latest `
-            $msiPath `
-            "$msiPath.minisig" `
-            "target\release-dev\manifest-dev.json" `
-            "target\release-dev\manifest-dev.json.minisig" `
-            --prerelease `
-            --title "Dev channel ($($env:VERSION))" `
-            --notes "Signed dev channel update manifest and MSI." `
-            --clobber
-          if ($LASTEXITCODE -ne 0) {
+          gh release view dev-latest *> $null
+          if ($LASTEXITCODE -eq 0) {
             gh release upload dev-latest `
               $msiPath `
               "$msiPath.minisig" `
               "target\release-dev\manifest-dev.json" `
               "target\release-dev\manifest-dev.json.minisig" `
               --clobber
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            gh release edit dev-latest `
+              --title "Dev channel ($($env:VERSION))" `
+              --notes "Signed dev channel update manifest and MSI."
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } else {
+            gh release create dev-latest `
+              $msiPath `
+              "$msiPath.minisig" `
+              "target\release-dev\manifest-dev.json" `
+              "target\release-dev\manifest-dev.json.minisig" `
+              --prerelease `
+              --title "Dev channel ($($env:VERSION))" `
+              --notes "Signed dev channel update manifest and MSI."
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }

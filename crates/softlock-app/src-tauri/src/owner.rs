@@ -30,11 +30,10 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
-    DispatchMessageW, GetCursorPos, GetMessageW, GetWindowThreadProcessId, HWND_MESSAGE,
-    IDI_APPLICATION, LoadIconW, MF_GRAYED, MF_STRING, MSG, PostMessageW, PostQuitMessage,
-    RegisterClassW, SendMessageW, SetForegroundWindow, TPM_RIGHTBUTTON, TrackPopupMenu,
-    TranslateMessage, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_HOTKEY, WM_LBUTTONUP, WM_RBUTTONUP,
-    WNDCLASSW,
+    DispatchMessageW, GetCursorPos, GetMessageW, GetWindowThreadProcessId, IDI_APPLICATION,
+    LoadIconW, MF_GRAYED, MF_STRING, MSG, PostMessageW, PostQuitMessage, RegisterClassW,
+    SendMessageW, SetForegroundWindow, TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage, WM_CLOSE,
+    WM_COMMAND, WM_DESTROY, WM_HOTKEY, WM_LBUTTONUP, WM_RBUTTONUP, WNDCLASSW,
 };
 use windows::core::PCWSTR;
 
@@ -46,9 +45,11 @@ const WM_REFRESH: u32 = 0x8001;
 /// The settings command posts this. The window proc runs the same lock as the tray.
 pub const WM_LOCK_APP: u32 = 0x8002;
 const WM_REPLACE_HOTKEY: u32 = 0x8003;
+const WM_SHOW_MAIN: u32 = 0x8004;
 pub const CMD_LOCK: usize = 10;
 pub const CMD_QUIT: usize = 11;
 pub const CMD_HARD_LOCK: usize = 12;
+pub const CMD_OPEN: usize = 13;
 
 const HOTKEY_UNKNOWN: u8 = 0;
 const HOTKEY_REGISTERED: u8 = 1;
@@ -140,6 +141,7 @@ pub fn run(app: Option<AppHandle>) -> i32 {
     start_lock_worker();
     thread::spawn(watch_states);
     thread::spawn(watch_config_file);
+    thread::spawn(watch_auto_updates);
     let code = window_loop();
     // The watch thread blocks in ReadFile until the next StateChanged. Cancelling
     // that read lets the process leave without joining it.
@@ -148,6 +150,7 @@ pub fn run(app: Option<AppHandle>) -> i32 {
     if let Some(sender) = LOCK_WAKE.get() {
         let _ = sender.send(TrayAction::Lock(LockSource::Hotkey));
     }
+    #[cfg(not(test))]
     if let Some(app) = APP.get() {
         app.exit(0);
     }
@@ -156,11 +159,17 @@ pub fn run(app: Option<AppHandle>) -> i32 {
 
 pub fn request_quit() -> bool {
     let raw = WINDOW.load(Ordering::Acquire);
-    if raw == 0 {
-        return false;
+    let posted = if raw != 0 {
+        let hwnd = HWND(raw as *mut core::ffi::c_void);
+        unsafe { PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) }.is_ok()
+    } else {
+        false
+    };
+    #[cfg(not(test))]
+    if let Some(app) = APP.get() {
+        app.exit(0);
     }
-    let hwnd = HWND(raw as *mut core::ffi::c_void);
-    unsafe { PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) }.is_ok()
+    posted
 }
 
 /// Same lock the settings button uses. The window proc only queues it.
@@ -286,7 +295,7 @@ pub fn update_state() -> crate::updater::UpdateStateDto {
 
 pub fn check_updates() -> crate::updater::UpdateStateDto {
     let (channel, auto_check) = update_settings_from_service();
-    match transact(RequestKind::CheckUpdate) {
+    let dto = match transact(RequestKind::CheckUpdate) {
         Ok(ResponseKind::UpToDate | ResponseKind::Available { .. }) => {
             crate::updater::check_updates_with_base(channel, auto_check, None, None)
         }
@@ -301,6 +310,33 @@ pub fn check_updates() -> crate::updater::UpdateStateDto {
             state.status = "error".to_string();
             state.error = Some("service is unavailable".to_string());
             state
+        }
+    };
+    if let Some(app) = APP.get() {
+        let _ = app.emit("update-state", dto.clone());
+    }
+    dto
+}
+
+/// Runs periodic background update checks when `auto_check` is enabled.
+/// Makes zero outbound network connections when `auto_check` is off.
+fn watch_auto_updates() {
+    let mut initial = true;
+    while !QUIT.load(Ordering::Acquire) {
+        let wait_secs = if initial { 5 } else { 6 * 60 * 60 };
+        initial = false;
+        for _ in 0..wait_secs {
+            if QUIT.load(Ordering::Acquire) {
+                return;
+            }
+            thread::sleep(Duration::from_secs(1));
+        }
+        if QUIT.load(Ordering::Acquire) || current_view().locked() {
+            continue;
+        }
+        let (_channel, auto_check) = update_settings_from_service();
+        if auto_check {
+            let _ = check_updates();
         }
     }
 }
@@ -334,10 +370,19 @@ pub fn save_settings(
     };
     let previous_hotkey =
         actions::hotkey_from_document(&previous_toml).unwrap_or_else(actions::default_hotkey);
-    match transact(RequestKind::PutConfig {
+    let put = match transact(RequestKind::PutConfig {
         toml: toml.clone(),
         base_revision: revision,
     }) {
+        Ok(ResponseKind::NeedsConfirmation { .. }) if confirm_sensitive_change() => {
+            transact(RequestKind::PutConfig {
+                toml: toml.clone(),
+                base_revision: revision,
+            })
+        }
+        other => other,
+    };
+    match put {
         Ok(ResponseKind::Applied) => {
             if !keep_hotkey_registered(&previous_hotkey, &toml, Some(previous_toml)) {
                 return Err(vec![
@@ -521,10 +566,30 @@ pub enum PinSend {
     Failed,
 }
 
+pub fn confirm_sensitive_change() -> bool {
+    matches!(
+        transact(RequestKind::ConfirmSensitiveChange {
+            token: Secret::new(b""),
+        }),
+        Ok(ResponseKind::Ok)
+    )
+}
+
 pub fn send_pin(pin: Secret) -> PinSend {
+    let retry_pin = Secret::new(pin.expose());
     match transact(RequestKind::SetPin { pin }) {
         Ok(ResponseKind::Ok) => PinSend::Stored,
-        Ok(ResponseKind::NeedsConfirmation { .. }) => PinSend::NeedsConfirmation,
+        Ok(ResponseKind::NeedsConfirmation { .. }) => {
+            if confirm_sensitive_change() {
+                match transact(RequestKind::SetPin { pin: retry_pin }) {
+                    Ok(ResponseKind::Ok) => PinSend::Stored,
+                    Ok(ResponseKind::NeedsConfirmation { .. }) => PinSend::NeedsConfirmation,
+                    _ => PinSend::Failed,
+                }
+            } else {
+                PinSend::NeedsConfirmation
+            }
+        }
         _ => PinSend::Failed,
     }
 }
@@ -538,12 +603,219 @@ fn publish_current() {
     publish(&view);
 }
 
-fn publish(view: &OwnerView) {
+static CURSOR_REFRESH_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+pub fn focus_existing_instance(show_window: bool) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::FindWindowW;
+    let class_name = wide(&owner_class_name());
+    let Ok(existing) = (unsafe { FindWindowW(PCWSTR(class_name.as_ptr()), PCWSTR::null()) }) else {
+        return false;
+    };
+    if existing.0.is_null() {
+        return false;
+    }
+    if show_window {
+        let _ = unsafe { PostMessageW(Some(existing), WM_SHOW_MAIN, WPARAM(0), LPARAM(0)) };
+    }
+    true
+}
+
+fn show_main_window() {
+    #[cfg(not(test))]
     {
+        use tauri::Manager;
+        if let Some(app) = APP.get()
+            && let Some(window) = app.get_webview_window("main")
+        {
+            let _ = window.unminimize();
+            let _ = window.show();
+            let _ = window.set_focus();
+        }
+    }
+}
+
+fn input_desktop_is_default() -> bool {
+    use windows::Win32::System::StationsAndDesktops::{
+        CloseDesktop, DESKTOP_ACCESS_FLAGS, DESKTOP_CONTROL_FLAGS, GetUserObjectInformationW,
+        OpenInputDesktop, UOI_NAME,
+    };
+
+    let Ok(desk) = (unsafe {
+        OpenInputDesktop(
+            DESKTOP_CONTROL_FLAGS(0),
+            false,
+            DESKTOP_ACCESS_FLAGS(0x0001),
+        )
+    }) else {
+        return false;
+    };
+    let mut buf = [0u16; 64];
+    let mut needed: u32 = 0;
+    let ok = unsafe {
+        GetUserObjectInformationW(
+            windows::Win32::Foundation::HANDLE(desk.0),
+            UOI_NAME,
+            Some(buf.as_mut_ptr().cast::<core::ffi::c_void>()),
+            (buf.len() * 2) as u32,
+            Some(&mut needed),
+        )
+    }
+    .is_ok();
+    unsafe {
+        let _ = CloseDesktop(desk);
+    }
+    if !ok {
+        return false;
+    }
+    let nul = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    let name = String::from_utf16_lossy(&buf[..nul]);
+    name.eq_ignore_ascii_case("Default")
+}
+
+fn wait_for_default_desktop(timeout: Duration) -> bool {
+    let deadline = Instant::now() + timeout;
+    while Instant::now() < deadline {
+        if input_desktop_is_default() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    input_desktop_is_default()
+}
+
+fn switch_desktop_cursor_refresh() -> bool {
+    use windows::Win32::System::StationsAndDesktops::{
+        CloseDesktop, CreateDesktopW, DESKTOP_CONTROL_FLAGS, OpenDesktopW, SwitchDesktop,
+    };
+
+    // On Windows 11 after a WTSDisconnectSession console reconnect, DWM can
+    // leave the hardware mouse cursor plane unbound until a desktop switch
+    // (like Ctrl+Alt+Del -> Esc) occurs. Switching to a temporary desktop and
+    // immediately back to Default (~15ms) triggers the exact same Win32k/DWM
+    // cursor rebind without touching SPI_SETCURSORS, mouse trails, or PT_PEN.
+    const DESKTOP_SWITCHDESKTOP: u32 = 0x0100;
+    const DESKTOP_ALL_ACCESS: u32 = 0x000F_01FF;
+    let default_name = wide("Default");
+    let temp_name = wide("sl_cursor_refresh");
+    unsafe {
+        let Ok(default_desk) = OpenDesktopW(
+            PCWSTR(default_name.as_ptr()),
+            DESKTOP_CONTROL_FLAGS(0),
+            false,
+            DESKTOP_SWITCHDESKTOP,
+        ) else {
+            return false;
+        };
+        let Ok(temp_desk) = CreateDesktopW(
+            PCWSTR(temp_name.as_ptr()),
+            PCWSTR::null(),
+            None,
+            DESKTOP_CONTROL_FLAGS(0),
+            DESKTOP_ALL_ACCESS,
+            None,
+        ) else {
+            let _ = CloseDesktop(default_desk);
+            return false;
+        };
+        let switched = SwitchDesktop(temp_desk).is_ok();
+        if switched {
+            std::thread::sleep(Duration::from_millis(20));
+            let _ = SwitchDesktop(default_desk);
+        }
+        let _ = CloseDesktop(temp_desk);
+        let _ = CloseDesktop(default_desk);
+        switched
+    }
+}
+
+fn send_mouse_arrow_nudge() {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_MOVE, MOUSEINPUT, SendInput,
+    };
+    let step_right = [INPUT {
+        r#type: INPUT_MOUSE,
+        Anonymous: INPUT_0 {
+            mi: MOUSEINPUT {
+                dx: 4,
+                dy: 0,
+                mouseData: 0,
+                dwFlags: MOUSEEVENTF_MOVE,
+                time: 0,
+                dwExtraInfo: 0,
+            },
+        },
+    }];
+    let step_left = [INPUT {
+        r#type: INPUT_MOUSE,
+        Anonymous: INPUT_0 {
+            mi: MOUSEINPUT {
+                dx: -4,
+                dy: 0,
+                mouseData: 0,
+                dwFlags: MOUSEEVENTF_MOVE,
+                time: 0,
+                dwExtraInfo: 0,
+            },
+        },
+    }];
+    unsafe {
+        let _ = SendInput(&step_right, std::mem::size_of::<INPUT>() as i32);
+    }
+    std::thread::sleep(Duration::from_millis(30));
+    unsafe {
+        let _ = SendInput(&step_left, std::mem::size_of::<INPUT>() as i32);
+    }
+}
+
+fn unvanish_cursor_on_desktop(after_os_lock: bool) {
+    // Never touch SPI_SETMOUSETRAILS, SPI_SETCURSORSHADOW, SPI_SETCURSORS, or
+    // PT_PEN so user cursor themes, sizes, shadows, and pointer mode stay intact.
+    if after_os_lock {
+        let _ = switch_desktop_cursor_refresh();
+        std::thread::sleep(Duration::from_millis(40));
+    }
+    send_mouse_arrow_nudge();
+}
+
+fn schedule_cursor_refresh(after_os_lock: bool) {
+    if CURSOR_REFRESH_ACTIVE.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    std::thread::spawn(move || {
+        if after_os_lock {
+            // Wait until Windows actually switches back from Winlogon to the
+            // Default desktop, then pause briefly for DWM reconnect to finish.
+            if wait_for_default_desktop(Duration::from_secs(5)) {
+                std::thread::sleep(Duration::from_millis(450));
+                unvanish_cursor_on_desktop(true);
+            }
+        } else {
+            std::thread::sleep(Duration::from_millis(150));
+            unvanish_cursor_on_desktop(false);
+        }
+        CURSOR_REFRESH_ACTIVE.store(false, Ordering::Release);
+    });
+}
+
+fn publish(view: &OwnerView) {
+    let prev_state = {
         let mut slot = view_slot()
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
+        let prev = slot.state;
         *slot = view.clone();
+        prev
+    };
+    if prev_state.is_some()
+        && prev_state != Some(softlock_core::StateName::Unlocked)
+        && view.state == Some(softlock_core::StateName::Unlocked)
+    {
+        // Refresh the DWM cursor plane after unlock / Winlogon -> Default return.
+        let after_os_lock = matches!(
+            prev_state,
+            Some(softlock_core::StateName::OsLocked | softlock_core::StateName::FailingClosed)
+        );
+        schedule_cursor_refresh(after_os_lock);
     }
     write_status(view);
     let raw = WINDOW.load(Ordering::Acquire);
@@ -689,6 +961,7 @@ fn replace_registered_hotkey_on_window_thread(
     next: &actions::Hotkey,
 ) -> bool {
     unsafe {
+        let _ = windows::Win32::System::RemoteDesktop::WTSUnRegisterSessionNotification(hwnd);
         let _ = UnregisterHotKey(Some(hwnd), 1);
     }
     if register_hotkey(hwnd, next) {
@@ -1319,7 +1592,7 @@ fn window_loop() -> i32 {
     }
     let hwnd = match unsafe {
         CreateWindowExW(
-            Default::default(),
+            windows::Win32::UI::WindowsAndMessaging::WS_EX_TOOLWINDOW,
             PCWSTR(class_name.as_ptr()),
             PCWSTR(class_name.as_ptr()),
             Default::default(),
@@ -1327,7 +1600,7 @@ fn window_loop() -> i32 {
             0,
             0,
             0,
-            Some(HWND_MESSAGE),
+            None,
             None,
             Some(instance.into()),
             None,
@@ -1353,6 +1626,12 @@ fn window_loop() -> i32 {
         Ordering::Release,
     );
     add_tray(hwnd);
+    unsafe {
+        let _ = windows::Win32::System::RemoteDesktop::WTSRegisterSessionNotification(
+            hwnd,
+            windows::Win32::System::RemoteDesktop::NOTIFY_FOR_THIS_SESSION,
+        );
+    }
     publish(&current_view());
     let mut message = MSG::default();
     loop {
@@ -1366,6 +1645,7 @@ fn window_loop() -> i32 {
         }
     }
     unsafe {
+        let _ = windows::Win32::System::RemoteDesktop::WTSUnRegisterSessionNotification(hwnd);
         let _ = UnregisterHotKey(Some(hwnd), 1);
     }
     remove_tray(hwnd);
@@ -1396,13 +1676,27 @@ unsafe extern "system" fn wndproc(
         }
         WM_TRAY => {
             let event = (lparam.0 as u32) & 0xffff;
-            if event == WM_LBUTTONUP || event == WM_RBUTTONUP {
+            if event == WM_LBUTTONUP {
+                show_main_window();
+            } else if event == WM_RBUTTONUP {
                 show_menu(hwnd);
+            }
+            LRESULT(0)
+        }
+        WM_SHOW_MAIN => {
+            show_main_window();
+            LRESULT(0)
+        }
+        windows::Win32::UI::WindowsAndMessaging::WM_WTSSESSION_CHANGE => {
+            const WTS_SESSION_UNLOCK: usize = 0x8;
+            if wparam.0 == WTS_SESSION_UNLOCK {
+                schedule_cursor_refresh(true);
             }
             LRESULT(0)
         }
         WM_COMMAND => {
             match wparam.0 & 0xffff {
+                CMD_OPEN => show_main_window(),
                 CMD_LOCK => enqueue_lock(LockSource::Tray),
                 CMD_HARD_LOCK => enqueue_hard_lock(),
                 CMD_QUIT => {
@@ -1451,6 +1745,8 @@ fn show_menu(hwnd: HWND) {
         if !notice_text().is_empty() {
             let _ = AppendMenuW(menu, MF_STRING | MF_GRAYED, 3, PCWSTR(notice.as_ptr()));
         }
+        let open_label = wide(&format!("Open {}", softlock_core::PRODUCT_DISPLAY_NAME));
+        let _ = AppendMenuW(menu, MF_STRING, CMD_OPEN, PCWSTR(open_label.as_ptr()));
         let _ = AppendMenuW(menu, MF_STRING, CMD_LOCK, PCWSTR(lock_now.as_ptr()));
         let _ = AppendMenuW(
             menu,

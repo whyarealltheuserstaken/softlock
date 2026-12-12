@@ -139,6 +139,16 @@ pub fn drain_os_lock(authority: &Arc<Mutex<Authority>>) {
             .unwrap_or_else(|poison| poison.into_inner());
         guard.note_os_lock_held();
         guard.notify(Event::OsLockConfirmed);
+        drop(guard);
+        let sender = HOST_TX
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .clone();
+        if let Some(tx) = sender
+            && let Ok(frame) = encode_service(0, &ServiceToHost::Disarm)
+        {
+            let _ = tx.send(frame);
+        }
     }
 }
 
@@ -178,6 +188,10 @@ fn run_os_lock(session: u32, caller: softlock_core::Caller) -> Result<(), OsLock
     if stub_os_lock() {
         return Err(OsLockError::Failed);
     }
+    // Synchronously dismiss any open Windows Hello broker and CredDialogHost.exe
+    // BEFORE locking/disconnecting the session so no Hello dialog can ever
+    // linger on the desktop after OS unlock.
+    cancel_active_broker_for_os_lock(session);
     let clears = softlock_core::clears_disable_lock_workstation(caller);
     if clears {
         match crate::settings::clear_disable_lock_workstation_for_os_lock() {
@@ -358,6 +372,21 @@ unsafe extern "system" fn control_handler(
         // Setting STOP here would drop the guard while the session is open.
         set_status(SERVICE_STOP_PENDING, 0, 2_000);
         STOP_REQUESTED.store(true, Ordering::Release);
+        cancel_active_broker();
+    }
+    if control == SERVICE_CONTROL_SESSIONCHANGE {
+        const WTS_CONSOLE_CONNECT: u32 = 0x1;
+        const WTS_CONSOLE_DISCONNECT: u32 = 0x2;
+        if matches!(
+            event_type,
+            WTS_CONSOLE_CONNECT
+                | WTS_CONSOLE_DISCONNECT
+                | WTS_SESSION_LOCK
+                | WTS_SESSION_UNLOCK
+                | WTS_SESSION_LOGON
+        ) {
+            cancel_active_broker();
+        }
     }
     if let Some(event) = session_event(control, event_type, data, console_session())
         && let Some(sender) = SESSION_TX
@@ -589,6 +618,8 @@ fn product_state_from_status(text: &str) -> softlock_core::ProductState {
 fn serve(probe: Option<PathBuf>) -> i32 {
     let data_dir = crate::service_data_directory();
     let store = crate::secrets::verify_service_directory(&data_dir);
+    crate::platform::restore_leftover_lid_action();
+    maybe_relaunch_app_after_update(&data_dir);
     let log = log_path();
     let mut logged = false;
     if store.is_ok() && log.parent() == Some(data_dir.as_path()) {
@@ -786,8 +817,11 @@ fn owner_authenticated(guard: &mut Authority, event: SessionEvent) -> bool {
     let unlock_after_away = matches!(event, SessionEvent::OsUnlocked)
         && DISCONNECT_HELD.load(Ordering::Acquire)
         && OWNER_WAS_AWAY.load(Ordering::Acquire);
+    let unlock_after_workstation_lock = matches!(event, SessionEvent::OsUnlocked)
+        && !DISCONNECT_HELD.load(Ordering::Acquire)
+        && guard.platform_mut().owner_back();
     let logon = matches!(event, SessionEvent::Logon);
-    if !unlock_after_away && !logon {
+    if !unlock_after_away && !unlock_after_workstation_lock && !logon {
         return false;
     }
     if guard.platform_mut().repair_leftover().is_err() {
@@ -852,22 +886,14 @@ fn dispatch_arm_now(authority: &Arc<Mutex<Authority>>, arm: &ArmWait) -> bool {
         arm.unclaim_dispatch();
         return false;
     };
-    let (pin, password, hello) = {
+    let methods_msg = {
         let guard = authority
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
-        let (pin, password) = guard.unlock_offers();
-        (pin, password, guard.hello_offered())
+        unlock_methods_message(&guard)
     };
     let methods_id = ARM_MSG_ID.fetch_add(1, Ordering::Relaxed);
-    if let Ok(frame) = encode_service(
-        methods_id,
-        &ServiceToHost::Methods {
-            pin,
-            password,
-            hello,
-        },
-    ) {
+    if let Ok(frame) = encode_service(methods_id, &methods_msg) {
         let _ = tx.send(frame);
     }
     let arm_id = ARM_MSG_ID.fetch_add(1, Ordering::Relaxed);
@@ -880,16 +906,102 @@ fn dispatch_arm_now(authority: &Arc<Mutex<Authority>>, arm: &ArmWait) -> bool {
     false
 }
 
+const STOP_IDLE_HOST_EVENT: &str = r"Global\sl_stop_idle_host";
+
+fn create_stop_idle_event() -> Option<HANDLE> {
+    use windows::Win32::Security::Authorization::{
+        ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+    };
+    use windows::Win32::Security::PSECURITY_DESCRIPTOR;
+    use windows::Win32::System::Threading::CreateEventW;
+
+    let sddl = wide("D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x00100002;;;AU)");
+    let mut sd = PSECURITY_DESCRIPTOR::default();
+    let ok = unsafe {
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            PCWSTR(sddl.as_ptr()),
+            SDDL_REVISION_1,
+            &mut sd,
+            None,
+        )
+    };
+    let sa = if ok.is_ok() {
+        Some(SECURITY_ATTRIBUTES {
+            nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: sd.0,
+            bInheritHandle: false.into(),
+        })
+    } else {
+        None
+    };
+    let name = wide(STOP_IDLE_HOST_EVENT);
+    let handle = unsafe {
+        CreateEventW(
+            sa.as_ref().map(|s| s as *const _),
+            false,
+            false,
+            PCWSTR(name.as_ptr()),
+        )
+    }
+    .ok();
+    if ok.is_ok() && !sd.0.is_null() {
+        unsafe {
+            let _ = windows::Win32::Foundation::LocalFree(Some(
+                windows::Win32::Foundation::HLOCAL(sd.0),
+            ));
+        }
+    }
+    handle
+}
+
+pub fn request_stop_idle_host() {
+    use windows::Win32::System::Threading::{EVENT_MODIFY_STATE, OpenEventW, SetEvent};
+    let name = wide(STOP_IDLE_HOST_EVENT);
+    if let Ok(handle) = unsafe { OpenEventW(EVENT_MODIFY_STATE, false, PCWSTR(name.as_ptr())) } {
+        unsafe {
+            let _ = SetEvent(handle);
+            let _ = CloseHandle(handle);
+        }
+        // Give the service supervisor loop a moment to stop the idle lockhost
+        // before Windows Installer's InstallValidate scans running processes.
+        thread::sleep(Duration::from_millis(350));
+    }
+}
+
 fn supervise(
     authority: Arc<Mutex<Authority>>,
     writer: Arc<Mutex<Option<std::sync::mpsc::Sender<Vec<u8>>>>>,
     host: Arc<Mutex<Option<HostChild>>>,
     arm: ArmWait,
 ) {
+    let stop_idle_event = create_stop_idle_event();
+    let mut pause_idle_until: Option<Instant> = None;
     let mut last_wedged_check = Instant::now() - WEDGED_CHECK_INTERVAL;
     while !STOP.load(Ordering::Acquire) {
         if arm.is_waiting() {
+            pause_idle_until = None;
             let _ = dispatch_arm_now(&authority, &arm);
+        }
+        if let Some(ev) = stop_idle_event
+            && unsafe { WaitForSingleObject(ev, 0) } == WAIT_OBJECT_0
+        {
+            let is_unlocked = !arm.is_waiting()
+                && authority
+                    .try_lock()
+                    .map(|g| *g.state() == LockState::Unlocked)
+                    .unwrap_or(false);
+            if is_unlocked {
+                if let Some(child) = host
+                    .lock()
+                    .unwrap_or_else(|poison| poison.into_inner())
+                    .take()
+                {
+                    let _ = child.stop();
+                }
+                *writer.lock().unwrap_or_else(|poison| poison.into_inner()) = None;
+                forget_host_writer();
+                pause_idle_until = Some(Instant::now() + Duration::from_secs(30));
+            }
         }
         let check_wedged = last_wedged_check.elapsed() >= WEDGED_CHECK_INTERVAL;
         if check_wedged {
@@ -930,7 +1042,11 @@ fn supervise(
             forget_host_writer();
         }
         drain_os_lock(&authority);
-        if !signed_in && let HostAction::Respawn { arm: arm_again } = action {
+        let idle_paused = pause_idle_until.is_some_and(|until| Instant::now() < until);
+        if !signed_in
+            && let HostAction::Respawn { arm: arm_again } = action
+            && (arm_again || !idle_paused)
+        {
             // The previous wait must not stay Waiting across this process.
             arm.failed();
             if let Some(child) = host
@@ -944,22 +1060,14 @@ fn supervise(
                 *writer.lock().unwrap_or_else(|poison| poison.into_inner()) =
                     Some(child.writer.clone());
                 if arm_again {
-                    let (pin, password, hello) = {
+                    let methods_msg = {
                         let guard = authority
                             .lock()
                             .unwrap_or_else(|poison| poison.into_inner());
-                        let (pin, password) = guard.unlock_offers();
-                        (pin, password, guard.hello_offered())
+                        unlock_methods_message(&guard)
                     };
                     let methods_id = ARM_MSG_ID.fetch_add(1, Ordering::Relaxed);
-                    if let Ok(frame) = encode_service(
-                        methods_id,
-                        &ServiceToHost::Methods {
-                            pin,
-                            password,
-                            hello,
-                        },
-                    ) {
+                    if let Ok(frame) = encode_service(methods_id, &methods_msg) {
                         let _ = child.writer.send(frame);
                     }
                     let arm_id = ARM_MSG_ID.fetch_add(1, Ordering::Relaxed);
@@ -1021,6 +1129,13 @@ fn release_returned_owner(authority: &Arc<Mutex<Authority>>) -> bool {
 }
 
 fn finish_sign_in(guard: &mut Authority) {
+    cancel_active_broker();
+    if BROKER_USED_IN_LOCK.swap(false, Ordering::AcqRel) {
+        let session = console_session();
+        thread::spawn(move || {
+            terminate_session_credential_ui_broker(session);
+        });
+    }
     MARKER_SEEN.store(false, Ordering::Release);
     OWNER_WAS_AWAY.store(false, Ordering::Release);
     DISCONNECT_HELD.store(false, Ordering::Release);
@@ -1354,7 +1469,8 @@ fn launch_host(read: HANDLE, write: HANDLE, allow_panic: bool) -> std::io::Resul
                 None,
                 None,
                 true,
-                windows::Win32::System::Threading::CREATE_UNICODE_ENVIRONMENT,
+                windows::Win32::System::Threading::CREATE_UNICODE_ENVIRONMENT
+                    | windows::Win32::System::Threading::CREATE_NO_WINDOW,
                 Some(environment.as_mut_ptr().cast()),
                 PCWSTR::null(),
                 &startup,
@@ -1407,7 +1523,8 @@ fn launch_in_console(
             None,
             None,
             true,
-            windows::Win32::System::Threading::CREATE_UNICODE_ENVIRONMENT,
+            windows::Win32::System::Threading::CREATE_UNICODE_ENVIRONMENT
+                | windows::Win32::System::Threading::CREATE_NO_WINDOW,
             Some(environment.cast()),
             PCWSTR::null(),
             startup,
@@ -1672,6 +1789,144 @@ fn lock_host_exe() -> std::io::Result<PathBuf> {
 }
 
 static BROKER_ACTIVE: AtomicBool = AtomicBool::new(false);
+static BROKER_USED_IN_LOCK: AtomicBool = AtomicBool::new(false);
+static ACTIVE_BROKER_PROC: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static ACTIVE_BROKER_CANCEL: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+fn terminate_session_credential_ui_broker(target_session: u32) {
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+        TH32CS_SNAPPROCESS,
+    };
+    use windows::Win32::System::RemoteDesktop::ProcessIdToSessionId;
+    use windows::Win32::System::Threading::{OpenProcess, PROCESS_TERMINATE};
+
+    let Ok(snap) = (unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }) else {
+        return;
+    };
+    let mut entry = PROCESSENTRY32W {
+        dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+        ..Default::default()
+    };
+    if unsafe { Process32FirstW(snap, &mut entry) }.is_ok() {
+        loop {
+            let nul = entry
+                .szExeFile
+                .iter()
+                .position(|&c| c == 0)
+                .unwrap_or(entry.szExeFile.len());
+            let name = String::from_utf16_lossy(&entry.szExeFile[..nul]);
+            if name.eq_ignore_ascii_case("CredentialUIBroker.exe")
+                || name.eq_ignore_ascii_case("CredDialogHost.exe")
+            {
+                let mut sess = u32::MAX;
+                if unsafe { ProcessIdToSessionId(entry.th32ProcessID, &mut sess) }.is_ok()
+                    && sess == target_session
+                    && let Ok(proc_handle) =
+                        unsafe { OpenProcess(PROCESS_TERMINATE, false, entry.th32ProcessID) }
+                {
+                    unsafe {
+                        let _ = TerminateProcess(proc_handle, 0);
+                        let _ = CloseHandle(proc_handle);
+                    }
+                }
+            }
+            if unsafe { Process32NextW(snap, &mut entry) }.is_err() {
+                break;
+            }
+        }
+    }
+    unsafe {
+        let _ = CloseHandle(snap);
+    }
+}
+
+fn cancel_active_broker_for_os_lock(session: u32) {
+    let cancel_raw = ACTIVE_BROKER_CANCEL.swap(0, Ordering::AcqRel);
+    let proc_raw = ACTIVE_BROKER_PROC.swap(0, Ordering::AcqRel);
+    let used = BROKER_USED_IN_LOCK.swap(false, Ordering::AcqRel);
+    if cancel_raw != 0 {
+        unsafe {
+            let _ = windows::Win32::System::Threading::SetEvent(HANDLE(
+                cancel_raw as *mut std::ffi::c_void,
+            ));
+        }
+    }
+    if proc_raw != 0 {
+        let h = HANDLE(proc_raw as *mut std::ffi::c_void);
+        unsafe {
+            if WaitForSingleObject(h, 150) != WAIT_OBJECT_0 {
+                let _ = TerminateProcess(h, 1);
+            }
+        }
+    }
+    if used || proc_raw != 0 || cancel_raw != 0 {
+        terminate_session_credential_ui_broker(session);
+    }
+}
+
+fn cancel_active_broker() {
+    let cancel_raw = ACTIVE_BROKER_CANCEL.swap(0, Ordering::AcqRel);
+    let proc_raw = ACTIVE_BROKER_PROC.swap(0, Ordering::AcqRel);
+    if cancel_raw == 0 && proc_raw == 0 {
+        return;
+    }
+    if cancel_raw != 0 {
+        unsafe {
+            let _ = windows::Win32::System::Threading::SetEvent(HANDLE(
+                cancel_raw as *mut std::ffi::c_void,
+            ));
+        }
+    }
+    // WinRT UserConsentVerifier ignores IAsyncOperation::Cancel() and UIPI
+    // blocks medium-integrity WM_CLOSE to CredentialUIBroker.exe. Because the
+    // service runs as LocalSystem and opened this prompt (proc_raw != 0),
+    // terminate the console session's CredentialUIBroker.exe so the Windows
+    // Hello dialog closes immediately.
+    let session = console_session();
+    thread::spawn(move || {
+        if proc_raw != 0 {
+            let h = HANDLE(proc_raw as *mut std::ffi::c_void);
+            unsafe {
+                // Allow up to 1.2s for the broker's STA message loop to finish
+                // WinRT IAsyncOperation::Cancel() cleanly before fallback kill.
+                if WaitForSingleObject(h, 1_200) != WAIT_OBJECT_0 {
+                    let _ = TerminateProcess(h, 1);
+                }
+            }
+        }
+        terminate_session_credential_ui_broker(session);
+    });
+}
+
+fn create_inheritable_cancel_event() -> Option<HANDLE> {
+    let sa = SECURITY_ATTRIBUTES {
+        nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+        lpSecurityDescriptor: core::ptr::null_mut(),
+        bInheritHandle: true.into(),
+    };
+    unsafe {
+        windows::Win32::System::Threading::CreateEventW(Some(&sa), true, false, PCWSTR::null()).ok()
+    }
+}
+
+fn unlock_methods_message(guard: &Authority) -> ServiceToHost {
+    let (pin, password) = guard.unlock_offers();
+    let hello = guard.hello_offered() && broker_exe().is_ok();
+    let order = guard
+        .offered_methods()
+        .into_iter()
+        .filter(|m| hello || *m != softlock_core::MethodId::windows_hello())
+        .map(|m| m.as_str().to_string())
+        .collect();
+    ServiceToHost::Methods {
+        pin,
+        password,
+        hello,
+        order,
+    }
+}
 
 fn broker_exe() -> std::io::Result<PathBuf> {
     let current = std::env::current_exe()?;
@@ -1707,7 +1962,8 @@ fn run_broker_verification(
         BROKER_ACTIVE.store(false, Ordering::Release);
         return;
     };
-    let process = match launch_broker(child_read, child_write) {
+    let cancel_event = create_inheritable_cancel_event();
+    let process = match launch_broker(child_read, child_write, cancel_event) {
         Ok(process) => process,
         Err(_) => {
             unsafe {
@@ -1715,6 +1971,9 @@ fn run_broker_verification(
                 let _ = CloseHandle(child_write);
                 let _ = CloseHandle(parent_read);
                 let _ = CloseHandle(parent_write);
+                if let Some(ev) = cancel_event {
+                    let _ = CloseHandle(ev);
+                }
             }
             finish_passthrough(&host_replies);
             BROKER_ACTIVE.store(false, Ordering::Release);
@@ -1740,6 +1999,126 @@ fn run_broker_verification(
     let done = Arc::new(AtomicBool::new(false));
     let watchdog_done = Arc::clone(&done);
     let proc_raw = process.0 as usize;
+    let cancel_raw = cancel_event.map(|h| h.0 as usize).unwrap_or(0);
+    BROKER_USED_IN_LOCK.store(true, Ordering::Release);
+    ACTIVE_BROKER_PROC.store(proc_raw, Ordering::Release);
+    if cancel_raw != 0 {
+        ACTIVE_BROKER_CANCEL.store(cancel_raw, Ordering::Release);
+    }
+    thread::spawn(move || {
+        let deadline = Instant::now() + Duration::from_millis(PASSTHROUGH_TIMEOUT_MS + 5_000);
+        while Instant::now() < deadline {
+            if watchdog_done.load(Ordering::Acquire) {
+                return;
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+        if !watchdog_done.load(Ordering::Acquire) {
+            if cancel_raw != 0 {
+                unsafe {
+                    let _ = windows::Win32::System::Threading::SetEvent(HANDLE(
+                        cancel_raw as *mut std::ffi::c_void,
+                    ));
+                }
+                thread::sleep(Duration::from_millis(500));
+            }
+            unsafe {
+                let _ = TerminateProcess(HANDLE(proc_raw as *mut std::ffi::c_void), 1);
+            }
+        }
+    });
+    let verdict = read_prefixed_frame(&mut reader)
+        .ok()
+        .and_then(|frame| decode_broker_frame(&frame).ok());
+    done.store(true, Ordering::Release);
+    let _ = ACTIVE_BROKER_PROC.compare_exchange(proc_raw, 0, Ordering::AcqRel, Ordering::Acquire);
+    if cancel_raw != 0 {
+        let _ = ACTIVE_BROKER_CANCEL.compare_exchange(
+            cancel_raw,
+            0,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        );
+    }
+    unsafe {
+        let _ = WaitForSingleObject(process, 2_000);
+        let _ = TerminateProcess(process, 0);
+        let _ = CloseHandle(process);
+        if let Some(ev) = cancel_event {
+            let _ = CloseHandle(ev);
+        }
+    }
+    finish_passthrough(&host_replies);
+    if let Some(message) = verdict {
+        let (unlocked, methods_msg) = {
+            let mut guard = authority
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            let unlocked = guard.accept_broker(message).unwrap_or(false);
+            let methods_msg = unlock_methods_message(&guard);
+            (unlocked, methods_msg)
+        };
+        if unlocked {
+            BROKER_USED_IN_LOCK.store(false, Ordering::Release);
+            if let Ok(frame) = encode_service(0, &ServiceToHost::Disarm) {
+                let _ = host_replies.send(frame);
+            }
+        } else if let Ok(frame) = encode_service(0, &methods_msg) {
+            let _ = host_replies.send(frame);
+        }
+    }
+    BROKER_ACTIVE.store(false, Ordering::Release);
+}
+
+fn run_sensitive_broker_confirmation(
+    nonce: LaunchNonce,
+    authority: &Arc<Mutex<Authority>>,
+) -> bool {
+    if BROKER_ACTIVE.swap(true, Ordering::AcqRel) {
+        return false;
+    }
+    let pipes = inheritable_pipe(false)
+        .and_then(|(pr, cw)| inheritable_pipe(true).map(|(pw, cr)| (pr, cw, pw, cr)));
+    let Ok((parent_read, child_write, parent_write, child_read)) = pipes else {
+        BROKER_ACTIVE.store(false, Ordering::Release);
+        return false;
+    };
+    let process = match launch_broker(child_read, child_write, None) {
+        Ok(process) => process,
+        Err(_) => {
+            unsafe {
+                let _ = CloseHandle(child_read);
+                let _ = CloseHandle(child_write);
+                let _ = CloseHandle(parent_read);
+                let _ = CloseHandle(parent_write);
+            }
+            BROKER_ACTIVE.store(false, Ordering::Release);
+            return false;
+        }
+    };
+    unsafe {
+        let _ = CloseHandle(child_read);
+        let _ = CloseHandle(child_write);
+    }
+    let mut writer = unsafe { std::fs::File::from_raw_handle(parent_write.0) };
+    let mut reader = unsafe { std::fs::File::from_raw_handle(parent_read.0) };
+    if let Ok(frame) = encode_service_to_broker(
+        1,
+        &ServiceToBroker::VerifyHello {
+            nonce: NonceBytes::from_nonce(&nonce),
+            reason: format!(
+                "Confirm {} setting change",
+                softlock_core::PRODUCT_DISPLAY_NAME
+            ),
+        },
+    ) {
+        let _ = write_prefixed_frame(&mut writer, &frame);
+    }
+    drop(writer);
+    let done = Arc::new(AtomicBool::new(false));
+    let watchdog_done = Arc::clone(&done);
+    let proc_raw = process.0 as usize;
+    ACTIVE_BROKER_PROC.store(proc_raw, Ordering::Release);
     thread::spawn(move || {
         let deadline = Instant::now() + Duration::from_millis(PASSTHROUGH_TIMEOUT_MS + 5_000);
         while Instant::now() < deadline {
@@ -1758,34 +2137,52 @@ fn run_broker_verification(
         .ok()
         .and_then(|frame| decode_broker_frame(&frame).ok());
     done.store(true, Ordering::Release);
-    unsafe {
-        let _ = WaitForSingleObject(process, 2_000);
-        let _ = TerminateProcess(process, 0);
-        let _ = CloseHandle(process);
-    }
-    finish_passthrough(&host_replies);
-    if let Some(message) = verdict {
-        let unlocked = {
-            let mut guard = authority
-                .lock()
-                .unwrap_or_else(|poison| poison.into_inner());
-            guard.accept_broker(message).unwrap_or(false)
-        };
-        if unlocked && let Ok(frame) = encode_service(0, &ServiceToHost::Disarm) {
-            let _ = host_replies.send(frame);
-        }
-    }
+    let _ = ACTIVE_BROKER_PROC.compare_exchange(proc_raw, 0, Ordering::AcqRel, Ordering::Acquire);
+    let verified = if let Some(message) = verdict {
+        let mut guard = authority
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        guard
+            .accept_sensitive_broker_verdict(message)
+            .unwrap_or(false)
+    } else {
+        false
+    };
     BROKER_ACTIVE.store(false, Ordering::Release);
+    let cleanup_raw = process.0 as usize;
+    thread::spawn(move || {
+        let h = HANDLE(cleanup_raw as *mut std::ffi::c_void);
+        unsafe {
+            let _ = WaitForSingleObject(h, 2_000);
+            let _ = TerminateProcess(h, 0);
+            let _ = CloseHandle(h);
+        }
+    });
+    verified
 }
 
-fn launch_broker(read: HANDLE, write: HANDLE) -> std::io::Result<HANDLE> {
+fn launch_broker(
+    read: HANDLE,
+    write: HANDLE,
+    cancel_event: Option<HANDLE>,
+) -> std::io::Result<HANDLE> {
     let broker = broker_exe()?;
-    let command = format!(
-        "\"{}\" --service-broker --read {} --write {}",
-        broker.display(),
-        read.0 as usize,
-        write.0 as usize
-    );
+    let command = if let Some(ev) = cancel_event {
+        format!(
+            "\"{}\" --service-broker --read {} --write {} --cancel {}",
+            broker.display(),
+            read.0 as usize,
+            write.0 as usize,
+            ev.0 as usize,
+        )
+    } else {
+        format!(
+            "\"{}\" --service-broker --read {} --write {}",
+            broker.display(),
+            read.0 as usize,
+            write.0 as usize,
+        )
+    };
     let mut command_wide = wide(&command);
     let mut desktop = wide(r"winsta0\default");
     let startup = STARTUPINFOW {
@@ -1804,7 +2201,7 @@ fn launch_broker(read: HANDLE, write: HANDLE) -> std::io::Result<HANDLE> {
                 None,
                 None,
                 true,
-                Default::default(),
+                windows::Win32::System::Threading::CREATE_NO_WINDOW,
                 None,
                 PCWSTR::null(),
                 &startup,
@@ -1817,6 +2214,117 @@ fn launch_broker(read: HANDLE, write: HANDLE) -> std::io::Result<HANDLE> {
         let _ = CloseHandle(info.hThread);
     }
     Ok(info.hProcess)
+}
+
+fn maybe_relaunch_app_after_update(data_dir: &Path) {
+    let flag = data_dir.join("relaunch-app.flag");
+    let Ok(meta) = std::fs::symlink_metadata(&flag) else {
+        return;
+    };
+    if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+        return;
+    }
+    let _ = std::fs::remove_file(&flag);
+    let Ok(current) = std::env::current_exe() else {
+        return;
+    };
+    let app_exe = current
+        .parent()
+        .unwrap_or(Path::new("."))
+        .join("softlock-app.exe");
+    if !app_exe.is_file() {
+        return;
+    }
+    thread::spawn(move || {
+        // Wait briefly so the newly started service pipe is listening before the app opens.
+        thread::sleep(Duration::from_millis(1_500));
+        let _ = launch_app_in_console(&app_exe);
+    });
+}
+
+fn launch_app_in_console(app_exe: &Path) -> std::io::Result<()> {
+    let command = format!("\"{}\"", app_exe.display());
+    let mut command_wide = wide(&command);
+    let mut desktop = wide(r"winsta0\default");
+    let startup = STARTUPINFOW {
+        cb: std::mem::size_of::<STARTUPINFOW>() as u32,
+        lpDesktop: PWSTR(desktop.as_mut_ptr()),
+        ..STARTUPINFOW::default()
+    };
+    let mut info = PROCESS_INFORMATION::default();
+    if current_session() == 0 {
+        let _ = enable_launch_privileges();
+        let console = console_session();
+        unsafe {
+            let mut user_token = HANDLE::default();
+            WTSQueryUserToken(console, &mut user_token)
+                .map_err(|e| std::io::Error::from_raw_os_error(e.code().0))?;
+            let mut primary = HANDLE::default();
+            let duplicated = DuplicateTokenEx(
+                user_token,
+                TOKEN_ALL_ACCESS,
+                None,
+                windows::Win32::Security::SecurityImpersonation,
+                TokenPrimary,
+                &mut primary,
+            );
+            let _ = CloseHandle(user_token);
+            duplicated.map_err(|e| std::io::Error::from_raw_os_error(e.code().0))?;
+            let mut env: *mut core::ffi::c_void = core::ptr::null_mut();
+            let has_env = windows::Win32::System::Environment::CreateEnvironmentBlock(
+                &mut env,
+                Some(primary),
+                false,
+            )
+            .is_ok();
+            let flags = if has_env {
+                windows::Win32::System::Threading::CREATE_UNICODE_ENVIRONMENT
+            } else {
+                windows::Win32::System::Threading::PROCESS_CREATION_FLAGS(0)
+            };
+            let created = CreateProcessAsUserW(
+                Some(primary),
+                PCWSTR::null(),
+                Some(PWSTR(command_wide.as_mut_ptr())),
+                None,
+                None,
+                false,
+                flags,
+                if has_env { Some(env) } else { None },
+                PCWSTR::null(),
+                &startup,
+                &mut info,
+            );
+            if has_env {
+                let _ = windows::Win32::System::Environment::DestroyEnvironmentBlock(env);
+            }
+            let _ = CloseHandle(primary);
+            created.map_err(|e| std::io::Error::from_raw_os_error(e.code().0))?;
+            let _ = CloseHandle(info.hThread);
+            let _ = CloseHandle(info.hProcess);
+        }
+    } else {
+        let created = unsafe {
+            CreateProcessW(
+                PCWSTR::null(),
+                Some(PWSTR(command_wide.as_mut_ptr())),
+                None,
+                None,
+                false,
+                windows::Win32::System::Threading::PROCESS_CREATION_FLAGS(0),
+                None,
+                PCWSTR::null(),
+                &startup,
+                &mut info,
+            )
+        };
+        created.map_err(|e| std::io::Error::from_raw_os_error(e.code().0))?;
+        unsafe {
+            let _ = CloseHandle(info.hThread);
+            let _ = CloseHandle(info.hProcess);
+        }
+    }
+    Ok(())
 }
 
 fn launch_broker_in_console(
@@ -1847,7 +2355,7 @@ fn launch_broker_in_console(
             None,
             None,
             true,
-            Default::default(),
+            windows::Win32::System::Threading::CREATE_NO_WINDOW,
             None,
             PCWSTR::null(),
             startup,
@@ -1933,7 +2441,28 @@ fn serve_client(pipe: HANDLE, authority: &Arc<Mutex<Authority>>) {
             break;
         }
         let decoded_subscribe = subscribe_request(&frame);
-        let mut response = {
+        let confirm_broker_nonce = if role == softlock_core::Role::App
+            && matches!(
+                softlock_core::decode_request_frame(&frame),
+                Ok(softlock_core::DecodedRequest {
+                    kind: softlock_core::RequestKind::ConfirmSensitiveChange { .. },
+                    ..
+                })
+            ) {
+            let mut guard = authority
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            guard.begin_sensitive_confirmation()
+        } else {
+            None
+        };
+        let mut response = if let Some(nonce) = confirm_broker_nonce {
+            if run_sensitive_broker_confirmation(nonce, authority) {
+                softlock_core::ResponseKind::Ok
+            } else {
+                softlock_core::ResponseKind::Unauthorized
+            }
+        } else {
             let mut guard = authority
                 .lock()
                 .unwrap_or_else(|poison| poison.into_inner());

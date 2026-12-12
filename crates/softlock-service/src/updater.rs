@@ -21,25 +21,63 @@ pub trait UpdateInstaller: Send + Sync {
     fn install_verified(&self, version: &str, staged_msi: &Path) -> Result<(), String>;
 }
 
-/// Production Windows installer runner invoking `msiexec.exe /i <path> /qn`.
+/// Production Windows installer runner invoking canonical
+/// `%SystemRoot%\System32\msiexec.exe /i <path> /qn /norestart REBOOT=ReallySuppress /l*v <log>`.
 pub struct MsiExecInstaller;
 
 impl UpdateInstaller for MsiExecInstaller {
     #[cfg(windows)]
-    fn install_verified(&self, _version: &str, staged_msi: &Path) -> Result<(), String> {
+    fn install_verified(&self, version: &str, staged_msi: &Path) -> Result<(), String> {
+        use std::os::windows::process::CommandExt;
         use std::process::{Command, Stdio};
+
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
         let Some(path_str) = staged_msi.to_str() else {
             return Err("staged installer path is not valid UTF-8".to_string());
         };
-        Command::new("msiexec.exe")
-            .args(["/i", path_str, "/qn"])
+        let system_root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_string());
+        let msiexec = Path::new(&system_root).join("System32").join("msiexec.exe");
+        let log_path = crate::authority::service_data_directory().join("update-install.log");
+        let log_str = log_path.to_string_lossy().into_owned();
+        let relaunch_flag = crate::authority::service_data_directory().join("relaunch-app.flag");
+        let _ = fs::write(&relaunch_flag, version.as_bytes());
+
+        let mut child = Command::new(&msiexec)
+            .args([
+                "/i",
+                path_str,
+                "/qn",
+                "/norestart",
+                "REBOOT=ReallySuppress",
+                "/l*v",
+                &log_str,
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
-            .map(|_| ())
-            .map_err(|err| format!("failed to start installer: {err}"))
+            .map_err(|err| {
+                let _ = fs::remove_file(&relaunch_flag);
+                format!("failed to start installer: {err}")
+            })?;
+
+        let staged_cleanup = staged_msi.to_path_buf();
+        let ver = version.to_string();
+        std::thread::spawn(move || {
+            let result = match child.wait() {
+                Ok(status) => match status.code() {
+                    Some(0) => "ok",
+                    Some(3010) => "reboot-required",
+                    _ => "failed",
+                },
+                Err(_) => "wait-failed",
+            };
+            crate::log::audit("update-install", &[("version", &ver), ("result", result)]);
+            let _ = fs::remove_file(&staged_cleanup);
+        });
+        Ok(())
     }
 
     #[cfg(not(windows))]
@@ -128,6 +166,15 @@ impl ServiceUpdater {
         fs::create_dir_all(&self.staging_dir)
             .map_err(|_| "failed to prepare update staging directory".to_string())?;
         reject_reparse_or_symlink(&self.staging_dir)?;
+        // Prune stale staged installers before writing the new verified package.
+        if let Ok(entries) = fs::read_dir(&self.staging_dir) {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if p.extension().and_then(|e| e.to_str()) == Some("msi") {
+                    let _ = fs::remove_file(&p);
+                }
+            }
+        }
         let safe_ver: String = requested_version
             .chars()
             .map(|c| {

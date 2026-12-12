@@ -37,6 +37,7 @@ const PIN_CHAR_LIMIT: u32 = 128;
 const PASSWORD_CHAR_LIMIT: u32 = 127;
 const METHOD_PIN: u8 = 0;
 const METHOD_PASSWORD: u8 = 1;
+pub(crate) const METHOD_HELLO: u8 = 2;
 
 pub struct DevConfig {
     /// Decides a PIN. The host does not hash it and does not draw the nonce.
@@ -56,6 +57,8 @@ pub(crate) enum PipeCommand {
     Methods {
         pin: bool,
         password: bool,
+        hello: bool,
+        order: Vec<String>,
     },
     StartPassthrough {
         timeout_ms: u64,
@@ -81,6 +84,7 @@ pub(crate) enum PipeReport {
         method: u8,
         secret: Secret,
     },
+    RequestHello,
     GuardDown,
 }
 
@@ -423,6 +427,9 @@ pub(crate) struct Shared {
     pub emergency_ran: AtomicBool,
     pub passthrough_active: AtomicBool,
     pub passthrough_open: AtomicBool,
+    pub offer_hello: AtomicBool,
+    pub method_order: Mutex<Vec<u8>>,
+    pub wrong_attempt: AtomicBool,
     pub pass_has_rect: AtomicBool,
     pub pass_left: AtomicI32,
     pub pass_top: AtomicI32,
@@ -503,6 +510,9 @@ impl Shared {
             emergency_ran: AtomicBool::new(false),
             passthrough_active: AtomicBool::new(false),
             passthrough_open: AtomicBool::new(false),
+            offer_hello: AtomicBool::new(false),
+            method_order: Mutex::new(vec![METHOD_PIN, METHOD_PASSWORD]),
+            wrong_attempt: AtomicBool::new(false),
             pass_has_rect: AtomicBool::new(false),
             pass_left: AtomicI32::new(0),
             pass_top: AtomicI32::new(0),
@@ -620,6 +630,7 @@ fn ui_main(shared: Arc<Shared>, ready: std::sync::mpsc::Sender<Result<Duration, 
     let mut last_minute = overlay::minute_now();
     let mut clock = Instant::now();
     let mut os_retry_at: Option<Instant> = None;
+    let mut guard_down_sent_at: Option<Instant> = None;
     let mut service_gone = false;
     let mut quit_tried = false;
     loop {
@@ -638,7 +649,12 @@ fn ui_main(shared: Arc<Shared>, ready: std::sync::mpsc::Sender<Result<Duration, 
             Some(PipeCommand::OsLock) => failclosed::schedule_workstation_lock(),
             Some(PipeCommand::Quit) => service_gone = true,
             Some(PipeCommand::Arm { message, look }) => apply_arm_look(message, look),
-            Some(PipeCommand::Methods { pin, password }) => apply_methods(&shared, pin, password),
+            Some(PipeCommand::Methods {
+                pin,
+                password,
+                hello,
+                order,
+            }) => apply_methods(&shared, pin, password, hello, &order),
             Some(PipeCommand::StartPassthrough { timeout_ms }) => {
                 start_passthrough(&shared, timeout_ms);
             }
@@ -662,10 +678,33 @@ fn ui_main(shared: Arc<Shared>, ready: std::sync::mpsc::Sender<Result<Duration, 
             break;
         }
         if shared.fail.swap(false, Ordering::AcqRel) {
+            if shared.pipe_mode.load(Ordering::Acquire) && !service_gone {
+                // Report GuardDown to the service so it can cleanly dismiss
+                // Windows Hello, clear DisableLockWorkstation, and coordinate
+                // LockWorkStation() instead of disconnecting the console session.
+                if guard_down_sent_at.is_none() {
+                    guard_down_sent_at = Some(Instant::now());
+                    publish(&shared, PipeReport::GuardDown);
+                }
+            } else {
+                report_guard_down(&mut controller, &shared);
+                note_controller(&controller, &shared);
+                // A poisoned callback cannot take a PIN. If the OS lock did not
+                // engage, drop the hooks the same way a window-thread panic does.
+                if shared.hook_poisoned.load(Ordering::Acquire)
+                    && shared.os_lock_unavailable.load(Ordering::Acquire)
+                {
+                    emergency(&shared);
+                    break;
+                }
+            }
+        }
+        if let Some(sent_at) = guard_down_sent_at
+            && sent_at.elapsed() >= Duration::from_secs(4)
+        {
+            guard_down_sent_at = None;
             report_guard_down(&mut controller, &shared);
             note_controller(&controller, &shared);
-            // A poisoned callback cannot take a PIN. If the OS lock did not
-            // engage, drop the hooks the same way a window-thread panic does.
             if shared.hook_poisoned.load(Ordering::Acquire)
                 && shared.os_lock_unavailable.load(Ordering::Acquire)
             {
@@ -1129,6 +1168,11 @@ fn open_prompt(
     controller.handle(Event::PromptOpened {
         method: current_method(shared),
     });
+    if shared.prompt_method.load(Ordering::Acquire) == METHOD_HELLO
+        && shared.pipe_mode.load(Ordering::Acquire)
+    {
+        publish(shared, PipeReport::RequestHello);
+    }
     overlay::invalidate(shared);
 }
 
@@ -1152,6 +1196,31 @@ fn on_key(
         switch_method(shared, entry);
         return;
     }
+    if shared.prompt_method.load(Ordering::Acquire) == METHOD_HELLO {
+        if event.vk == VK_RETURN && shared.pipe_mode.load(Ordering::Acquire) {
+            publish(shared, PipeReport::RequestHello);
+            return;
+        }
+        let target_method = if shared.offer_pin.load(Ordering::Acquire) {
+            Some(METHOD_PIN)
+        } else if shared.offer_password.load(Ordering::Acquire) {
+            Some(METHOD_PASSWORD)
+        } else {
+            None
+        };
+        if let Some(next_method) = target_method
+            && event.vk != VK_BACK
+            && matches!(
+                translate(entry.layout, event, next_method == METHOD_PASSWORD),
+                crate::key_decode::DecodedKey::Text(_)
+            )
+        {
+            shared.prompt_method.store(next_method, Ordering::Release);
+            shared.wrong_attempt.store(false, Ordering::Release);
+        } else {
+            return;
+        }
+    }
     if event.vk == VK_RETURN {
         submit(controller, shared, entry);
         return;
@@ -1173,6 +1242,7 @@ fn on_key(
     let password = shared.prompt_method.load(Ordering::Acquire) == METHOD_PASSWORD;
     match translate(entry.layout, event, password) {
         crate::key_decode::DecodedKey::Text(mut encoded) => {
+            shared.wrong_attempt.store(false, Ordering::Release);
             if password {
                 entry.marks.push(crate::key_decode::PasswordKeyMark::Text);
             }
@@ -1354,17 +1424,17 @@ fn translate(
     ] {
         state[modifier] = 0;
     }
-    if password && event.mods & 1 != 0 {
+    if event.mods & 1 != 0 {
         state[0x10] = 0x80;
         state[0xA0] = 0x80;
     }
-    if password && event.mods & 2 != 0 && event.mods & 4 != 0 {
+    if event.mods & 2 != 0 && event.mods & 4 != 0 {
         state[0x11] = 0x80;
         state[0xA2] = 0x80;
         state[0x12] = 0x80;
         state[0xA5] = 0x80;
     }
-    if password && event.mods & 8 != 0 {
+    if event.mods & 8 != 0 {
         state[0x14] = 0x01;
     }
     let index = event.vk as usize;
@@ -1457,36 +1527,85 @@ fn note_test_pin(len: usize) {
 }
 
 fn current_method(shared: &Shared) -> MethodId {
-    if shared.prompt_method.load(Ordering::Acquire) == METHOD_PASSWORD {
-        MethodId::os_password()
-    } else {
-        MethodId::softlock_pin()
+    match shared.prompt_method.load(Ordering::Acquire) {
+        METHOD_PASSWORD => MethodId::os_password(),
+        METHOD_HELLO => MethodId::windows_hello(),
+        _ => MethodId::softlock_pin(),
     }
 }
 
-fn apply_methods(shared: &Shared, pin: bool, password: bool) {
+fn apply_methods(shared: &Shared, pin: bool, password: bool, hello: bool, order: &[String]) {
     shared.offer_pin.store(pin, Ordering::Release);
     shared.offer_password.store(password, Ordering::Release);
-    if password && !pin {
-        shared
-            .prompt_method
-            .store(METHOD_PASSWORD, Ordering::Release);
-    } else if pin {
-        shared.prompt_method.store(METHOD_PIN, Ordering::Release);
+    shared.offer_hello.store(hello, Ordering::Release);
+    let mut ordered = Vec::with_capacity(3);
+    for name in order {
+        let code = match name.as_str() {
+            "windows_hello" if hello => Some(METHOD_HELLO),
+            "softlock_pin" if pin => Some(METHOD_PIN),
+            "os_password" if password => Some(METHOD_PASSWORD),
+            _ => None,
+        };
+        if let Some(m) = code
+            && !ordered.contains(&m)
+        {
+            ordered.push(m);
+        }
+    }
+    for (enabled, m) in [
+        (pin, METHOD_PIN),
+        (hello, METHOD_HELLO),
+        (password, METHOD_PASSWORD),
+    ] {
+        if enabled && !ordered.contains(&m) {
+            ordered.push(m);
+        }
+    }
+    if let Some(&first) = ordered.first() {
+        let current = shared.prompt_method.load(Ordering::Acquire);
+        let prompt_open = shared.prompt_open.load(Ordering::Acquire);
+        if !prompt_open || !ordered.contains(&current) {
+            shared.prompt_method.store(first, Ordering::Release);
+        }
+    }
+    *shared
+        .method_order
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner()) = ordered;
+    if shared.prompt_open.load(Ordering::Acquire) {
+        overlay::invalidate(shared);
     }
 }
 
 fn switch_method(shared: &Shared, entry: &mut PinEntry) {
-    let pin = shared.offer_pin.load(Ordering::Acquire);
-    let password = shared.offer_password.load(Ordering::Acquire);
-    if !(pin && password) {
+    let offered = {
+        let stored = shared
+            .method_order
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .clone();
+        if !stored.is_empty() {
+            stored
+        } else {
+            let mut fallback = Vec::with_capacity(3);
+            if shared.offer_pin.load(Ordering::Acquire) {
+                fallback.push(METHOD_PIN);
+            }
+            if shared.offer_password.load(Ordering::Acquire) {
+                fallback.push(METHOD_PASSWORD);
+            }
+            if shared.offer_hello.load(Ordering::Acquire) {
+                fallback.push(METHOD_HELLO);
+            }
+            fallback
+        }
+    };
+    if offered.len() < 2 {
         return;
     }
-    let next = if shared.prompt_method.load(Ordering::Acquire) == METHOD_PASSWORD {
-        METHOD_PIN
-    } else {
-        METHOD_PASSWORD
-    };
+    let current = shared.prompt_method.load(Ordering::Acquire);
+    let idx = offered.iter().position(|&m| m == current).unwrap_or(0);
+    let next = offered[(idx + 1) % offered.len()];
     entry.bytes.zeroize();
     entry.chars = 0;
     entry.marks.clear();
@@ -1494,12 +1613,26 @@ fn switch_method(shared: &Shared, entry: &mut PinEntry) {
     entry.dead_pending = false;
     shared.prompt_method.store(next, Ordering::Release);
     shared.pin_chars.store(0, Ordering::Release);
+    shared.wrong_attempt.store(false, Ordering::Release);
+    if next == METHOD_HELLO && shared.pipe_mode.load(Ordering::Acquire) {
+        publish(shared, PipeReport::RequestHello);
+    }
     overlay::invalidate(shared);
 }
 
 fn in_backoff(shared: &Shared) -> bool {
     let until = shared.backoff_until.load(Ordering::Acquire);
     until != 0 && monotonic_tick() < until
+}
+
+pub(crate) fn backoff_remaining_secs(shared: &Shared) -> u64 {
+    let until = shared.backoff_until.load(Ordering::Acquire);
+    let now = monotonic_tick();
+    if until > now {
+        (until - now).div_ceil(1000)
+    } else {
+        0
+    }
 }
 
 fn apply_prompt(
@@ -1509,6 +1642,7 @@ fn apply_prompt(
     password_path: bool,
     password_exhausted: bool,
 ) {
+    shared.wrong_attempt.store(true, Ordering::Release);
     if !password_path {
         set_backoff(shared, ms);
     }
@@ -1586,7 +1720,12 @@ fn wait_for_arm(shared: &Shared) -> bool {
                 return true;
             }
             Some(PipeCommand::Disarm) => return false,
-            Some(PipeCommand::Methods { pin, password }) => apply_methods(shared, pin, password),
+            Some(PipeCommand::Methods {
+                pin,
+                password,
+                hello,
+                order,
+            }) => apply_methods(shared, pin, password, hello, &order),
             Some(PipeCommand::StartPassthrough { .. } | PipeCommand::StopPassthrough) => {}
             Some(PipeCommand::Backoff {
                 ms,
@@ -1927,9 +2066,17 @@ fn host_read_loop(mut file: std::fs::File, commands: std::sync::mpsc::Sender<Pip
             }
             Ok(softlock_core::ServiceToHost::Disarm) => Some(PipeCommand::Disarm),
             Ok(softlock_core::ServiceToHost::OsLock) => Some(PipeCommand::OsLock),
-            Ok(softlock_core::ServiceToHost::Methods { pin, password, .. }) => {
-                Some(PipeCommand::Methods { pin, password })
-            }
+            Ok(softlock_core::ServiceToHost::Methods {
+                pin,
+                password,
+                hello,
+                order,
+            }) => Some(PipeCommand::Methods {
+                pin,
+                password,
+                hello,
+                order,
+            }),
             Ok(softlock_core::ServiceToHost::StartPassthrough { timeout_ms }) => {
                 Some(PipeCommand::StartPassthrough { timeout_ms })
             }
@@ -1962,7 +2109,7 @@ fn host_write_loop(
 ) {
     use softlock_core::{
         host_guard_down_frame, host_heartbeat_frame, host_hello_frame, host_ready_frame,
-        host_secret_frame, write_prefixed_frame,
+        host_request_hello_frame, host_secret_frame, write_prefixed_frame,
     };
     let mut id = 1u64;
     if let Ok(mut frame) = host_hello_frame(id, &nonce) {
@@ -1986,6 +2133,7 @@ fn host_write_loop(
                 };
                 host_secret_frame(id, name.as_str(), secret, &nonce).ok()
             }
+            PipeReport::RequestHello => host_request_hello_frame(id, &nonce).ok(),
             PipeReport::GuardDown => host_guard_down_frame(id, &nonce).ok(),
         };
         if let Some(mut frame) = frame {

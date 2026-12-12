@@ -1507,11 +1507,93 @@ pub fn pin_directory() -> PathBuf {
     service_data_directory()
 }
 
-/// The LocalSystem profile directory. A standard user cannot create it.
+/// The LocalSystem data directory (or custom storage path configured during
+/// MSI installation). A standard user cannot create or modify it.
 /// Ignores the test override so service start verifies this directory before
 /// any log write.
 pub fn service_data_directory() -> PathBuf {
+    #[cfg(windows)]
+    if let Some(configured) = configured_installer_data_dir() {
+        return configured;
+    }
     default_pin_directory()
+}
+
+#[cfg(windows)]
+fn configured_installer_data_dir() -> Option<PathBuf> {
+    use std::ffi::OsString;
+    use std::os::windows::ffi::OsStringExt;
+    use windows::Win32::System::Registry::{
+        HKEY, HKEY_LOCAL_MACHINE, KEY_READ, REG_SZ, REG_VALUE_TYPE, RegCloseKey, RegOpenKeyExW,
+        RegQueryValueExW,
+    };
+    use windows::core::PCWSTR;
+
+    let subkey: Vec<u16> = format!("Software\\{}\\Installer", softlock_core::SERVICE_NAME)
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    let value_name: Vec<u16> = "DataDir".encode_utf16().chain(std::iter::once(0)).collect();
+    let mut hkey = HKEY::default();
+    let opened = unsafe {
+        RegOpenKeyExW(
+            HKEY_LOCAL_MACHINE,
+            PCWSTR(subkey.as_ptr()),
+            Some(0),
+            KEY_READ,
+            &mut hkey,
+        )
+    };
+    if opened.is_err() {
+        return None;
+    }
+    let mut kind = REG_VALUE_TYPE(0);
+    let mut bytes_len: u32 = 0;
+    let probe = unsafe {
+        RegQueryValueExW(
+            hkey,
+            PCWSTR(value_name.as_ptr()),
+            None,
+            Some(&mut kind),
+            None,
+            Some(&mut bytes_len),
+        )
+    };
+    if probe.is_err() || kind != REG_SZ || !(4..=4096).contains(&bytes_len) {
+        unsafe {
+            let _ = RegCloseKey(hkey);
+        }
+        return None;
+    }
+    let mut buf = vec![0u16; (bytes_len as usize).div_ceil(2)];
+    let mut read_len = bytes_len;
+    let res = unsafe {
+        RegQueryValueExW(
+            hkey,
+            PCWSTR(value_name.as_ptr()),
+            None,
+            Some(&mut kind),
+            Some(buf.as_mut_ptr().cast::<u8>()),
+            Some(&mut read_len),
+        )
+    };
+    unsafe {
+        let _ = RegCloseKey(hkey);
+    }
+    if res.is_err() {
+        return None;
+    }
+    let nul = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    let raw = OsString::from_wide(&buf[..nul]);
+    let path = PathBuf::from(raw);
+    if !path.is_absolute()
+        || path
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return None;
+    }
+    Some(path)
 }
 
 #[cfg(windows)]

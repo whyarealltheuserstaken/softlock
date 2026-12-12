@@ -28,6 +28,10 @@ use windows::Win32::System::RemoteDesktop::{
     WTSUnRegisterSessionNotification,
 };
 use windows::Win32::System::Shutdown::LockWorkStation;
+use windows::Win32::System::StationsAndDesktops::{
+    CloseDesktop, DESKTOP_ACCESS_FLAGS, DESKTOP_CONTROL_FLAGS, GetThreadDesktop,
+    GetUserObjectInformationW, OpenInputDesktop, SwitchDesktop, UOI_NAME,
+};
 use windows::Win32::System::SystemInformation::GetTickCount;
 use windows::Win32::System::Threading::{GetCurrentProcessId, GetCurrentThreadId};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -185,13 +189,26 @@ impl OsLockOps for WindowsOps {
                         Err(StepFault::Skipped)
                     }
                 }
-                Caller::LockHost | Caller::LockHostPrimary => match unsafe { LockWorkStation() } {
-                    Ok(()) => Ok(()),
-                    Err(error) => {
-                        self.note(format!("lock-workstation-win32={}", error.code().0));
-                        Ok(())
+                Caller::LockHost | Caller::LockHostPrimary => {
+                    ensure_default_desktop_for_lock(self.own);
+                    match unsafe { LockWorkStation() } {
+                        Ok(()) => Ok(()),
+                        Err(first_error) => {
+                            thread::sleep(Duration::from_millis(50));
+                            match unsafe { LockWorkStation() } {
+                                Ok(()) => Ok(()),
+                                Err(error) => {
+                                    self.note(format!(
+                                        "lock-workstation-win32={}/{}",
+                                        first_error.code().0,
+                                        error.code().0
+                                    ));
+                                    Ok(())
+                                }
+                            }
+                        }
                     }
-                },
+                }
             },
             Method::DisconnectOwnSession | Method::DisconnectConsole => {
                 let session = self.target(method);
@@ -266,6 +283,58 @@ impl WindowsOps {
                 }
                 None
             }
+        }
+    }
+}
+
+/// `LockWorkStation` only locks when the calling process's desktop (`Default`)
+/// is the active interactive desktop. When the user is sitting on the
+/// `Ctrl+Alt+Del` (`Winlogon`) SAS screen, Winlogon ignores `LockWorkStation`
+/// and the fallback path would have to call `WTSDisconnectSession` (which
+/// flashes the display and triggers a Windows 11 DWM cursor-visibility bug).
+/// Switching back to `Default` (which is still covered by the lock host's
+/// topmost opaque overlay) lets `LockWorkStation` succeed natively without
+/// disconnecting.
+fn ensure_default_desktop_for_lock(session: u32) {
+    if session_is_locked(session).ok().flatten() == Some(true) {
+        return;
+    }
+    const DESKTOP_READOBJECTS: u32 = 0x0001;
+    let on_default = unsafe {
+        match OpenInputDesktop(
+            DESKTOP_CONTROL_FLAGS(0),
+            false,
+            DESKTOP_ACCESS_FLAGS(DESKTOP_READOBJECTS),
+        ) {
+            Ok(desk) => {
+                let mut buf = [0u16; 64];
+                let mut needed = 0u32;
+                let ok = GetUserObjectInformationW(
+                    windows::Win32::Foundation::HANDLE(desk.0),
+                    UOI_NAME,
+                    Some(buf.as_mut_ptr() as *mut _),
+                    (buf.len() * 2) as u32,
+                    Some(&mut needed),
+                )
+                .is_ok();
+                let _ = CloseDesktop(desk);
+                if ok {
+                    let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+                    String::from_utf16_lossy(&buf[..len]).eq_ignore_ascii_case("Default")
+                } else {
+                    false
+                }
+            }
+            Err(_) => false,
+        }
+    };
+    if on_default {
+        return;
+    }
+    unsafe {
+        if let Ok(default_desk) = GetThreadDesktop(GetCurrentThreadId()) {
+            let _ = SwitchDesktop(default_desk);
+            thread::sleep(Duration::from_millis(50));
         }
     }
 }
