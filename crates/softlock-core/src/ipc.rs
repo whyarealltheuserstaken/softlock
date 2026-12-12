@@ -44,6 +44,8 @@ pub enum RequestKind {
     },
     /// Canonical wire kind `ClearPin`. A product rename must not change it.
     ClearPin,
+    /// Returns the saved PIN after a fresh interactive Windows Hello confirmation.
+    RevealPin,
     Subscribe,
     ListRunningApps,
     AcknowledgeFailClosed,
@@ -133,6 +135,9 @@ pub enum ResponseKind {
         apps: Vec<RunningAppCandidate>,
     },
     PauseSummary(PauseSummary),
+    RevealedPin {
+        pin: String,
+    },
 }
 
 #[derive(Debug, PartialEq, Eq)]

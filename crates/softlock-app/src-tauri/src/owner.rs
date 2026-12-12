@@ -136,7 +136,7 @@ pub fn run(app: Option<AppHandle>) -> i32 {
         let _ = APP.set(app);
     }
     if !skip_autostart() {
-        register_autostart();
+        ensure_autostart_uses_tray();
     }
     start_lock_worker();
     thread::spawn(watch_states);
@@ -438,6 +438,22 @@ pub fn open_preview(look: softlock_core::LockScreenLook) -> Result<(), String> {
     command.args([
         "--show-clock",
         if look.show_clock { "true" } else { "false" },
+        "--clock-24h",
+        if look.clock_24h { "true" } else { "false" },
+        "--show-date",
+        if look.show_date { "true" } else { "false" },
+        "--show-unlock-hint",
+        if look.show_unlock_hint {
+            "true"
+        } else {
+            "false"
+        },
+        "--bg-color",
+        &look.background_color,
+        "--text-color",
+        &look.text_color,
+        "--text-opacity",
+        &look.text_opacity.clamp(30, 100).to_string(),
     ]);
     if let Some(message) = look.message
         && !message.is_empty()
@@ -1819,24 +1835,222 @@ fn tray_data(hwnd: HWND) -> NOTIFYICONDATAW {
     data
 }
 
-fn register_autostart() {
-    let Ok(exe) = std::env::current_exe() else {
-        return;
+const RUN_SUBKEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+const STARTUP_APPROVED_RUN_SUBKEY: &str =
+    r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
+
+fn registry_run_value(root: windows::Win32::System::Registry::HKEY) -> Option<String> {
+    use windows::Win32::System::Registry::{
+        KEY_READ, REG_VALUE_TYPE, RegCloseKey, RegOpenKeyExW, RegQueryValueExW,
     };
-    let key = wide(r"Software\Microsoft\Windows\CurrentVersion\Run");
+    let subkey = wide(RUN_SUBKEY);
     let name = wide(autostart_value_name());
-    let command = wide(&autostart_command(&exe));
-    let code = unsafe {
-        RegSetKeyValueW(
-            HKEY_CURRENT_USER,
-            PCWSTR(key.as_ptr()),
+    let mut hkey = windows::Win32::System::Registry::HKEY::default();
+    if unsafe { RegOpenKeyExW(root, PCWSTR(subkey.as_ptr()), Some(0), KEY_READ, &mut hkey) }
+        .is_err()
+    {
+        return None;
+    }
+    let mut kind = REG_VALUE_TYPE(0);
+    let mut bytes_len: u32 = 0;
+    let probe = unsafe {
+        RegQueryValueExW(
+            hkey,
             PCWSTR(name.as_ptr()),
-            REG_SZ.0,
-            Some(command.as_ptr().cast()),
-            (command.len() * 2) as u32,
+            None,
+            Some(&mut kind),
+            None,
+            Some(&mut bytes_len),
         )
     };
-    AUTOSTART_CODE.store(code.0, Ordering::Release);
+    if probe.is_err() || kind != REG_SZ || !(2..=4096).contains(&bytes_len) {
+        unsafe {
+            let _ = RegCloseKey(hkey);
+        }
+        return None;
+    }
+    let mut buf = vec![0u16; (bytes_len as usize).div_ceil(2)];
+    let read = unsafe {
+        RegQueryValueExW(
+            hkey,
+            PCWSTR(name.as_ptr()),
+            None,
+            Some(&mut kind),
+            Some(buf.as_mut_ptr().cast::<u8>()),
+            Some(&mut bytes_len),
+        )
+    };
+    unsafe {
+        let _ = RegCloseKey(hkey);
+    }
+    if read.is_err() {
+        return None;
+    }
+    let nul = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    Some(String::from_utf16_lossy(&buf[..nul]))
+}
+
+fn startup_approved_disabled() -> bool {
+    use windows::Win32::System::Registry::{
+        KEY_READ, REG_BINARY, REG_VALUE_TYPE, RegCloseKey, RegOpenKeyExW, RegQueryValueExW,
+    };
+    let subkey = wide(STARTUP_APPROVED_RUN_SUBKEY);
+    let name = wide(autostart_value_name());
+    let mut hkey = windows::Win32::System::Registry::HKEY::default();
+    if unsafe {
+        RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            PCWSTR(subkey.as_ptr()),
+            Some(0),
+            KEY_READ,
+            &mut hkey,
+        )
+    }
+    .is_err()
+    {
+        return false;
+    }
+    let mut kind = REG_VALUE_TYPE(0);
+    let mut data = [0u8; 16];
+    let mut bytes_len = data.len() as u32;
+    let read = unsafe {
+        RegQueryValueExW(
+            hkey,
+            PCWSTR(name.as_ptr()),
+            None,
+            Some(&mut kind),
+            Some(data.as_mut_ptr()),
+            Some(&mut bytes_len),
+        )
+    };
+    unsafe {
+        let _ = RegCloseKey(hkey);
+    }
+    read.is_ok() && kind == REG_BINARY && bytes_len >= 4 && (data[0] & 0x01) == 1
+}
+
+fn write_startup_approved(enabled: bool) {
+    use windows::Win32::System::Registry::REG_BINARY;
+    let subkey = wide(STARTUP_APPROVED_RUN_SUBKEY);
+    let name = wide(autostart_value_name());
+    let mut bytes = [0u8; 12];
+    bytes[0] = if enabled { 0x02 } else { 0x03 };
+    let _ = unsafe {
+        RegSetKeyValueW(
+            HKEY_CURRENT_USER,
+            PCWSTR(subkey.as_ptr()),
+            PCWSTR(name.as_ptr()),
+            REG_BINARY.0,
+            Some(bytes.as_ptr().cast()),
+            bytes.len() as u32,
+        )
+    };
+}
+
+/// If an older HKCU Run value exists without `--tray`, upgrade it in place so
+/// sign-in launch stays in the tray instead of opening the main window.
+fn ensure_autostart_uses_tray() {
+    let Some(existing) = registry_run_value(HKEY_CURRENT_USER) else {
+        return;
+    };
+    if existing.contains("--tray") {
+        return;
+    }
+    let _ = set_autostart_enabled(true);
+}
+
+pub fn autostart_enabled() -> bool {
+    use windows::Win32::System::Registry::HKEY_LOCAL_MACHINE;
+    let has_hkcu = registry_run_value(HKEY_CURRENT_USER).is_some();
+    let has_hklm = registry_run_value(HKEY_LOCAL_MACHINE).is_some();
+    if !has_hkcu && !has_hklm {
+        return false;
+    }
+    !startup_approved_disabled()
+}
+
+pub fn reveal_pin() -> Result<String, String> {
+    let confirm = transact(RequestKind::ConfirmSensitiveChange {
+        token: Secret::new([]),
+    })?;
+    match confirm {
+        ResponseKind::Ok => {}
+        ResponseKind::Unauthorized => {
+            return Err("Windows Hello verification was cancelled or failed.".to_string());
+        }
+        ResponseKind::Locked => {
+            return Err("Unlock the computer before viewing the PIN.".to_string());
+        }
+        _ => {
+            return Err("Windows Hello confirmation is unavailable.".to_string());
+        }
+    }
+    match transact(RequestKind::RevealPin)? {
+        ResponseKind::RevealedPin { pin } => Ok(pin),
+        ResponseKind::Invalid { errors } => Err(errors
+            .into_iter()
+            .next()
+            .unwrap_or_else(|| "No viewable PIN is saved.".to_string())),
+        ResponseKind::Locked => Err("Unlock the computer before viewing the PIN.".to_string()),
+        ResponseKind::Unauthorized | ResponseKind::NeedsConfirmation { .. } => {
+            Err("Windows Hello verification is required to view the PIN.".to_string())
+        }
+        _ => Err("Could not retrieve the saved PIN.".to_string()),
+    }
+}
+
+pub fn set_autostart_enabled(enabled: bool) -> Result<bool, String> {
+    use windows::Win32::System::Registry::{
+        HKEY_LOCAL_MACHINE, KEY_SET_VALUE, RegCloseKey, RegDeleteValueW, RegOpenKeyExW,
+    };
+    let key = wide(RUN_SUBKEY);
+    let name = wide(autostart_value_name());
+    let has_hklm = registry_run_value(HKEY_LOCAL_MACHINE).is_some();
+    if enabled {
+        if !has_hklm {
+            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+            let command = wide(&autostart_command(&exe));
+            let code = unsafe {
+                RegSetKeyValueW(
+                    HKEY_CURRENT_USER,
+                    PCWSTR(key.as_ptr()),
+                    PCWSTR(name.as_ptr()),
+                    REG_SZ.0,
+                    Some(command.as_ptr().cast()),
+                    (command.len() * 2) as u32,
+                )
+            };
+            AUTOSTART_CODE.store(code.0, Ordering::Release);
+            if code.0 != 0 {
+                return Err(format!("Registry write failed ({})", code.0));
+            }
+        }
+        write_startup_approved(true);
+        Ok(true)
+    } else {
+        let mut hkey = windows::Win32::System::Registry::HKEY::default();
+        if unsafe {
+            RegOpenKeyExW(
+                HKEY_CURRENT_USER,
+                PCWSTR(key.as_ptr()),
+                Some(0),
+                KEY_SET_VALUE,
+                &mut hkey,
+            )
+        }
+        .is_ok()
+        {
+            unsafe {
+                let _ = RegDeleteValueW(hkey, PCWSTR(name.as_ptr()));
+                let _ = RegCloseKey(hkey);
+            }
+        }
+        if has_hklm {
+            write_startup_approved(false);
+        }
+        AUTOSTART_CODE.store(0, Ordering::Release);
+        Ok(false)
+    }
 }
 
 fn transact(kind: RequestKind) -> Result<ResponseKind, String> {

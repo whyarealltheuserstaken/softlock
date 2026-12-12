@@ -355,6 +355,7 @@ impl Authority {
             }
             RequestKind::SetPin { pin } => self.set_pin(role, &pin),
             RequestKind::ClearPin => self.clear_pin(role),
+            RequestKind::RevealPin => self.reveal_pin(role),
             RequestKind::CheckUpdate => self.check_update(role),
             RequestKind::InstallUpdate {
                 version,
@@ -1308,7 +1309,8 @@ impl Authority {
         self.confirmed_sensitive = false;
         match hash_softlock_pin(pin) {
             Ok(hash) => {
-                if let Err(error) = crate::secrets::PinStore::in_dir(&pin_directory()).save(&hash) {
+                let store = crate::secrets::PinStore::in_dir(&pin_directory());
+                if let Err(error) = store.save(&hash) {
                     let reason = if error.to_string().contains("LocalSystem") {
                         "localsystem"
                     } else {
@@ -1317,12 +1319,50 @@ impl Authority {
                     audit("pin-set", &[("result", "rejected"), ("reason", reason)]);
                     return ResponseKind::Unsupported;
                 }
+                let _ = store.save_reveal_pin(pin.expose());
                 self.pin_hash = Some(hash);
                 audit("pin-set", &[("result", "stored")]);
                 ResponseKind::Ok
             }
             Err(_) => {
                 audit("pin-set", &[("result", "rejected")]);
+                ResponseKind::Unsupported
+            }
+        }
+    }
+
+    fn reveal_pin(&mut self, role: Role) -> ResponseKind {
+        if role != Role::App {
+            audit("pin-reveal", &[("result", "unauthorized")]);
+            return ResponseKind::Unauthorized;
+        }
+        if !self.confirmed_sensitive && !self.dev_pin {
+            audit("pin-reveal", &[("result", "needs-confirmation")]);
+            return ResponseKind::NeedsConfirmation {
+                fields: vec!["unlock".to_string()],
+            };
+        }
+        if !matches!(self.controller.state(), LockState::Unlocked) {
+            audit("pin-reveal", &[("result", "locked")]);
+            return ResponseKind::Locked;
+        }
+        self.confirmed_sensitive = false;
+        match crate::secrets::PinStore::in_dir(&pin_directory()).load_reveal_pin() {
+            Ok(Some(pin)) => {
+                audit("pin-reveal", &[("result", "ok")]);
+                ResponseKind::RevealedPin { pin }
+            }
+            Ok(None) => {
+                audit("pin-reveal", &[("result", "absent")]);
+                ResponseKind::Invalid {
+                    errors: vec![
+                        "No viewable PIN is saved yet. Set a new PIN to enable viewing it."
+                            .to_string(),
+                    ],
+                }
+            }
+            Err(_) => {
+                audit("pin-reveal", &[("result", "io-error")]);
                 ResponseKind::Unsupported
             }
         }

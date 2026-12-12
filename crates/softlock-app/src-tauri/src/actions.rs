@@ -386,7 +386,7 @@ pub fn autostart_value_name() -> &'static str {
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn autostart_command(exe: &Path) -> String {
     let text = exe.display().to_string().replace('"', "\\\"");
-    format!("\"{text}\"")
+    format!("\"{text}\" --tray")
 }
 
 /// `None` when the registry write succeeded. Any other code is surfaced.
@@ -503,7 +503,7 @@ mod tests {
     fn sign_in_run_value_uses_the_product_name() {
         assert_eq!(autostart_value_name(), softlock_core::PRODUCT_DISPLAY_NAME);
         let command = autostart_command(Path::new(r"C:\Program Files\app.exe"));
-        assert_eq!(command, "\"C:\\Program Files\\app.exe\"");
+        assert_eq!(command, "\"C:\\Program Files\\app.exe\" --tray");
         assert!(!command.contains("stop"));
         assert_eq!(autostart_failure_notice(0), None);
         assert_eq!(

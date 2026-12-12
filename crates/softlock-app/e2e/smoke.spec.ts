@@ -94,7 +94,7 @@ test("lock for real is a separate tray action", async ({ page }) => {
   await page.getByTestId("tray-hard-lock").click();
   await expect(page.locator("main")).toHaveAttribute("data-hard-lock", "1");
   await expect(page.locator("main")).toHaveAttribute("data-lock-source", "");
-  await expect(page.getByTestId("tray-hard-lock")).toHaveText("Lock for real");
+  await expect(page.getByTestId("tray-hard-lock")).toHaveText("Default OS Lock");
 });
 
 test("a fall-back event shows the local time and the reason after sign-in", async ({ page }) => {

@@ -51,6 +51,7 @@ pub fn denied(
         RequestKind::ConfirmSensitiveChange { .. }
         | RequestKind::SetPin { .. }
         | RequestKind::ClearPin
+        | RequestKind::RevealPin
         | RequestKind::CheckUpdate
         | RequestKind::InstallUpdate { .. } => {
             if role == Role::App {

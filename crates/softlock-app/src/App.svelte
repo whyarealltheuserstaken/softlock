@@ -29,7 +29,38 @@
   let draftDirty = false;
   let pin = "";
   let pinSavedMessage = false;
+  let revealedPin: string | null = null;
+  let revealingPin = false;
+  let revealPinError: string | null = null;
+  let revealTimer: ReturnType<typeof setTimeout> | null = null;
+  let autostartEnabled = true;
+  let autostartError: string | null = null;
   let confirmDowngrade = false;
+
+  const BG_PRESETS = [
+    { label: "Midnight", value: "#0F1726" },
+    { label: "Obsidian", value: "#000000" },
+    { label: "Slate", value: "#1E293B" },
+    { label: "Charcoal", value: "#18181B" },
+    { label: "Forest", value: "#0B1F1A" },
+    { label: "Plum", value: "#1E102A" },
+  ] as const;
+
+  const TEXT_PRESETS = [
+    { label: "White", value: "#FFFFFF" },
+    { label: "Silver", value: "#CBD5E1" },
+    { label: "Warm", value: "#FEF3C7" },
+    { label: "Mint", value: "#A7F3D0" },
+    { label: "Sky", value: "#BAE6FD" },
+  ] as const;
+
+  function hexToRgba(hex: string, alpha: number): string {
+    const clean = /^#[0-9a-fA-F]{6}$/.test(hex) ? hex : "#0F1726";
+    const r = parseInt(clean.slice(1, 3), 16);
+    const g = parseInt(clean.slice(3, 5), 16);
+    const b = parseInt(clean.slice(5, 7), 16);
+    return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+  }
   let unlockFieldError: string | null = null;
   let wizardOpen =
     typeof window !== "undefined" &&
@@ -137,15 +168,62 @@
       supported = status.supported;
       platformMessage = status.supported ? null : status.message;
     });
-    return bridge.subscribe((next) => {
+    void bridge.getAutostart().then((enabled) => {
+      autostartEnabled = enabled;
+    });
+    const unsub = bridge.subscribe((next) => {
       const settingsChanged = JSON.stringify(next.settings) !== JSON.stringify(view.settings);
       view = next;
+      if (next.locked && revealedPin) {
+        hideRevealedPin();
+      }
       if (!draftDirty || settingsChanged) {
         draft = cloneSettings(next.settings);
         draftDirty = false;
       }
     });
+    return () => {
+      unsub();
+      if (revealTimer) clearTimeout(revealTimer);
+    };
   });
+
+  function hideRevealedPin() {
+    revealedPin = null;
+    if (revealTimer) {
+      clearTimeout(revealTimer);
+      revealTimer = null;
+    }
+  }
+
+  async function viewSavedPin() {
+    if (revealedPin) {
+      hideRevealedPin();
+      return;
+    }
+    revealingPin = true;
+    revealPinError = null;
+    const res = await bridge.revealPin();
+    revealingPin = false;
+    if (res.pin !== null) {
+      revealedPin = res.pin;
+      if (revealTimer) clearTimeout(revealTimer);
+      revealTimer = setTimeout(() => {
+        revealedPin = null;
+        revealTimer = null;
+      }, 15000);
+    } else {
+      revealPinError = res.error ?? "Could not view PIN.";
+    }
+  }
+
+  async function toggleAutostart(event: Event) {
+    const checked = (event.currentTarget as HTMLInputElement).checked;
+    autostartError = null;
+    const res = await bridge.setAutostart(checked);
+    autostartEnabled = res.enabled;
+    autostartError = res.error;
+  }
 
   async function lockFromApp() {
     view = await bridge.lock("App");
@@ -531,10 +609,51 @@
             {ui.settingsSaved}
           </p>
         {/if}
-        <button type="submit" class="btn" data-testid="set-pin" disabled={controlsDisabled}>
-          {ui.setPin}
-        </button>
+        <div class="actions">
+          <button type="submit" class="btn" data-testid="set-pin" disabled={controlsDisabled}>
+            {ui.setPin}
+          </button>
+          <button
+            type="button"
+            class="btn"
+            data-testid="view-pin"
+            disabled={controlsDisabled || revealingPin}
+            onclick={viewSavedPin}
+          >
+            {revealedPin ? ui.hidePin : ui.viewPin}
+          </button>
+        </div>
+        {#if revealingPin}
+          <p class="hint" role="status">{ui.viewingPinPrompt}</p>
+        {/if}
+        {#if revealedPin !== null}
+          <div class="revealed-pin-box" data-testid="revealed-pin" role="status">
+            <span class="hint">{ui.revealedPinLabel}</span>
+            <code class="revealed-pin-value">{revealedPin}</code>
+          </div>
+        {/if}
+        {#if revealPinError}
+          <p class="field-error" data-testid="reveal-pin-error" role="alert">{revealPinError}</p>
+        {/if}
       </form>
+
+      <div class="autostart-block">
+        <label class="checkbox-row">
+          <input
+            type="checkbox"
+            data-testid="autostart-toggle"
+            checked={autostartEnabled}
+            onchange={toggleAutostart}
+          />
+          <span>
+            <strong>{ui.autostartLabel}</strong>
+            <span class="hint">{ui.autostartHint}</span>
+          </span>
+        </label>
+        {#if autostartError}
+          <p class="field-error" role="alert">{autostartError}</p>
+        {/if}
+      </div>
     </section>
 
     <form
@@ -651,6 +770,148 @@
           <span>{ui.showClockLabel}</span>
         </label>
 
+        <label class="checkbox-row">
+          <input
+            type="checkbox"
+            data-testid="clock-24h"
+            checked={draft.lock.clock_24h}
+            disabled={controlsDisabled || !draft.lock.show_clock}
+            onchange={(event) => {
+              const checked = (event.currentTarget as HTMLInputElement).checked;
+              updateDraft((s) => {
+                s.lock.clock_24h = checked;
+              });
+            }}
+          />
+          <span>{ui.clock24hLabel}</span>
+        </label>
+
+        <label class="checkbox-row">
+          <input
+            type="checkbox"
+            data-testid="show-date"
+            checked={draft.lock.show_date}
+            disabled={controlsDisabled}
+            onchange={(event) => {
+              const checked = (event.currentTarget as HTMLInputElement).checked;
+              updateDraft((s) => {
+                s.lock.show_date = checked;
+              });
+            }}
+          />
+          <span>{ui.showDateLabel}</span>
+        </label>
+
+        <label class="checkbox-row">
+          <input
+            type="checkbox"
+            data-testid="show-unlock-hint"
+            checked={draft.lock.show_unlock_hint}
+            disabled={controlsDisabled}
+            onchange={(event) => {
+              const checked = (event.currentTarget as HTMLInputElement).checked;
+              updateDraft((s) => {
+                s.lock.show_unlock_hint = checked;
+              });
+            }}
+          />
+          <span>{ui.showUnlockHintLabel}</span>
+        </label>
+
+        <div class="field">
+          <label for="bg-color-input">{ui.backgroundColorLabel}</label>
+          <div class="color-row">
+            <input
+              id="bg-color-input"
+              type="color"
+              data-testid="bg-color"
+              value={draft.lock.background_color}
+              disabled={controlsDisabled || draft.lock.display === "transparent"}
+              oninput={(event) => {
+                const val = (event.currentTarget as HTMLInputElement).value.toUpperCase();
+                updateDraft((s) => {
+                  s.lock.background_color = val;
+                });
+              }}
+            />
+            {#each BG_PRESETS as preset}
+              <button
+                type="button"
+                class="swatch"
+                title={preset.label}
+                aria-label={preset.label}
+                disabled={controlsDisabled || draft.lock.display === "transparent"}
+                data-active={draft.lock.background_color.toUpperCase() === preset.value}
+                style={`background-color: ${preset.value};`}
+                onclick={() => {
+                  updateDraft((s) => {
+                    s.lock.background_color = preset.value;
+                  });
+                }}
+              ></button>
+            {/each}
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="text-color-input">{ui.textColorLabel}</label>
+          <div class="color-row">
+            <input
+              id="text-color-input"
+              type="color"
+              data-testid="text-color"
+              value={draft.lock.text_color}
+              disabled={controlsDisabled}
+              oninput={(event) => {
+                const val = (event.currentTarget as HTMLInputElement).value.toUpperCase();
+                updateDraft((s) => {
+                  s.lock.text_color = val;
+                });
+              }}
+            />
+            {#each TEXT_PRESETS as preset}
+              <button
+                type="button"
+                class="swatch"
+                title={preset.label}
+                aria-label={preset.label}
+                disabled={controlsDisabled}
+                data-active={draft.lock.text_color.toUpperCase() === preset.value}
+                style={`background-color: ${preset.value};`}
+                onclick={() => {
+                  updateDraft((s) => {
+                    s.lock.text_color = preset.value;
+                  });
+                }}
+              ></button>
+            {/each}
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="text-opacity-input">
+            {ui.textOpacityLabel}:
+            <span class="range-value" data-testid="text-opacity-value">{draft.lock.text_opacity}%</span>
+          </label>
+          <input
+            id="text-opacity-input"
+            type="range"
+            min="30"
+            max="100"
+            step="5"
+            data-testid="text-opacity"
+            value={draft.lock.text_opacity}
+            disabled={controlsDisabled}
+            oninput={(event) => {
+              const val = Number((event.currentTarget as HTMLInputElement).value);
+              updateDraft((s) => {
+                s.lock.text_opacity = val;
+              });
+            }}
+          />
+          <p class="hint">{ui.textOpacityHint}</p>
+        </div>
+
         <div class="field">
           <label for="lock-hotkey-input">{ui.hotkeyLabel}</label>
           <input
@@ -674,14 +935,24 @@
           <div class="preview-desktop" aria-hidden="true"></div>
           <div
             class="preview-overlay"
-            style={`background-color: rgba(15, 23, 38, ${previewOpacity});`}
+            style={`background-color: ${hexToRgba(draft.lock.background_color, previewOpacity)};`}
           >
-            <div class="preview-card-inner">
+            <div
+              class="preview-card-inner"
+              style={`color: ${draft.lock.text_color}; opacity: ${draft.lock.text_opacity / 100};`}
+            >
               <p class="preview-title">{product.productName}</p>
               {#if draft.lock.show_clock}
-                <p class="preview-clock" data-testid="preview-clock">12:00</p>
+                <p class="preview-clock" data-testid="preview-clock">
+                  {draft.lock.clock_24h ? "14:00" : "2:00 PM"}
+                </p>
               {/if}
-              <p class="preview-caption">{ui.previewWindowCaption}</p>
+              {#if draft.lock.show_date}
+                <p class="preview-date" data-testid="preview-date">Saturday, December 12</p>
+              {/if}
+              {#if draft.lock.show_unlock_hint}
+                <p class="preview-caption">{ui.previewWindowCaption}</p>
+              {/if}
               {#if draft.lock.message}
                 <p class="preview-message" data-testid="preview-message">{draft.lock.message}</p>
               {/if}
@@ -1645,6 +1916,66 @@
   .method-actions {
     display: flex;
     gap: 0.35rem;
+  }
+
+  .autostart-block {
+    margin-top: 1rem;
+    padding-top: 0.9rem;
+    border-top: 1px solid var(--border);
+  }
+
+  .revealed-pin-box {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    padding: 0.65rem 0.85rem;
+    border: 1px solid var(--border);
+    border-radius: 0.5rem;
+    background: var(--surface-subtle, rgba(255, 255, 255, 0.04));
+  }
+
+  .revealed-pin-value {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 1.15rem;
+    letter-spacing: 0.14em;
+    font-weight: 600;
+  }
+
+  .color-row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+  }
+
+  .color-row input[type="color"] {
+    width: 2.2rem;
+    height: 2.2rem;
+    padding: 0.1rem;
+    border: 1px solid var(--border);
+    border-radius: 0.45rem;
+    background: transparent;
+    cursor: pointer;
+  }
+
+  .swatch {
+    width: 1.65rem;
+    height: 1.65rem;
+    border-radius: 999px;
+    border: 2px solid rgba(255, 255, 255, 0.25);
+    cursor: pointer;
+    padding: 0;
+  }
+
+  .swatch[data-active="true"] {
+    border-color: var(--focus-ring, #60a5fa);
+    box-shadow: 0 0 0 2px rgba(96, 165, 250, 0.35);
+  }
+
+  .preview-date {
+    margin: 0.15rem 0 0.5rem;
+    font-size: 0.9rem;
+    opacity: 0.9;
   }
 
   :global(:focus-visible) {
