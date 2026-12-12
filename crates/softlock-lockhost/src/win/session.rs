@@ -679,7 +679,7 @@ fn ui_main(shared: Arc<Shared>, ready: std::sync::mpsc::Sender<Result<Duration, 
         }
         if shared.fail.swap(false, Ordering::AcqRel) {
             if shared.pipe_mode.load(Ordering::Acquire) && !service_gone {
-                // Report GuardDown to SoftLockService so it can cleanly dismiss
+                // Report GuardDown to the service so it can cleanly dismiss
                 // Windows Hello, clear DisableLockWorkstation, and coordinate
                 // LockWorkStation() instead of disconnecting the console session.
                 if guard_down_sent_at.is_none() {

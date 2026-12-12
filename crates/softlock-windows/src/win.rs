@@ -292,8 +292,9 @@ impl WindowsOps {
 /// `Ctrl+Alt+Del` (`Winlogon`) SAS screen, Winlogon ignores `LockWorkStation`
 /// and the fallback path would have to call `WTSDisconnectSession` (which
 /// flashes the display and triggers a Windows 11 DWM cursor-visibility bug).
-/// Switching back to `Default` (which is still covered by SoftLock's topmost
-/// opaque overlay) lets `LockWorkStation` succeed natively without disconnecting.
+/// Switching back to `Default` (which is still covered by the lock host's
+/// topmost opaque overlay) lets `LockWorkStation` succeed natively without
+/// disconnecting.
 fn ensure_default_desktop_for_lock(session: u32) {
     if session_is_locked(session).ok().flatten() == Some(true) {
         return;

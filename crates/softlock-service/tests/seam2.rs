@@ -197,12 +197,17 @@ fn get_status_snapshots_source_and_health() {
             .unwrap();
         let mut status = authority.handle_public(Role::LockClient, RequestKind::GetStatus);
         if let ResponseKind::Status {
+            service_version,
             last_self_check_utc_ms,
             disk_encryption,
             fail_closed_acknowledged,
             ..
         } = &mut status
         {
+            assert!(
+                service_version.as_deref().is_some_and(|v| !v.is_empty()),
+                "GetStatus must include service_version"
+            );
             assert!(
                 last_self_check_utc_ms.is_some_and(|ts| ts > 0),
                 "GetStatus must include last_self_check_utc_ms"
@@ -212,6 +217,7 @@ fn get_status_snapshots_source_and_health() {
                 "GetStatus must include disk_encryption"
             );
             assert_eq!(*fail_closed_acknowledged, Some(true));
+            *service_version = Some("0.1.0".to_string());
             *last_self_check_utc_ms = Some(1);
             *disk_encryption = None;
             *fail_closed_acknowledged = None;

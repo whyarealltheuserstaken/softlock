@@ -239,8 +239,8 @@ impl WindowsPowerRequest {
             // ExecutionRequired prevents Modern Standby (S0ix) from suspending
             // background agents and dropping WiFi while locked.
             let _ = PowerSetRequest(handle, PowerRequestExecutionRequired);
-            // AwayModeRequired keeps the system awake and in SoftLock (instead
-            // of sleeping to the OS lock screen) when the laptop lid closes.
+            // AwayModeRequired keeps the system awake and in the lock overlay
+            // (instead of sleeping to the OS lock screen) when the lid closes.
             let _ = PowerSetRequest(handle, PowerRequestAwayModeRequired);
             if display {
                 let _ = PowerSetRequest(handle, PowerRequestDisplayRequired);

@@ -473,25 +473,27 @@ fn caption() -> Vec<u16> {
                     .load(std::sync::atomic::Ordering::Acquire);
                 let offered_count = usize::from(pin) + usize::from(password) + usize::from(hello);
                 let label = if method == super::session::METHOD_HELLO {
-                    "Windows Hello\nPress Enter to verify"
+                    "Windows Hello\nPress Enter to verify".to_string()
                 } else if exhausted && method == 1 {
-                    "Windows password unavailable"
+                    "Windows password unavailable".to_string()
                 } else if method == 1 {
-                    "Enter Windows account password"
+                    "Enter Windows account password".to_string()
                 } else {
-                    "Enter SoftLock PIN"
+                    format!("Enter {PRODUCT_DISPLAY_NAME} PIN")
                 };
                 let pin_unset_note = if !pin {
-                    "\nSoftLock PIN is not set — use Windows Hello or your Windows password"
+                    format!(
+                        "\n{PRODUCT_DISPLAY_NAME} PIN is not set — use Windows Hello or your Windows password"
+                    )
                 } else {
-                    ""
+                    String::new()
                 };
                 let switch = if exhausted && method == 1 && pin {
-                    "\nEnter SoftLock PIN"
+                    format!("\nEnter {PRODUCT_DISPLAY_NAME} PIN")
                 } else if offered_count > 1 {
-                    "\nTab switches unlock method"
+                    "\nTab switches unlock method".to_string()
                 } else {
-                    ""
+                    String::new()
                 };
                 let wrong = shared
                     .wrong_attempt
@@ -502,22 +504,24 @@ fn caption() -> Vec<u16> {
                 } else if wrong && method == 1 {
                     "\nIncorrect Windows password — try again".to_string()
                 } else if wrong && method == 0 {
-                    "\nIncorrect SoftLock PIN — try again".to_string()
+                    format!("\nIncorrect {PRODUCT_DISPLAY_NAME} PIN — try again")
                 } else {
                     String::new()
                 };
                 (label, format!("{switch}{pin_unset_note}{feedback}"))
             })
-            .unwrap_or(("Enter SoftLock PIN", String::new()));
+            .unwrap_or_else(|| (format!("Enter {PRODUCT_DISPLAY_NAME} PIN"), String::new()));
         format!("{PRODUCT_DISPLAY_NAME}{clock}\n{label}{switch}\n{dots}{notice}{custom}")
     } else {
         let pin_unset_idle = shared
             .map(|s| !s.offer_pin.load(std::sync::atomic::Ordering::Acquire))
             .unwrap_or(false);
         let hint = if pin_unset_idle {
-            "\nSoftLock PIN is not set — unlock with Windows Hello or Windows password"
+            format!(
+                "\n{PRODUCT_DISPLAY_NAME} PIN is not set — unlock with Windows Hello or Windows password"
+            )
         } else {
-            ""
+            String::new()
         };
         format!("{PRODUCT_DISPLAY_NAME}{clock}\nPress any key to unlock{hint}{notice}{custom}")
     };

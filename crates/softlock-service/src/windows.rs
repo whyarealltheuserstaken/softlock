@@ -906,7 +906,7 @@ fn dispatch_arm_now(authority: &Arc<Mutex<Authority>>, arm: &ArmWait) -> bool {
     false
 }
 
-const STOP_IDLE_HOST_EVENT: &str = r"Global\SoftLockStopIdleHost";
+const STOP_IDLE_HOST_EVENT: &str = r"Global\sl_stop_idle_host";
 
 fn create_stop_idle_event() -> Option<HANDLE> {
     use windows::Win32::Security::Authorization::{
@@ -1880,10 +1880,10 @@ fn cancel_active_broker() {
         }
     }
     // WinRT UserConsentVerifier ignores IAsyncOperation::Cancel() and UIPI
-    // blocks medium-integrity WM_CLOSE to CredentialUIBroker.exe. Because
-    // SoftLockService runs as LocalSystem and SoftLock itself opened this
-    // prompt (proc_raw != 0), terminate the console session's
-    // CredentialUIBroker.exe so the Windows Hello dialog closes immediately.
+    // blocks medium-integrity WM_CLOSE to CredentialUIBroker.exe. Because the
+    // service runs as LocalSystem and opened this prompt (proc_raw != 0),
+    // terminate the console session's CredentialUIBroker.exe so the Windows
+    // Hello dialog closes immediately.
     let session = console_session();
     thread::spawn(move || {
         if proc_raw != 0 {

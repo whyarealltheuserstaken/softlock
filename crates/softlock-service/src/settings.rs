@@ -732,7 +732,7 @@ pub fn guard_uninstall_locked_main() -> i32 {
         eprintln!("uninstall refused while {PRODUCT_DISPLAY_NAME} is locked");
         return 2;
     }
-    // SoftLock is unlocked: ask the running service to stop its idle pre-warmed
+    // Session is unlocked: ask the running service to stop its idle pre-warmed
     // lockhost before InstallValidate so Restart Manager does not prompt about
     // files in use.
     crate::windows::request_stop_idle_host();

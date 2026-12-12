@@ -514,7 +514,7 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                // Keep SoftLock running in the system tray so the global lock
+                // Keep the app running in the system tray so the global lock
                 // shortcut and background update checks remain active. Users
                 // can exit completely via "Quit" in the tray menu.
                 api.prevent_close();

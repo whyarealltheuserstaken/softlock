@@ -150,6 +150,7 @@ pub fn run(app: Option<AppHandle>) -> i32 {
     if let Some(sender) = LOCK_WAKE.get() {
         let _ = sender.send(TrayAction::Lock(LockSource::Hotkey));
     }
+    #[cfg(not(test))]
     if let Some(app) = APP.get() {
         app.exit(0);
     }
@@ -164,6 +165,7 @@ pub fn request_quit() -> bool {
     } else {
         false
     };
+    #[cfg(not(test))]
     if let Some(app) = APP.get() {
         app.exit(0);
     }
@@ -619,13 +621,16 @@ pub fn focus_existing_instance(show_window: bool) -> bool {
 }
 
 fn show_main_window() {
-    use tauri::Manager;
-    if let Some(app) = APP.get()
-        && let Some(window) = app.get_webview_window("main")
+    #[cfg(not(test))]
     {
-        let _ = window.unminimize();
-        let _ = window.show();
-        let _ = window.set_focus();
+        use tauri::Manager;
+        if let Some(app) = APP.get()
+            && let Some(window) = app.get_webview_window("main")
+        {
+            let _ = window.unminimize();
+            let _ = window.show();
+            let _ = window.set_focus();
+        }
     }
 }
 
@@ -691,7 +696,7 @@ fn switch_desktop_cursor_refresh() -> bool {
     const DESKTOP_SWITCHDESKTOP: u32 = 0x0100;
     const DESKTOP_ALL_ACCESS: u32 = 0x000F_01FF;
     let default_name = wide("Default");
-    let temp_name = wide("SoftLockCursorRefresh");
+    let temp_name = wide("sl_cursor_refresh");
     unsafe {
         let Ok(default_desk) = OpenDesktopW(
             PCWSTR(default_name.as_ptr()),
