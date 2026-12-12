@@ -139,6 +139,16 @@ pub fn drain_os_lock(authority: &Arc<Mutex<Authority>>) {
             .unwrap_or_else(|poison| poison.into_inner());
         guard.note_os_lock_held();
         guard.notify(Event::OsLockConfirmed);
+        drop(guard);
+        let sender = HOST_TX
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .clone();
+        if let Some(tx) = sender
+            && let Ok(frame) = encode_service(0, &ServiceToHost::Disarm)
+        {
+            let _ = tx.send(frame);
+        }
     }
 }
 
@@ -178,20 +188,10 @@ fn run_os_lock(session: u32, caller: softlock_core::Caller) -> Result<(), OsLock
     if stub_os_lock() {
         return Err(OsLockError::Failed);
     }
-    // Dismiss any open Windows Hello broker cleanly via IAsyncOperation::Cancel()
-    // BEFORE disconnecting/locking the session so CredentialUIBroker.exe never
-    // leaves a lingering Hello dialog on the desktop after OS unlock.
-    if ACTIVE_BROKER_CANCEL.load(Ordering::Acquire) != 0
-        || ACTIVE_BROKER_PROC.load(Ordering::Acquire) != 0
-    {
-        cancel_active_broker();
-        // Wait up to 600ms for softlock-broker to finish IAsyncOperation::Cancel()
-        // and dismiss CredentialUIBroker.exe before WTSDisconnectSession runs.
-        let deadline = Instant::now() + Duration::from_millis(600);
-        while BROKER_ACTIVE.load(Ordering::Acquire) && Instant::now() < deadline {
-            thread::sleep(Duration::from_millis(25));
-        }
-    }
+    // Synchronously dismiss any open Windows Hello broker and CredDialogHost.exe
+    // BEFORE locking/disconnecting the session so no Hello dialog can ever
+    // linger on the desktop after OS unlock.
+    cancel_active_broker_for_os_lock(session);
     let clears = softlock_core::clears_disable_lock_workstation(caller);
     if clears {
         match crate::settings::clear_disable_lock_workstation_for_os_lock() {
@@ -388,14 +388,13 @@ unsafe extern "system" fn control_handler(
             cancel_active_broker();
         }
     }
-    if let Some(event) = session_event(control, event_type, data, console_session()) {
-        if let Some(sender) = SESSION_TX
+    if let Some(event) = session_event(control, event_type, data, console_session())
+        && let Some(sender) = SESSION_TX
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
             .as_ref()
-        {
-            let _ = sender.send(event);
-        }
+    {
+        let _ = sender.send(event);
     }
     0
 }
@@ -818,8 +817,11 @@ fn owner_authenticated(guard: &mut Authority, event: SessionEvent) -> bool {
     let unlock_after_away = matches!(event, SessionEvent::OsUnlocked)
         && DISCONNECT_HELD.load(Ordering::Acquire)
         && OWNER_WAS_AWAY.load(Ordering::Acquire);
+    let unlock_after_workstation_lock = matches!(event, SessionEvent::OsUnlocked)
+        && !DISCONNECT_HELD.load(Ordering::Acquire)
+        && guard.platform_mut().owner_back();
     let logon = matches!(event, SessionEvent::Logon);
-    if !unlock_after_away && !logon {
+    if !unlock_after_away && !unlock_after_workstation_lock && !logon {
         return false;
     }
     if guard.platform_mut().repair_leftover().is_err() {
@@ -1837,6 +1839,30 @@ fn terminate_session_credential_ui_broker(target_session: u32) {
     }
     unsafe {
         let _ = CloseHandle(snap);
+    }
+}
+
+fn cancel_active_broker_for_os_lock(session: u32) {
+    let cancel_raw = ACTIVE_BROKER_CANCEL.swap(0, Ordering::AcqRel);
+    let proc_raw = ACTIVE_BROKER_PROC.swap(0, Ordering::AcqRel);
+    let used = BROKER_USED_IN_LOCK.swap(false, Ordering::AcqRel);
+    if cancel_raw != 0 {
+        unsafe {
+            let _ = windows::Win32::System::Threading::SetEvent(HANDLE(
+                cancel_raw as *mut std::ffi::c_void,
+            ));
+        }
+    }
+    if proc_raw != 0 {
+        let h = HANDLE(proc_raw as *mut std::ffi::c_void);
+        unsafe {
+            if WaitForSingleObject(h, 150) != WAIT_OBJECT_0 {
+                let _ = TerminateProcess(h, 1);
+            }
+        }
+    }
+    if used || proc_raw != 0 || cancel_raw != 0 {
+        terminate_session_credential_ui_broker(session);
     }
 }
 

@@ -1559,7 +1559,7 @@ fn configured_installer_data_dir() -> Option<PathBuf> {
             Some(&mut bytes_len),
         )
     };
-    if probe.is_err() || kind != REG_SZ || bytes_len < 4 || bytes_len > 4096 {
+    if probe.is_err() || kind != REG_SZ || !(4..=4096).contains(&bytes_len) {
         unsafe {
             let _ = RegCloseKey(hkey);
         }

@@ -630,6 +630,7 @@ fn ui_main(shared: Arc<Shared>, ready: std::sync::mpsc::Sender<Result<Duration, 
     let mut last_minute = overlay::minute_now();
     let mut clock = Instant::now();
     let mut os_retry_at: Option<Instant> = None;
+    let mut guard_down_sent_at: Option<Instant> = None;
     let mut service_gone = false;
     let mut quit_tried = false;
     loop {
@@ -677,10 +678,33 @@ fn ui_main(shared: Arc<Shared>, ready: std::sync::mpsc::Sender<Result<Duration, 
             break;
         }
         if shared.fail.swap(false, Ordering::AcqRel) {
+            if shared.pipe_mode.load(Ordering::Acquire) && !service_gone {
+                // Report GuardDown to SoftLockService so it can cleanly dismiss
+                // Windows Hello, clear DisableLockWorkstation, and coordinate
+                // LockWorkStation() instead of disconnecting the console session.
+                if guard_down_sent_at.is_none() {
+                    guard_down_sent_at = Some(Instant::now());
+                    publish(&shared, PipeReport::GuardDown);
+                }
+            } else {
+                report_guard_down(&mut controller, &shared);
+                note_controller(&controller, &shared);
+                // A poisoned callback cannot take a PIN. If the OS lock did not
+                // engage, drop the hooks the same way a window-thread panic does.
+                if shared.hook_poisoned.load(Ordering::Acquire)
+                    && shared.os_lock_unavailable.load(Ordering::Acquire)
+                {
+                    emergency(&shared);
+                    break;
+                }
+            }
+        }
+        if let Some(sent_at) = guard_down_sent_at
+            && sent_at.elapsed() >= Duration::from_secs(4)
+        {
+            guard_down_sent_at = None;
             report_guard_down(&mut controller, &shared);
             note_controller(&controller, &shared);
-            // A poisoned callback cannot take a PIN. If the OS lock did not
-            // engage, drop the hooks the same way a window-thread panic does.
             if shared.hook_poisoned.load(Ordering::Acquire)
                 && shared.os_lock_unavailable.load(Ordering::Acquire)
             {
