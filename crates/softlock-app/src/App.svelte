@@ -121,7 +121,8 @@
   }
 
   async function approveSensitiveChange() {
-    view = await bridge.confirmSensitiveChange(true);
+    await bridge.confirmSensitiveChange(true);
+    view = bridge.current();
     if (view.settingsSaved) {
       draft = cloneSettings(view.settings);
       draftDirty = false;
@@ -269,21 +270,26 @@
   }
 
   async function lockFromApp() {
-    view = await bridge.lock("App");
+    await bridge.lock("App");
+    view = bridge.current();
   }
 
   async function lockFromTray() {
-    view = await bridge.lock("Tray");
+    await bridge.lock("Tray");
+    view = bridge.current();
   }
 
   async function lockForReal() {
-    view = await bridge.hardLock();
+    await bridge.hardLock();
+    view = bridge.current();
   }
 
   async function savePin() {
+    hideRevealedPin();
     pinSavedMessage = false;
     const before = view.setPinCount;
-    view = await bridge.setPin(pin);
+    await bridge.setPin(pin);
+    view = bridge.current();
     if (!view.fieldError) {
       pin = "";
       if (view.setPinCount > before) {
@@ -304,7 +310,8 @@
   }
 
   async function saveSettingsForm() {
-    view = await bridge.saveSettings(draft);
+    await bridge.saveSettings(draft);
+    view = bridge.current();
     if (view.settingsSaved) {
       draft = cloneSettings(view.settings);
       draftDirty = false;
@@ -312,7 +319,8 @@
   }
 
   async function openPreviewWindow() {
-    view = await bridge.openPreview(draft.lock);
+    await bridge.openPreview(draft.lock);
+    view = bridge.current();
   }
 
   function onDisplayModeChange(mode: ScreenDisplayMode) {
@@ -344,23 +352,27 @@
 
   async function checkUpdates() {
     confirmDowngrade = false;
-    view = await bridge.checkUpdates();
+    await bridge.checkUpdates();
+    view = bridge.current();
   }
 
   async function installUpdate() {
-    view = await bridge.installUpdate(confirmDowngrade);
+    await bridge.installUpdate(confirmDowngrade);
+    view = bridge.current();
   }
 
   async function changeChannel(event: Event) {
     const target = event.currentTarget as HTMLSelectElement;
     const channel: UpdateChannelName = target.value === "dev" ? "dev" : "stable";
     confirmDowngrade = false;
-    view = await bridge.setUpdateChannel(channel);
+    await bridge.setUpdateChannel(channel);
+    view = bridge.current();
   }
 
   async function changeAutoCheck(event: Event) {
     const target = event.currentTarget as HTMLInputElement;
-    view = await bridge.setUpdateAutoCheck(target.checked);
+    await bridge.setUpdateAutoCheck(target.checked);
+    view = bridge.current();
   }
 </script>
 
@@ -624,7 +636,8 @@
           class="btn"
           data-testid="export-diagnostics"
           onclick={async () => {
-            view = await bridge.exportDiagnostics();
+            await bridge.exportDiagnostics();
+            view = bridge.current();
           }}
         >
           {ui.exportDiagnosticsButton}

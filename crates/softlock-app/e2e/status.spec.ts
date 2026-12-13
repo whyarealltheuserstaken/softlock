@@ -75,4 +75,32 @@ test("real adapter rejects delayed snapshots and PIN display across reconnects",
   await expect(status).toContainText("is off");
   await expect(page.getByTestId("revealed-pin")).toHaveCount(0);
   expect(await page.evaluate(() => (window as any).leaked)).toBe(false);
+
+  const request = async () => {
+    await page.evaluate(() => { delete (window as any).complete; });
+    await reveal.dblclick();
+    await page.waitForFunction(() => !!(window as any).complete);
+  };
+  const complete = () => page.evaluate(() => (window as any).complete());
+  await request();
+  await page.keyboard.press("Escape");
+  await complete();
+  await expect(page.getByTestId("revealed-pin")).toHaveCount(0);
+  await request();
+  await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+  await complete();
+  await expect(page.getByTestId("revealed-pin")).toHaveCount(0);
+  await page.clock.install();
+  await request();
+  await complete();
+  const value = page.getByTestId("revealed-pin");
+  await expect(value).toBeVisible();
+  await expect(value).not.toHaveAttribute("role", "status");
+  await page.clock.fastForward(15001);
+  await expect(value).toHaveCount(0);
+  await request();
+  await complete();
+  await expect(value).toBeVisible();
+  await reveal.click();
+  await expect(value).toHaveCount(0);
 });
