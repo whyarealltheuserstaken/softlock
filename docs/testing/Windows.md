@@ -1,3 +1,5 @@
+﻿> **R6 HOLD · Historical R5 identity only. No integrated R6 installer. Do not schedule this checklist until [build qualification](R6/BUILD.md) and a new pinned manifest.**
+
 # R5 · Owner-only qualification
 **No action now.** No approved binary exists for these tests. Do not use the installed release or the HTML/Svelte simulation. Target for W1–W4 is Windows x64 v0.1.11 development from **3d8d3cb6cb8040fd54e2d900c0d3c4c53c2b3d90** only. Before scheduling, engineering must attach a verified installer and SHA-256 manifest for app, broker, host and service. A newer candidate requires an updated record. Until then each row is BLOCKED. No normal-computer tests.
 

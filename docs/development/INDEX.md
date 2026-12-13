@@ -1,13 +1,15 @@
+﻿> **R6 · [Neon owns corrections](assignments/R6-Neon.md). SL-01 D-39 verified in test scope. SL-01 overall blocked. SL-01B and bounded SL-02 implemented with required changes on [130](reviews/PR130-01.md). Service-side SL-02 and SL-03–08 and SL-12 remain queued. B-01/02 isolated only. B-03A implemented with required changes on [131](reviews/PR131-01.md). B-03B real production mount next, conditional per slice. No new release. Earlier status rows below are superseded.**
+
 # R5 implementation register
 From a fresh clone run git fetch origin --tags, git rev-parse v0.1.11^{commit} (quote the revision in PowerShell), git merge-base --is-ancestor 05dfb699e53a58efcfe9742944f1c212a36babc6 origin/codex/r4-integration and git log --oneline origin/main..origin/codex/r4-integration. Require exit 0, the two shipped commits in PROJECT_STATE.md and reviewed descendants only. Create an isolated codex/<task> branch from that reviewed tip. Stop on mismatch. No merge into main.
 Neon owns implementation. Codex owns independent verification. [Starting prompt](../HANDOFF.md) and [defects](R5-MATRIX.md) govern current scope. Packet history records earlier approvals. Read AGENTS.md first. Report via RECORDS.md. [Defect index](../KNOWN_ISSUES.md). Each packet below inherits this register, baseline and independent review requirement.
 |Task|Owner|Status|Implemented|Verified|Physical|Release|
 |---|---|---|---|---|---|---|
-|[SL-01](assignments/SL-01.md)|Neon follow-up|UNDER REVIEW (D-39); BLOCKED (D-38)|Candidate `0e2d1de`|Partial|Pending|No|
+|[SL-01](assignments/SL-01.md)|Neon follow-up|BLOCKED|Candidate|Partial|Pending|No|
 |[B-01](assignments/B-01.md)|UI → Neon|Independently verified|Yes|Isolated|Pending|No|
 |[B-02](assignments/B-02.md)|UI → Neon|Independently verified|Yes|Isolated|Pending|No|
-|[SL-01B](assignments/SL-01B.md)|Neon|UNDER REVIEW (D-8)|Candidate `5a3ebc8`|Pending review|Pending|No|
-|[SL-02](assignments/SL-02.md)|Neon|UNDER REVIEW (D-13); Open (D-14)|Partial `85e2417`|Pending review|Pending|No|
+|[SL-01B](assignments/SL-01B.md)|Neon queue|Not started|No|No|Pending|No|
+|[SL-02](assignments/SL-02.md)|Neon queue|Not started|No|No|Pending|No|
 |[SL-03](assignments/SL-03.md)|Neon queue|Not started|No|No|Pending|No|
 |[SL-04](assignments/SL-04.md)|Neon queue|Not started|No|No|Pending|No|
 |[SL-05](assignments/SL-05.md)|Neon queue|Not started|No|No|Pending|No|
@@ -15,7 +17,7 @@ Neon owns implementation. Codex owns independent verification. [Starting prompt]
 |[SL-07](assignments/SL-07.md)|Neon queue|Not started|No|No|Pending|No|
 |[SL-08](assignments/SL-08.md)|Neon queue|Not started|No|No|Pending|No|
 |[SL-12](assignments/SL-12.md)|Neon queue|Not started|No|No|Pending|No|
-|[B-03](assignments/B-03.md)|Neon|UNDER REVIEW (B-03A)|Candidate `9b0d921`|Pending review|Pending|No|
+|[B-03](assignments/B-03.md)|Neon queue|Not started|No|No|Pending|No|
 
 SL-01 owns native app and current UI, no wire or policy changes. UI owns new isolated review directory and dedicated tests only. SL-01B can start from the verified QA tip on its own review branch. SL-02 persistence fixtures, SL-05 restoration models, SL-06 contrast vectors and SL-07 MSI inventory can be prepared independently. Reserve shared authority and host files in sequence per R3 Plan. SL-03/04 depend on policy review and SL-08 on effect evidence.
 B-03 supersedes all-at-once gate. First isolate shared controls and static About after UI review and verified build identity. Then shell and navigation with draft/focus preservation. Home and tray require SL-01 and verified eligibility, not unrelated installer work. Settings wait for 02, setup for 01B/03/04, appearance for 06, recovery for 05/12. Every slice must preserve auth and pass independent review.
@@ -29,8 +31,6 @@ B-03 supersedes all-at-once gate. First isolate shared controls and static About
 
 - SL-01 correction D-36 · 08bd758 · candidate 3d8d3cb · [round 2](reviews/SL-01-02.md) · BLOCKED D-38/39 and downstream Windows proof. Native logs on [candidate](https://github.com/whyarealltheuserstaken/softlock/tree/3d8d3cb6cb8040fd54e2d900c0d3c4c53c2b3d90/docs/development/logs).
 - B-02 D-37 · 5a5f609 · [round 4](reviews/B-02-04.md). Isolated kit accepted through 1f7cc04.
-- R6 SL-01/SL-01B/SL-02 · D-39/D-8/D-13 · `codex/neon-sl01-followup` `0e2d1de` → `5a3ebc8` → `85e2417` · draft PR [#130](https://github.com/whyarealltheuserstaken/softlock/pull/130) → `codex/r4-qa-sl01` · [R6 engineering log](logs/SL-01-r6.md). Awaiting independent review.
-- R6 B-03A · D-23/D-24/D-25 (isolated production primitives & views) · `codex/neon-b03a` `9b0d921` → `codex/r4-integration` · [R6 UI log](logs/B-03A-r6.md). Awaiting independent review.
 
 
 ## R5 execution order

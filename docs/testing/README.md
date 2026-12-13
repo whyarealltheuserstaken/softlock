@@ -1,3 +1,5 @@
+﻿> **R6 · [Independent runs, probes and captures](R6/README.md) · [Build gates](R6/BUILD.md). No owner testing scheduled.**
+
 # R4 evidence register
 Windows x64, Rust 1.100.0 MSVC, Node 26, Edge 159. All builds v0.1.11 development. See [owner procedure](Windows.md), [index](../development/INDEX.md) and [review records](../development/reviews/). No release or physical pass inferred from browser checks.
 
