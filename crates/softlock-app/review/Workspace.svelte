@@ -27,7 +27,7 @@
   let saved=$state({...defaults})
   let draft=$state({...defaults})
   let dirty=$derived(JSON.stringify(saved)!==JSON.stringify(draft))
-  let disabled=$derived(!editable||dirty)
+  let disabled=$derived(!editable||dirty||story==='Conflict')
   function discard(){draft={...saved};notice='Draft discarded.'}
   async function go(next:Route) {
     modal.close()
@@ -154,12 +154,12 @@
       </div>
     {:else if page==='Readiness'}
       <h2>Before starting</h2>
-      <Row label="Service response">{editable||story==='Confirmed'?'Connected in scenario':'Unverified'}</Row>
-      <Row label="Return method">{editable||story==='Confirmed'?saved.method+' available':'Unverified'}</Row>
-      <Row label="Input and displays">{editable?'Available to start':story==='Confirmed'?'Active in scenario':'Unverified'}</Row>
+      <Row label="Service response"><span>{editable||story==='Confirmed'?'Connected in scenario':'Unverified'}</span></Row>
+      <Row label="Return method"><span>{editable||story==='Confirmed'?saved.method+' available':'Unverified'}</span></Row>
+      <Row label="Input and displays"><span>{editable?'Available to start':story==='Confirmed'?'Active in scenario':'Unverified'}</span></Row>
       <h2>During protection</h2>
-      <Row label="Input restrictions and display coverage">{story==='Confirmed'?'Confirmed in scenario':editable?'Checked during startup':'Unverified'}</Row>
-      <Row label="Disk encryption and agent compatibility">Untested</Row>
+      <Row label="Input restrictions and display coverage"><span>{story==='Confirmed'?'Confirmed in scenario':editable?'Checked during startup':'Unverified'}</span></Row>
+      <Row label="Disk encryption and agent compatibility"><span>Untested</span></Row>
       <Button onclick={()=>go('Recovery')}>Recovery steps</Button>
     {:else if page==='Lock screen'}
       {@render scene()}
