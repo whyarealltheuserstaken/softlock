@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onDestroy } from "svelte";
   import product from "./strings/product-name.json";
   import ui from "./strings/ui.json";
   import { serviceTransparency } from "./strings/transparency";
@@ -26,6 +27,7 @@
   let pinPending = $state(false);
   let pinError = $state<string | null>(null);
   let pinAttemptSeq = 0;
+  let pinInputGen = 0;
   let savePending = $state(false);
   let saveError = $state<string | null>(null);
   let saveAttemptSeq = 0;
@@ -33,8 +35,26 @@
   let testLockCompleted = $state(false);
   let observedLock = $state(false);
 
+  onDestroy(() => {
+    pinAttemptSeq++;
+    saveAttemptSeq++;
+  });
+
+  function goStep(next: number) {
+    pinAttemptSeq++;
+    saveAttemptSeq++;
+    pinPending = false;
+    savePending = false;
+    pinError = null;
+    saveError = null;
+    step = Math.max(1, Math.min(TOTAL_STEPS, next));
+  }
+
   $effect(() => {
-    if (!view.editing) pinInput = "";
+    if (!view.editing) {
+      pinInput = "";
+      pinSaved = false;
+    }
     if (view.state === "Unknown") {
       testLockStarted = false;
       testLockCompleted = false;
@@ -84,6 +104,7 @@
   async function onSetWizardPin() {
     if (pinPending || !view.editing) return;
     const attempt = ++pinAttemptSeq;
+    const inputGen = ++pinInputGen;
     const beforeCount = view.setPinCount;
     const candidate = pinInput;
     pinInput = "";
@@ -92,8 +113,12 @@
     pinPending = true;
     try {
       const result = await bridge.setPin(candidate);
-      if (attempt !== pinAttemptSeq) return;
+      if (attempt !== pinAttemptSeq || step !== 4) {
+        return;
+      }
       if (
+        inputGen === pinInputGen &&
+        view.editing &&
         result.lastPinOp?.kind === "succeeded" &&
         result.fieldError === null &&
         result.setPinCount > beforeCount
@@ -104,7 +129,7 @@
         if (!draft.unlock.methods.includes("softlock_pin")) {
           draft.unlock.methods = [...draft.unlock.methods, "softlock_pin"];
         }
-      } else {
+      } else if (result.lastPinOp?.kind !== "stale") {
         pinSaved = false;
         pinError =
           result.lastPinOp?.message ??
@@ -134,11 +159,13 @@
     saveError = null;
     savePending = true;
     try {
-      let res = await bridge.saveSettings(draft);
-      if (attempt !== saveAttemptSeq) return;
+      const payload = cloneSettings(draft);
+      payload.updates = { ...view.settings.updates };
+      let res = await bridge.saveSettings(payload);
+      if (attempt !== saveAttemptSeq || step !== TOTAL_STEPS || !view.editing) return;
       if (res.pendingConfirmation) {
         res = await bridge.confirmSensitiveChange(true);
-        if (attempt !== saveAttemptSeq) return;
+        if (attempt !== saveAttemptSeq || step !== TOTAL_STEPS || !view.editing) return;
       }
       if (res.settingsSaved && res.lastSaveOp?.kind === "succeeded") {
         saveError = null;
@@ -221,7 +248,12 @@
             id="wizard-pin"
             type="password"
             bind:value={pinInput}
-            disabled={!view.editing}
+            oninput={() => {
+              pinInputGen++;
+              pinSaved = false;
+              pinError = null;
+            }}
+            disabled={!view.editing || pinPending}
             data-testid="wizard-pin-input"
           />
           <button
@@ -485,8 +517,8 @@
   <footer class="wizard-footer">
     <button
       type="button"
-      disabled={step === 1}
-      onclick={() => (step = Math.max(1, step - 1))}
+      disabled={step === 1 || savePending || pinPending}
+      onclick={() => goStep(step - 1)}
       data-testid="wizard-back"
     >
       {ui.wizardBack}
@@ -494,8 +526,8 @@
     {#if step < TOTAL_STEPS}
       <button
         type="button"
-        disabled={!canAdvance()}
-        onclick={() => (step = Math.min(TOTAL_STEPS, step + 1))}
+        disabled={!canAdvance() || savePending || pinPending}
+        onclick={() => goStep(step + 1)}
         data-testid="wizard-next"
       >
         {ui.wizardNext}

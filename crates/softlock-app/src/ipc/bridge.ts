@@ -1088,6 +1088,7 @@ class TauriBridge implements IpcBridge {
   private nextOpId = 0;
   private latestPinOpId = 0;
   private latestSaveOpId = 0;
+  private updatePrefGen = 0;
 
   // A response from a previous idle interval cannot authorize work in this one.
   private guard() {
@@ -1237,6 +1238,7 @@ class TauriBridge implements IpcBridge {
       return this.view;
     }
     const valid = this.guard();
+    const startUpdatePrefGen = this.updatePrefGen;
     try {
       const { invoke } = await import("@tauri-apps/api/core");
       const outcome = await invoke<SettingsSaveDto>("save_settings", { settings });
@@ -1252,17 +1254,30 @@ class TauriBridge implements IpcBridge {
         };
       }
       const errText = outcome.errors.join("\n");
-      this.view = {
-        ...this.view,
-        settings: outcome.settings,
-        configHotkey: outcome.settings.lock.hotkey,
-        configErrors: errText,
-        configResult: outcome.applied ? "Applied" : "",
-        settingsSaved: outcome.applied,
-        lastSaveOp: outcome.applied
-          ? { opId, kind: "succeeded", message: null }
-          : { opId, kind: "rejected", message: errText || ui.configErrors },
-      };
+      if (outcome.applied) {
+        const appliedSettings = cloneSettings(outcome.settings);
+        if (this.updatePrefGen !== startUpdatePrefGen) {
+          appliedSettings.updates = { ...this.view.settings.updates };
+        }
+        this.view = {
+          ...this.view,
+          settings: appliedSettings,
+          configHotkey: appliedSettings.lock.hotkey,
+          configErrors: errText,
+          configResult: "Applied",
+          settingsSaved: true,
+          lastSaveOp: { opId, kind: "succeeded", message: null },
+        };
+      } else {
+        // D-41: Rejected save must never replace effective settings or hotkey.
+        this.view = {
+          ...this.view,
+          configErrors: errText,
+          configResult: "",
+          settingsSaved: false,
+          lastSaveOp: { opId, kind: "rejected", message: errText || ui.configErrors },
+        };
+      }
     } catch {
       if (!valid() || this.latestSaveOpId !== opId) {
         return {
@@ -1347,6 +1362,7 @@ class TauriBridge implements IpcBridge {
       };
     }
     const valid = this.guard();
+    const startUpdatePrefGen = this.updatePrefGen;
     try {
       const { invoke } = await import("@tauri-apps/api/core");
       const outcome = await invoke<SettingsSaveDto>("save_settings", {
@@ -1364,17 +1380,31 @@ class TauriBridge implements IpcBridge {
         };
       }
       const errText = outcome.errors.join("\n");
-      this.view = {
-        ...this.view,
-        settings: outcome.applied ? cloneSettings(outcome.settings) : this.view.settings,
-        pendingConfirmation: null,
-        confirmError: outcome.applied ? null : errText || ui.confirmSensitiveFailed,
-        configErrors: outcome.applied ? "" : errText,
-        settingsSaved: outcome.applied,
-        lastSaveOp: outcome.applied
-          ? { opId, kind: "succeeded", message: null }
-          : { opId, kind: "rejected", message: errText || ui.confirmSensitiveFailed },
-      };
+      if (outcome.applied) {
+        const appliedSettings = cloneSettings(outcome.settings);
+        if (this.updatePrefGen !== startUpdatePrefGen) {
+          appliedSettings.updates = { ...this.view.settings.updates };
+        }
+        this.view = {
+          ...this.view,
+          settings: appliedSettings,
+          configHotkey: appliedSettings.lock.hotkey,
+          pendingConfirmation: null,
+          confirmError: null,
+          configErrors: "",
+          settingsSaved: true,
+          lastSaveOp: { opId, kind: "succeeded", message: null },
+        };
+      } else {
+        this.view = {
+          ...this.view,
+          pendingConfirmation: null,
+          confirmError: errText || ui.confirmSensitiveFailed,
+          configErrors: errText,
+          settingsSaved: false,
+          lastSaveOp: { opId, kind: "rejected", message: errText || ui.confirmSensitiveFailed },
+        };
+      }
       this.emit();
     } catch {
       if (!valid() || this.latestSaveOpId !== opId) {
@@ -1581,6 +1611,7 @@ class TauriBridge implements IpcBridge {
 
   private applyUpdate(dto: UpdateDto) {
     ++this.updates;
+    ++this.updatePrefGen;
     const channel: UpdateChannelName = dto.channel === "dev" ? "dev" : "stable";
     this.view = {
       ...this.view,

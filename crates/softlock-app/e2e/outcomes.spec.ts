@@ -274,4 +274,309 @@ test.describe("SL-01B (D-8) and SL-02 (D-13) mocked Tauri adapter outcomes", () 
     expect(payloads[0].updates.channel).toBe("dev");
     expect(payloads[0].lock.show_clock).toBe(false);
   });
+
+  test("D-40 & D-13: edit while pending, out-of-order saves, and overlapping update preference", async ({
+    page,
+  }) => {
+    await page.route("**/src/ipc/bridge.ts*", async (route) => {
+      const response = await route.fetch();
+      const body = (await response.text()).replaceAll("import.meta.env.VITE_IPC_BRIDGE", '"tauri"');
+      await route.fulfill({ response, body });
+    });
+    await page.addInitScript((settings) => {
+      let seq = 1;
+      const dto = {
+        seq,
+        transport: "connected",
+        service_running: true,
+        locked: false,
+        state: "Unlocked",
+        lock_source: null,
+        service_version: "0.1.11",
+        last_self_check_utc_ms: 1797000000000,
+        config_offer: false,
+        config_errors: "",
+        notice: "",
+        config_hotkey: settings.lock.hotkey,
+      };
+      const upd = {
+        channel: "stable",
+        auto_check: true,
+        status: "idle",
+        current_version: "0.1.11",
+        available_version: null,
+        notes: "",
+        is_downgrade: false,
+        error: null,
+      };
+      const w = window as unknown as Record<string, unknown>;
+      w.__REPLIES__ = [] as Array<() => void>;
+      w.__SAVED__ = null;
+      w.__TAURI_INTERNALS__ = {
+        transformCallback: () => 0,
+        invoke: async (cmd: string, args?: Record<string, unknown>) => {
+          switch (cmd) {
+            case "plugin:event|listen":
+              return 1;
+            case "platform_status":
+              return { supported: true, message: null };
+            case "owner_view":
+              return { ...dto, seq: ++seq };
+            case "get_autostart":
+              return true;
+            case "update_state":
+              return { ...upd };
+            case "get_settings":
+              return structuredClone(settings);
+            case "set_update_auto_check":
+              upd.auto_check = Boolean(args?.autoCheck);
+              return { ...upd };
+            case "save_settings":
+              w.__SAVED__ = args?.settings;
+              return new Promise((resolve) => {
+                (w.__REPLIES__ as Array<() => void>).push(() =>
+                  resolve({ applied: true, settings: args?.settings, errors: [] }),
+                );
+              });
+            default:
+              throw new Error(`unexpected cmd: ${cmd}`);
+          }
+        },
+      };
+    }, DEFAULT_SETTINGS);
+
+    await page.goto("/");
+    await expect(page.getByTestId("status-line")).toContainText("is off");
+
+    // 1. Edit while save pending -> newer edit (clock=true) MUST be preserved when older save resolves.
+    const clock = page.getByTestId("show-clock");
+    const save = page.getByTestId("save-settings");
+    await clock.uncheck();
+    await save.click();
+    await page.waitForFunction(() => (window as unknown as { __REPLIES__: unknown[] }).__REPLIES__.length === 1);
+    await clock.check();
+    await expect(clock).toBeChecked();
+    await page.evaluate(() => (window as unknown as { __REPLIES__: Array<() => void> }).__REPLIES__[0]());
+    await page.waitForTimeout(100);
+    await expect(clock).toBeChecked();
+    await expect(page.getByTestId("settings-saved")).toBeHidden();
+
+    // 2. Overlapping update preference off during earlier save -> preference stays false and next save sends false.
+    await page.reload();
+    await expect(page.getByTestId("status-line")).toContainText("is off");
+    await clock.uncheck();
+    await save.click();
+    await page.waitForFunction(() => (window as unknown as { __REPLIES__: unknown[] }).__REPLIES__.length === 1);
+    await page.getByTestId("update-auto-check").uncheck();
+    await expect(page.locator("main")).toHaveAttribute("data-update-auto-check", "off");
+    await page.evaluate(() => (window as unknown as { __REPLIES__: Array<() => void> }).__REPLIES__[0]());
+    await page.waitForTimeout(100);
+    await expect(page.getByTestId("update-auto-check")).not.toBeChecked();
+    await clock.check();
+    await save.click();
+    await page.waitForFunction(() => (window as unknown as { __REPLIES__: unknown[] }).__REPLIES__.length === 2);
+    const sentAutoCheck = await page.evaluate(
+      () => (window as unknown as { __SAVED__: { updates: { auto_check: boolean } } }).__SAVED__.updates.auto_check,
+    );
+    expect(sentAutoCheck).toBe(false);
+
+    // 3. Two overlapping saves: newer completes first, user edits clock=true, older stale reply arrives -> clock stays true.
+    await page.reload();
+    await expect(page.getByTestId("status-line")).toContainText("is off");
+    await clock.uncheck();
+    await save.click();
+    await page.waitForFunction(() => (window as unknown as { __REPLIES__: unknown[] }).__REPLIES__.length === 1);
+    await save.click();
+    await page.waitForFunction(() => (window as unknown as { __REPLIES__: unknown[] }).__REPLIES__.length === 2);
+    await page.evaluate(() => (window as unknown as { __REPLIES__: Array<() => void> }).__REPLIES__[1]());
+    await expect(page.getByTestId("settings-saved")).toBeVisible();
+    await clock.check();
+    await expect(clock).toBeChecked();
+    await expect(page.getByTestId("settings-saved")).toBeHidden();
+    await page.evaluate(() => (window as unknown as { __REPLIES__: Array<() => void> }).__REPLIES__[0]());
+    await page.waitForTimeout(100);
+    await expect(clock).toBeChecked();
+  });
+
+  test("D-41: rejected save echoing submitted values never mutates effective settings", async ({
+    page,
+  }) => {
+    await page.route("**/src/ipc/bridge.ts*", async (route) => {
+      const response = await route.fetch();
+      const body = (await response.text()).replaceAll("import.meta.env.VITE_IPC_BRIDGE", '"tauri"');
+      await route.fulfill({ response, body });
+    });
+    await page.addInitScript((settings) => {
+      let seq = 1;
+      const dto = {
+        seq,
+        transport: "connected",
+        service_running: true,
+        locked: false,
+        state: "Unlocked",
+        lock_source: null,
+        service_version: "0.1.11",
+        last_self_check_utc_ms: 1797000000000,
+        config_offer: false,
+        config_errors: "",
+        notice: "",
+        config_hotkey: settings.lock.hotkey,
+      };
+      const upd = {
+        channel: "stable",
+        auto_check: true,
+        status: "idle",
+        current_version: "0.1.11",
+        available_version: null,
+        notes: "",
+        is_downgrade: false,
+        error: null,
+      };
+      (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {
+        transformCallback: () => 0,
+        invoke: async (cmd: string, args?: Record<string, unknown>) => {
+          switch (cmd) {
+            case "plugin:event|listen":
+              return 1;
+            case "platform_status":
+              return { supported: true, message: null };
+            case "owner_view":
+              return { ...dto, seq: ++seq };
+            case "get_autostart":
+              return true;
+            case "update_state":
+              return upd;
+            case "get_settings":
+              return structuredClone(settings);
+            case "save_settings":
+              return {
+                applied: false,
+                settings: args?.settings,
+                errors: ["service refused save"],
+              };
+            default:
+              throw new Error(`unexpected cmd: ${cmd}`);
+          }
+        },
+      };
+    }, DEFAULT_SETTINGS);
+
+    await page.goto("/");
+    await expect(page.getByTestId("status-line")).toContainText("is off");
+
+    await page.getByTestId("show-clock").uncheck();
+    await page.getByTestId("save-settings").click();
+    await expect(page.getByTestId("config-errors")).toContainText("service refused save");
+
+    // Newly opened wizard MUST reflect authoritative effective show_clock=true, NOT rejected false.
+    await page.getByTestId("open-wizard").click();
+    for (let k = 1; k < 6; k++) {
+      if (k === 3) await page.getByTestId("wizard-fail-closed-checkbox").check();
+      await page.getByTestId("wizard-next").click();
+    }
+    await expect(page.getByTestId("wizard-show-clock")).toBeChecked();
+  });
+
+  test("D-42: wizard disables Back/PIN input while pending and invalidates prior PIN success on new input", async ({
+    page,
+  }) => {
+    await page.route("**/src/ipc/bridge.ts*", async (route) => {
+      const response = await route.fetch();
+      const body = (await response.text()).replaceAll("import.meta.env.VITE_IPC_BRIDGE", '"tauri"');
+      await route.fulfill({ response, body });
+    });
+    await page.addInitScript((settings) => {
+      let seq = 1;
+      const dto = {
+        seq,
+        transport: "connected",
+        service_running: true,
+        locked: false,
+        state: "Unlocked",
+        lock_source: null,
+        service_version: "0.1.11",
+        last_self_check_utc_ms: 1797000000000,
+        config_offer: false,
+        config_errors: "",
+        notice: "",
+        config_hotkey: settings.lock.hotkey,
+      };
+      const upd = {
+        channel: "stable",
+        auto_check: true,
+        status: "idle",
+        current_version: "0.1.11",
+        available_version: null,
+        notes: "",
+        is_downgrade: false,
+        error: null,
+      };
+      const w = window as unknown as Record<string, unknown>;
+      w.__FINISH_PIN__ = null;
+      w.__FINISH_SAVE__ = null;
+      w.__TAURI_INTERNALS__ = {
+        transformCallback: () => 0,
+        invoke: async (cmd: string, args?: Record<string, unknown>) => {
+          switch (cmd) {
+            case "plugin:event|listen":
+              return 1;
+            case "platform_status":
+              return { supported: true, message: null };
+            case "owner_view":
+              return { ...dto, seq: ++seq };
+            case "get_autostart":
+              return true;
+            case "update_state":
+              return upd;
+            case "get_settings":
+              return structuredClone(settings);
+            case "set_pin":
+              return new Promise((resolve) => {
+                w.__FINISH_PIN__ = () => resolve({ accepted: true, field_error: null });
+              });
+            case "save_settings":
+              return new Promise((resolve) => {
+                w.__FINISH_SAVE__ = () =>
+                  resolve({ applied: true, settings: args?.settings, errors: [] });
+              });
+            default:
+              throw new Error(`unexpected cmd: ${cmd}`);
+          }
+        },
+      };
+    }, DEFAULT_SETTINGS);
+
+    await page.goto("/");
+    await expect(page.getByTestId("status-line")).toContainText("is off");
+    await page.getByTestId("open-wizard").click();
+    for (let k = 1; k < 4; k++) {
+      if (k === 3) await page.getByTestId("wizard-fail-closed-checkbox").check();
+      await page.getByTestId("wizard-next").click();
+    }
+
+    // Pending PIN: input and Back MUST be disabled while in-flight.
+    await page.getByTestId("wizard-pin-input").fill("135790");
+    await page.getByTestId("wizard-set-pin").click();
+    await page.waitForFunction(() => Boolean((window as unknown as { __FINISH_PIN__: unknown }).__FINISH_PIN__));
+    await expect(page.getByTestId("wizard-pin-input")).toBeDisabled();
+    await expect(page.getByTestId("wizard-back")).toBeDisabled();
+
+    await page.evaluate(() => (window as unknown as { __FINISH_PIN__: () => void }).__FINISH_PIN__());
+    await expect(page.getByTestId("wizard-pin-saved")).toBeVisible();
+    await expect(page.getByTestId("wizard-pin-input")).toBeEnabled();
+
+    // Typing replacement PIN clears prior saved notice.
+    await page.getByTestId("wizard-pin-input").fill("246810");
+    await expect(page.getByTestId("wizard-pin-saved")).toBeHidden();
+
+    // Advance to Step 10 -> pending Finish disables Back; resolving closes wizard cleanly.
+    for (let k = 4; k < 10; k++) {
+      await page.getByTestId("wizard-next").click();
+    }
+    await page.getByTestId("wizard-finish").click();
+    await page.waitForFunction(() => Boolean((window as unknown as { __FINISH_SAVE__: unknown }).__FINISH_SAVE__));
+    await expect(page.getByTestId("wizard-back")).toBeDisabled();
+    await page.evaluate(() => (window as unknown as { __FINISH_SAVE__: () => void }).__FINISH_SAVE__());
+    await expect(page.getByTestId("setup-wizard")).toHaveCount(0);
+  });
 });

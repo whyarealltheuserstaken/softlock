@@ -27,7 +27,12 @@
   let view: OwnerView = bridge.current();
   let draft: UserSettings = cloneSettings(view.settings);
   let draftDirty = false;
+  let draftGen = 0;
+  let latestFormSaveSeq = 0;
+  let saveSuccessVisible = false;
   let pin = "";
+  let pinInputGen = 0;
+  let latestPinSeq = 0;
   let pinSavedMessage = false;
   let revealedPin: string | null = null;
   let revealingPin = false;
@@ -121,15 +126,28 @@
   }
 
   async function approveSensitiveChange() {
-    await bridge.confirmSensitiveChange(true);
+    const submitDraftGen = draftGen;
+    const seq = ++latestFormSaveSeq;
+    saveSuccessVisible = false;
+    const res = await bridge.confirmSensitiveChange(true);
     view = bridge.current();
-    if (view.settingsSaved) {
-      draft = cloneSettings(view.settings);
-      draftDirty = false;
+    if (
+      seq === latestFormSaveSeq &&
+      res.settingsSaved &&
+      res.lastSaveOp?.kind === "succeeded"
+    ) {
+      if (draftGen === submitDraftGen) {
+        draft = cloneSettings(res.settings);
+        draftDirty = false;
+        saveSuccessVisible = true;
+      }
     }
   }
 
   function cancelSensitiveChange() {
+    latestFormSaveSeq++;
+    draftGen++;
+    saveSuccessVisible = false;
     view = bridge.cancelSensitiveConfirmation();
     draft = cloneSettings(view.settings);
     draftDirty = false;
@@ -292,12 +310,16 @@
   async function savePin() {
     hideRevealedPin();
     pinSavedMessage = false;
+    const seq = ++latestPinSeq;
+    const inputGen = ++pinInputGen;
     const before = view.setPinCount;
     const candidate = pin;
     pin = "";
     const result = await bridge.setPin(candidate);
     view = bridge.current();
     if (
+      seq === latestPinSeq &&
+      inputGen === pinInputGen &&
       result.lastPinOp?.kind === "succeeded" &&
       result.fieldError === null &&
       result.setPinCount > before
@@ -314,15 +336,28 @@
     const next = cloneSettings(draft);
     mutator(next);
     draft = next;
+    draftGen++;
     draftDirty = true;
+    saveSuccessVisible = false;
   }
 
   async function saveSettingsForm() {
-    await bridge.saveSettings(draft);
+    const submitDraftGen = draftGen;
+    const seq = ++latestFormSaveSeq;
+    saveSuccessVisible = false;
+    const submitted = cloneSettings(draft);
+    const res = await bridge.saveSettings(submitted);
     view = bridge.current();
-    if (view.settingsSaved) {
-      draft = cloneSettings(view.settings);
-      draftDirty = false;
+    if (
+      seq === latestFormSaveSeq &&
+      res.settingsSaved &&
+      res.lastSaveOp?.kind === "succeeded"
+    ) {
+      if (draftGen === submitDraftGen) {
+        draft = cloneSettings(res.settings);
+        draftDirty = false;
+        saveSuccessVisible = true;
+      }
     }
   }
 
@@ -672,6 +707,10 @@
           data-testid="pin"
           type="password"
           bind:value={pin}
+          oninput={() => {
+            pinInputGen++;
+            pinSavedMessage = false;
+          }}
           autocomplete="off"
           disabled={controlsDisabled}
         />
@@ -1060,7 +1099,7 @@
         {#if view.previewError}
           <p class="field-error" data-testid="preview-error" role="alert">{view.previewError}</p>
         {/if}
-        {#if view.settingsSaved}
+        {#if saveSuccessVisible && view.settingsSaved}
           <p class="saved-note" data-testid="settings-saved">{ui.settingsSaved}</p>
         {/if}
       </section>
