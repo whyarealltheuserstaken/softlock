@@ -1,4 +1,5 @@
-# Defect register · 2026-12-12
+# Defect register · R5
+[Current dispositions and required tests](development/R5-MATRIX.md) override historical observations below. [R5 evidence](testing/R5.md).
 v0.1.11 R2 reconciliation in [audit](audits/R2/Audit.md). R2 order retained. Actual, source, suspected cause and evidence follow each ID. Reproduce via named R2 observation or inspect cited path for source-only risks. Expected result, test procedure and regression requirements in linked assignment. No R4 fix SHA, PR or independent pass at intake. See [live register](development/INDEX.md) for subsequent results.
 ## D-1 · P0 critical · UNDER REVIEW · [SL-01](development/assignments/SL-01.md)
  Unknown presented as protected, wrong banner and version STILL PRESENT R [actual app](audits/R2/evidence/release-status.jpg) shows on, service not running and 0.1.0. B all 12 unknown rows say on. N/actions.rs:403, A/ipc/bridge.ts:290,349–428,994,1371. SL-01. 
@@ -14,7 +15,7 @@ v0.1.11 R2 reconciliation in [audit](audits/R2/Audit.md). R2 order retained. Act
  Competing startup registrations PARTIALLY RESOLVED N/actions.rs:387, owner.rs:1950–2055 migrates an existing value, checks both scopes, adds --tray. MSI changes descriptive text. Legacy coexistence and actual opt-out through repair remain U. SL-07. 
 ## D-7 · P0 critical · DISCOVERED · [SL-04](development/assignments/SL-04.md)
  Wizard first-use gate, invented readiness and encryption STILL PRESENT B [prechecked](audits/R2/evidence/setup-3.png) and [Hello claim](audits/R2/evidence/setup-4.png). A/Wizard.svelte:22–33, bridge.ts:400,1211 and C/controller.rs default. No authoritative Hello probe in the reply. 
-## D-8 · P0 critical · DISCOVERED · [SL-01B](development/assignments/SL-01B.md)
+## D-8 · P0 critical · CONFIRMED · [SL-01B](development/assignments/SL-01B.md)
  Test lock, rejected Finish and PIN false success STILL PRESENT B [idle reported complete](audits/R2/evidence/bridge-false-completion.png), rejected save closed setup, [failed synthetic set showed saved](audits/R2/evidence/bridge-pin-error.png). A/Wizard.svelte:70–94. No timed unlock should be introduced. 
 ## D-9 · P0 critical · DISCOVERED · [SL-04](development/assignments/SL-04.md)
  Method offer mismatch, input length, cooldown and fallback messages STILL PRESENT S S/authority.rs unlock_offers and offered_methods, S/windows.rs host message, H/session.rs apply_methods and input limits unchanged in substance. Default Hello-only config still needs migration analysis. SL-04. 
@@ -22,9 +23,9 @@ v0.1.11 R2 reconciliation in [audit](audits/R2/Audit.md). R2 order retained. Act
  Green opaque preview and tiny stock type RESOLVED R [current native preview](audits/R2/evidence/release-preview.jpg). S H/overlay.rs:87–101,1000–1065 gates marker to simulated build. C/platform.rs:49–51 navy #0F1726 with white, 100% default. No work to reimplement. 
 ## D-11 · P0 critical · DISCOVERED · [SL-06](development/assignments/SL-06.md)
  Shared alpha, live prompt readability and preview parity PARTIALLY RESOLVED S H/overlay.rs:411–442,691 now uses separate live text. Preview:875–910,1000 paints one window, no matching independent text opacity. B [inline](audits/R2/evidence/bridge-look.png). Live physical coverage U. SL-06. 
-## D-12 · P0 critical · RELEASED (historical) · [SL-06](development/assignments/SL-06.md)
+## D-12 · SUPERSEDED · [SL-06](development/assignments/SL-06.md)
  R1 proposed separation of production paint and test marker SUPERSEDED The marker split and HUD already exist. Qualify both display layers in production and tests instead. 
-## D-13 · P0 critical · DISCOVERED · [SL-02](development/assignments/SL-02.md)
+## D-13 · P0 critical · CONFIRMED · [SL-02](development/assignments/SL-02.md)
  Update option overwritten by another save STILL PRESENT B off displayed, true submitted on clock edit. A/ipc/bridge.ts:1320 and cloneSettings. SL-02. 
 ## D-14 · P0 critical · DISCOVERED · [SL-02](development/assignments/SL-02.md)
  Durability, latest revision at save, fallback defaults and external edits STILL PRESENT S N/owner.rs:348–411, C/config.rs apply, S/authority.rs record_config_result, S/windows.rs startup. No new effective store found. Actual restart loss U. 
@@ -78,6 +79,7 @@ v0.1.11 R2 reconciliation in [audit](audits/R2/Audit.md). R2 order retained. Act
 13 Dec 2026 review at 4de106f. 360 px Lock screen split unlabeled background and text inputs across rows. Workspace.svelte now uses grouped visible labels. 5a5f609 verified via journeys.mjs and [review](development/reviews/B-02-04.md).
 ## D-38 · P0 qualification · BLOCKED · SL-01
 13 Dec 2026 T6 at 3d8d3cb and v0.1.11. Run owner_file_tests on restricted Windows. mklink lacks fixture privilege. Expect actual test of symlink rejection. Neither run reached that assertion. Requires disposable runner. No code fix claimed.
-## D-39 · P1 major · DISCOVERED · SL-02
-13 Dec 2026 ac03ce6 cargo test --locked -j1 -p softlock-app --lib. a_plain_config_file_is_read expected schema text and received None once. Serial fresh run passed. Inspect shared WALK_PAUSE and test fixture isolation in owner.rs. Root cause and release reproduction unknown. No fix or verification.
+## D-39 · P1 major · CONFIRMED · SL-01 test isolation
+13 Dec 2026 ac03ce6 cargo test --locked -j1 -p softlock-app --lib. a_plain_config_file_is_read expected schema text and received None once. Serial fresh run passed. Inspect shared WALK_PAUSE and test fixture isolation in owner.rs. Root cause and release reproduction unknown. R5-T3 confirmed 4/10 parallel and 0/10 serial failures. No fix yet.
+
 

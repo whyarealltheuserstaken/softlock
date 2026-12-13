@@ -1,5 +1,5 @@
 # SL-01B · Correct action outcomes
-See R4 INDEX for authorization · SL-01 · M · v0.1.11 base 05dfb699e53a58efcfe9742944f1c212a36babc6 or approved descendant. Require separate authorization before editing.
+See R5 INDEX for scope · SL-01 · M · v0.1.11 base 05dfb699e53a58efcfe9742944f1c212a36babc6 or approved descendant. Neon may proceed within the bounded R5 slice below.
 
 ## 1 Objective
 Eliminate success inferred from resolved promises, idle and closed prompts.
@@ -33,3 +33,6 @@ Zero false positives in all seven cases. One success per matching completed oper
 ## 10 Completion report
 Submit parent and candidate SHAs, scoped diff and rationale, red then green case results, commands with exit codes, environment, before/after captures or redacted readbacks, skipped proof, risks and rollback. Reviewer reproduces independently before disposition.
 
+
+## R5 Neon first product fix · D-8
+Base codex/r4-qa-sl01 3d8d3cb plus reviewed test-only follow-up. Use [R5-T4](../../testing/R5.md). Wizard.svelte onSetWizardPin cannot infer success from absent fieldError. onCompleteWizard must keep the step and safe draft on rejected or uncertain save and failed verification. In ipc/bridge.ts expose matching typed operation results. No earlier success survives a later failed attempt. Verify success, refusal, cancel, late reply, session change, double submit and uncorrelated return through actual adapter mocks. Keep test active/complete wording conservative. No wire changes. D-13 may still fail until the next packet. Report each assertion separately.

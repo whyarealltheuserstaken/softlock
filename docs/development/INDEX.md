@@ -1,23 +1,23 @@
-# R4 implementation register
+# R5 implementation register
 From a fresh clone run git fetch origin --tags, git rev-parse v0.1.11^{commit} (quote the revision in PowerShell), git merge-base --is-ancestor 05dfb699e53a58efcfe9742944f1c212a36babc6 origin/codex/r4-integration and git log --oneline origin/main..origin/codex/r4-integration. Require exit 0, the two shipped commits in PROJECT_STATE.md and reviewed descendants only. Create an isolated codex/<task> branch from that reviewed tip. Stop on mismatch. No merge into main.
-R4 overrides planning-only headers for SL-01, B-01 and B-02 only. Read AGENTS.md first. Report via RECORDS.md. [Defect index](../KNOWN_ISSUES.md). Each packet below inherits this register, baseline and independent review requirement.
+Neon owns implementation. Codex owns independent verification. [Starting prompt](../HANDOFF.md) and [defects](R5-MATRIX.md) govern current scope. Packet history records earlier approvals. Read AGENTS.md first. Report via RECORDS.md. [Defect index](../KNOWN_ISSUES.md). Each packet below inherits this register, baseline and independent review requirement.
 |Task|Owner|Status|Implemented|Verified|Physical|Release|
 |---|---|---|---|---|---|---|
-|[SL-01](assignments/SL-01.md)|Integrity + Frontend|UNDER REVIEW|Candidate|Partial|Pending|No|
-|[B-01](assignments/B-01.md)|UI|VERIFIED|Yes|Isolated|Pending|No|
-|[B-02](assignments/B-02.md)|UI|VERIFIED|Yes|Isolated|Pending|No|
-|[SL-01B](assignments/SL-01B.md)|Unassigned|DEFERRED|No|No|Pending|No|
-|[SL-02](assignments/SL-02.md)|Unassigned|DEFERRED|No|No|Pending|No|
-|[SL-03](assignments/SL-03.md)|Unassigned|DEFERRED|No|No|Pending|No|
-|[SL-04](assignments/SL-04.md)|Unassigned|DEFERRED|No|No|Pending|No|
-|[SL-05](assignments/SL-05.md)|Unassigned|DEFERRED|No|No|Pending|No|
-|[SL-06](assignments/SL-06.md)|Unassigned|DEFERRED|No|No|Pending|No|
-|[SL-07](assignments/SL-07.md)|Unassigned|DEFERRED|No|No|Pending|No|
-|[SL-08](assignments/SL-08.md)|Unassigned|DEFERRED|No|No|Pending|No|
-|[SL-12](assignments/SL-12.md)|Unassigned|DEFERRED|No|No|Pending|No|
-|[B-03](assignments/B-03.md)|Unassigned|DEFERRED|No|No|Pending|No|
+|[SL-01](assignments/SL-01.md)|Neon follow-up|BLOCKED|Candidate|Partial|Pending|No|
+|[B-01](assignments/B-01.md)|UI → Neon|Independently verified|Yes|Isolated|Pending|No|
+|[B-02](assignments/B-02.md)|UI → Neon|Independently verified|Yes|Isolated|Pending|No|
+|[SL-01B](assignments/SL-01B.md)|Neon queue|Not started|No|No|Pending|No|
+|[SL-02](assignments/SL-02.md)|Neon queue|Not started|No|No|Pending|No|
+|[SL-03](assignments/SL-03.md)|Neon queue|Not started|No|No|Pending|No|
+|[SL-04](assignments/SL-04.md)|Neon queue|Not started|No|No|Pending|No|
+|[SL-05](assignments/SL-05.md)|Neon queue|Not started|No|No|Pending|No|
+|[SL-06](assignments/SL-06.md)|Neon queue|Not started|No|No|Pending|No|
+|[SL-07](assignments/SL-07.md)|Neon queue|Not started|No|No|Pending|No|
+|[SL-08](assignments/SL-08.md)|Neon queue|Not started|No|No|Pending|No|
+|[SL-12](assignments/SL-12.md)|Neon queue|Not started|No|No|Pending|No|
+|[B-03](assignments/B-03.md)|Neon queue|Not started|No|No|Pending|No|
 
-SL-01 owns native app and current UI, no wire or policy changes. UI owns new isolated review directory and dedicated tests only. SL-01B waits on app handoff. SL-02 persistence fixtures, SL-05 restoration models, SL-06 contrast vectors and SL-07 MSI inventory can be prepared independently. Reserve shared authority and host files in sequence per R3 Plan. SL-03/04 depend on policy review and SL-08 on effect evidence.
+SL-01 owns native app and current UI, no wire or policy changes. UI owns new isolated review directory and dedicated tests only. SL-01B can start from the verified QA tip on its own review branch. SL-02 persistence fixtures, SL-05 restoration models, SL-06 contrast vectors and SL-07 MSI inventory can be prepared independently. Reserve shared authority and host files in sequence per R3 Plan. SL-03/04 depend on policy review and SL-08 on effect evidence.
 B-03 supersedes all-at-once gate. First isolate shared controls and static About after UI review and verified build identity. Then shell and navigation with draft/focus preservation. Home and tray require SL-01 and verified eligibility, not unrelated installer work. Settings wait for 02, setup for 01B/03/04, appearance for 06, recovery for 05/12. Every slice must preserve auth and pass independent review.
 
 
@@ -29,3 +29,10 @@ B-03 supersedes all-at-once gate. First isolate shared controls and static About
 
 - SL-01 correction D-36 · 08bd758 · candidate 3d8d3cb · [round 2](reviews/SL-01-02.md) · BLOCKED D-38/39 and downstream Windows proof. Native logs on [candidate](https://github.com/whyarealltheuserstaken/softlock/tree/3d8d3cb6cb8040fd54e2d900c0d3c4c53c2b3d90/docs/development/logs).
 - B-02 D-37 · 5a5f609 · [round 4](reviews/B-02-04.md). Isolated kit accepted through 1f7cc04.
+
+
+## R5 execution order
+No new candidate awaiting initial review, ongoing Neon implementation, physically qualified assignment or new release at intake. Prior completed reviews remain historical. [Independent reruns](../testing/R5.md). All task IDs link above.
+1. Neon engineering line 3d8d3cb → D-39 test isolation and D-38 environment qualification → SL-01B D-8 → SL-02 D-13 adapter-only. Keep these changes separate. SL-01 stays blocked until missing native and physical acceptance evidence. Do not transfer unresolved policy work into a UI task.
+2. Neon UI line current integration → B-03A primitives and static content, shell and keyboard support. No work in shared App, Wizard, bridge, native owner or strings until the relevant handoff. Review separately.
+3. Existing SL-03–08 and SL-12 packets are queued. SL-06 readability vectors, SL-07 inventory and SL-05 fault models do not share files with the first two tracks. D4 decisions precede consequential changes. Service authority and host session changes require exclusive ownership. No other implementation owner currently assigned.
