@@ -16,12 +16,12 @@ test("window title comes from the product name", async ({ page }) => {
   await expect(page.getByRole("status")).toHaveCount(0);
 });
 
-test("macOS shows the unsupported platform message", async ({ browser }) => {
-  await expectUnsupported(browser);
+test("macOS shows the unsupported platform message", async ({ browser, baseURL }) => {
+  await expectUnsupported(browser, baseURL);
 });
 
-test("Linux shows the unsupported platform message", async ({ browser }) => {
-  await expectUnsupported(browser);
+test("Linux shows the unsupported platform message", async ({ browser, baseURL }) => {
+  await expectUnsupported(browser, baseURL);
 });
 
 test("tray lock now and the app button record tray and app sources", async ({ page }) => {
@@ -657,8 +657,8 @@ function normalizeText(text: string): string {
   return text.replace(/\s+/g, " ").trim();
 }
 
-async function expectUnsupported(browser: Browser) {
-  const context = await browser.newContext({ baseURL: origin });
+async function expectUnsupported(browser: Browser, baseURL = origin) {
+  const context = await browser.newContext({ baseURL });
   await context.addInitScript((message) => {
     window.__SOFTLOCK_PLATFORM_STATUS__ = { supported: false, message };
   }, platform.unsupported);

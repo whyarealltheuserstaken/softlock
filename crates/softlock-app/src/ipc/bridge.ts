@@ -1040,6 +1040,13 @@ class TauriBridge implements IpcBridge {
   private updates = 0;
   private stop: Array<() => void> = [];
   private checking = false;
+  private validity = 0;
+
+  // A response from a previous idle interval cannot authorize work in this one.
+  private guard() {
+    const { generation, validity } = this;
+    return () => generation === this.generation && validity === this.validity && !this.view.quit;
+  }
 
   private listeners = new Set<(view: OwnerView) => void>();
 
@@ -1061,14 +1068,16 @@ class TauriBridge implements IpcBridge {
     if (source !== "App" || !this.view.editing) {
       return this.view;
     }
+    const valid = this.guard();
     try {
       const { invoke } = await import("@tauri-apps/api/core");
       if (!this.view.editing) return this.view;
       this.view = { ...this.view, editing: false, locked: true, state: "Unknown" };
       this.emit();
       const dto = await invoke<ViewDto>("lock_from_app");
-      this.apply(dto);
+      if (valid()) this.apply(dto);
     } catch {
+      if (!valid()) return this.view;
       this.view = failClosed(this.view);
       this.emit();
     }
@@ -1076,12 +1085,14 @@ class TauriBridge implements IpcBridge {
   }
 
   async hardLock(): Promise<OwnerView> {
+    const valid = this.guard();
     try {
       const { invoke } = await import("@tauri-apps/api/core");
       const dto = await invoke<ViewDto>("lock_for_real");
-      this.apply(dto);
+      if (valid()) this.apply(dto);
       this.view = { ...this.view, hardLockCount: this.view.hardLockCount + 1 };
     } catch {
+      if (!valid()) return this.view;
       this.view = failClosed(this.view);
       this.emit();
     }
@@ -1094,11 +1105,14 @@ class TauriBridge implements IpcBridge {
       this.emit();
       return this.view;
     }
+    if (!this.view.editing) return this.view;
+    const valid = this.guard();
     try {
       const { invoke } = await import("@tauri-apps/api/core");
       const outcome = await invoke<{ accepted: boolean; field_error: string | null }>("set_pin", {
         pin,
       });
+      if (!valid() || !this.view.editing) return this.view;
       this.view = {
         ...this.view,
         fieldError: outcome.field_error,
@@ -1108,6 +1122,7 @@ class TauriBridge implements IpcBridge {
         this.view = failClosed(this.view);
       }
     } catch {
+      if (!valid()) return this.view;
       this.view = failClosed({ ...this.view, fieldError: null });
     }
     this.emit();
@@ -1115,9 +1130,12 @@ class TauriBridge implements IpcBridge {
   }
 
   async saveSettings(settings: UserSettings): Promise<OwnerView> {
+    if (!this.view.editing) return this.view;
+    const valid = this.guard();
     try {
       const { invoke } = await import("@tauri-apps/api/core");
       const outcome = await invoke<SettingsSaveDto>("save_settings", { settings });
+      if (!valid() || !this.view.editing) return this.view;
       this.view = {
         ...this.view,
         settings: outcome.settings,
@@ -1127,6 +1145,7 @@ class TauriBridge implements IpcBridge {
         settingsSaved: outcome.applied,
       };
     } catch {
+      if (!valid()) return this.view;
       this.view = failClosed(this.view);
     }
     this.emit();
@@ -1185,9 +1204,12 @@ class TauriBridge implements IpcBridge {
     if (!pending || !approved) {
       return this.cancelSensitiveConfirmation();
     }
+    if (!this.view.editing) return this.view;
+    const valid = this.guard();
     try {
       const { invoke } = await import("@tauri-apps/api/core");
       await invoke("save_settings", { settings: pending.settings });
+      if (!valid() || !this.view.editing) return this.view;
       this.view = {
         ...this.view,
         settings: cloneSettings(pending.settings),
@@ -1197,6 +1219,7 @@ class TauriBridge implements IpcBridge {
       };
       this.emit();
     } catch {
+      if (!valid()) return this.view;
       this.view = {
         ...this.view,
         pendingConfirmation: null,
@@ -1220,29 +1243,35 @@ class TauriBridge implements IpcBridge {
   }
 
   private async acceptOnService() {
+    const valid = this.guard();
     try {
       const { invoke } = await import("@tauri-apps/api/core");
       const dto = await invoke<ViewDto>("accept_config");
+      if (!valid() || dto.seq < this.seq) return;
       this.apply(dto);
       const settings = await invoke<UserSettings>("get_settings");
-      if (!this.view.locked && !this.view.configOffer) {
+      if (valid() && this.seq === dto.seq && !this.view.locked && !this.view.configOffer) {
         this.view = { ...this.view, settings, configResult: "Applied" };
         this.emit();
       }
     } catch {
+      if (!valid()) return;
       this.view = failClosed(this.view);
       this.emit();
     }
   }
 
   private async declineOnService() {
+    const valid = this.guard();
     try {
       const { invoke } = await import("@tauri-apps/api/core");
       const dto = await invoke<ViewDto>("decline_config");
+      if (!valid() || dto.seq < this.seq) return;
       this.apply(dto);
       this.view = { ...this.view, configResult: "Kept" };
       this.emit();
     } catch {
+      if (!valid()) return;
       this.view = failClosed(this.view);
       this.emit();
     }
@@ -1316,11 +1345,15 @@ class TauriBridge implements IpcBridge {
       update: { ...this.view.update, status: "checking", error: null },
     };
     this.emit();
+    const valid = this.guard();
+    const updates = ++this.updates;
     try {
       const { invoke } = await import("@tauri-apps/api/core");
       const dto = await invoke<UpdateDto>("check_updates");
+      if (!valid() || updates !== this.updates) return this.view;
       this.applyUpdate(dto);
     } catch {
+      if (!valid()) return this.view;
       this.view = failClosed(this.view);
       this.emit();
     }
@@ -1328,13 +1361,17 @@ class TauriBridge implements IpcBridge {
   }
 
   async installUpdate(confirmDowngrade: boolean): Promise<OwnerView> {
+    const valid = this.guard();
+    const updates = ++this.updates;
     try {
       const { invoke } = await import("@tauri-apps/api/core");
       const dto = await invoke<UpdateDto>("install_update", {
         confirmDowngrade,
       });
+      if (!valid() || updates !== this.updates) return this.view;
       this.applyUpdate(dto);
     } catch {
+      if (!valid()) return this.view;
       this.view = failClosed(this.view);
       this.emit();
     }
@@ -1342,11 +1379,15 @@ class TauriBridge implements IpcBridge {
   }
 
   async setUpdateChannel(channel: UpdateChannelName): Promise<OwnerView> {
+    const valid = this.guard();
+    const updates = ++this.updates;
     try {
       const { invoke } = await import("@tauri-apps/api/core");
       const dto = await invoke<UpdateDto>("set_update_channel", { channel });
+      if (!valid() || updates !== this.updates) return this.view;
       this.applyUpdate(dto);
     } catch {
+      if (!valid()) return this.view;
       this.view = failClosed(this.view);
       this.emit();
     }
@@ -1354,11 +1395,15 @@ class TauriBridge implements IpcBridge {
   }
 
   async setUpdateAutoCheck(autoCheck: boolean): Promise<OwnerView> {
+    const valid = this.guard();
+    const updates = ++this.updates;
     try {
       const { invoke } = await import("@tauri-apps/api/core");
       const dto = await invoke<UpdateDto>("set_update_auto_check", { autoCheck });
+      if (!valid() || updates !== this.updates) return this.view;
       this.applyUpdate(dto);
     } catch {
+      if (!valid()) return this.view;
       this.view = failClosed(this.view);
       this.emit();
     }
@@ -1419,6 +1464,7 @@ class TauriBridge implements IpcBridge {
     const current = () => generation === this.generation && seq === this.seq && !this.view.locked;
     try {
       const { invoke } = await import("@tauri-apps/api/core");
+      if (!current()) return;
       const settings = cloneSettings(await invoke<UserSettings>("get_settings"));
       if (!current()) return;
       this.view = { ...this.view, settings, settingsLoaded: true, editing: !this.view.configOffer };
@@ -1468,6 +1514,7 @@ class TauriBridge implements IpcBridge {
     const known = connected && typeof dto.state === "string" && Object.hasOwn(labels, dto.state)
       && dto.locked === (dto.state !== "Unlocked");
     const state = known ? dto.state! : "Unknown";
+    if (state !== "Unlocked") ++this.validity;
     const loaded = state === "Unlocked" && this.view.settingsLoaded && !this.view.locked;
     const source = dto.lock_source;
     const sources =
@@ -1500,6 +1547,7 @@ class TauriBridge implements IpcBridge {
   }
 
   private emit() {
+    if (this.view.transport === "unavailable") ++this.validity;
     for (const listener of this.listeners) {
       listener(this.view);
     }
