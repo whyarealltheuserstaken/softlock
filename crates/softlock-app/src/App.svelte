@@ -210,6 +210,11 @@
       if (!draftDirty) {
         draft = cloneSettings(next.settings);
         draftDirty = false;
+      } else {
+        draft = {
+          ...draft,
+          updates: { ...next.settings.updates },
+        };
       }
     });
     return () => {

@@ -1584,6 +1584,13 @@ class TauriBridge implements IpcBridge {
     const channel: UpdateChannelName = dto.channel === "dev" ? "dev" : "stable";
     this.view = {
       ...this.view,
+      settings: {
+        ...this.view.settings,
+        updates: {
+          channel,
+          auto_check: dto.auto_check,
+        },
+      },
       update: {
         channel,
         autoCheck: dto.auto_check,
