@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { defaultSettings } from "../src/ipc/bridge";
+
 
 // Use the real app + Tauri adapter. Only change the Vite dev server's bridge selector.
 test("real adapter rejects delayed snapshots and PIN display across reconnects", async ({ page }) => {
@@ -8,7 +8,7 @@ test("real adapter rejects delayed snapshots and PIN display across reconnects",
     const body = (await response.text()).replaceAll("import.meta.env.VITE_IPC_BRIDGE", '"tauri"');
     await route.fulfill({ response, body });
   });
-  await page.addInitScript(settings => {
+  await page.addInitScript(() => {
     const w = window as any;
     const events = new Map();
     const callbacks: Function[] = [];
@@ -29,13 +29,13 @@ test("real adapter rejects delayed snapshots and PIN display across reconnects",
             return new Promise(resolve => { w.initial = () => resolve({
               seq: 1, state: "Unlocked", locked:false, service_running:true, transport:"connected",
             }); });
-          case "get_settings": return settings;
+          case "get_settings": return (await import("/src/ipc/bridge.ts")).defaultSettings();
           case "reveal_pin": return new Promise(resolve => { w.complete = () => resolve("synthetic"); });
           default: throw Error("unavailable");
         }
       },
     };
-  }, defaultSettings());
+  });
   await page.goto("/");
   await expect(page.locator("main")).toHaveAttribute("data-ipc-bridge", "tauri");
   await page.waitForFunction(() => !!(window as any).initial);
