@@ -1,3 +1,5 @@
+﻿> **R6 · [Current matrix and evidence](R6-MATRIX.md) supersede this historical snapshot.**
+
 # R5 · Defect disposition · 2026-12-13
 [Original observations](../KNOWN_ISSUES.md) · [R5 reruns](../testing/R5.md) · [packets](INDEX.md). Compare v0.1.11 to engineering 3d8d3cb and isolated UI 5a5f609. They are separate. Production on integration remains v0.1.11. Open means no verified correction. Partial means selected tests or source changes exist, without full acceptance. R2 evidence is retained where code is unchanged. A test gap alone is not evidence of failure.
 

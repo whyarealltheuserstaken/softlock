@@ -1,3 +1,5 @@
+﻿> **R6 · [Use this single Neon prompt](development/assignments/R6-Neon.md). Continue PRs 130 and 131. Both require corrections before acceptance. [Current matrix](development/R6-MATRIX.md). Do not execute the historical R5 branch creation steps below.**
+
 # R5 · Single continuation prompt for Neon
 You are Neon, primary implementation owner for SoftLock, a Windows utility for protecting a live desktop while trusted automation continues. Codex owns product direction, integration coordination and independent review. Start coding after the checks below. Work in this repository. Read AGENTS.md first, then docs/START_HERE.md, PROJECT_STATE.md, this prompt, development/INDEX.md and the relevant packet. Keep this integration checkout available for docs while working on the separate engineering branch.
 

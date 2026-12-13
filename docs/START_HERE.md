@@ -1,3 +1,5 @@
+﻿> **R6 · After AGENTS.md read PROJECT_STATE.md and [current continuation packet](development/assignments/R6-Neon.md). The R5 prompt is historical.**
+
 # Start here
 1. Read [agent rules](../AGENTS.md), [current truth](PROJECT_STATE.md), [resume instructions](HANDOFF.md), [active work](development/INDEX.md) and only your packet.
 2. Use [contributing](../CONTRIBUTING.md) for build and architecture, [spec](SPEC.md) for product constraints, [service](SERVICE.md) and [recovery](RECOVERY.md) for boundaries. Keep [release procedure](RELEASING.md), USER_GUIDE.md, platform tickets and findings as specialist references.

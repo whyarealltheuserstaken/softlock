@@ -1,0 +1,29 @@
+# R6 · Current defect matrix
+13 Dec 2026 · [R5 details](R5-MATRIX.md) retained. This matrix governs candidate status. D-1 through D-39 keep their prior reproduction records. New rows below are the persistent records for D-40 through D-47, discovered 13 Dec 2026. [Tests E1–5 and U1–2](../testing/R6/README.md) include commits, procedure and observed failures. New open items have no verified fix or PR beyond the listed candidate.
+
+|IDs|Disposition and next proof|
+|---|---|
+|1,2,4,7,20,28,31,32,36|SL-01 partial. Status and reveal E2 pass in mock. Native tray, consent, foreground, session churn, registry and capability proof still open.|
+|3,10,12|Released label and default preview, old marker work superseded.|
+|5,6,18,19,22|SL-07 open. Startup, MSI prerequisites, unrelated files and release guidance need disposable client proof.|
+|8|Original two failures verified corrected in E2 only. SL-01B remains open for D-40–42, cancellation and real correlated test outcome.|
+|9,15,26,29|SL-03/04/05 unresolved. Authorization scope, viable methods, credential consistency, teardown and recovery require authority and hardware evidence.|
+|11,30|SL-06 open. Contrast, native parity and display coverage.|
+|13|Ordered example passes E2. REOPENED for E3 cross-operation overwrite. SL-02 incomplete.|
+|14|SL-02 blocked on durable effective revision, storage approval and interrupted-write/conflict proof. No service changes in 130.|
+|16,17,27|SL-05/08 unqualified platform effects, restoration, performance, capture and physical behavior.|
+|21|SL-12 export privacy and reliability still open.|
+|23,24,25|B-03 partial, no production mount. Test draft preservation, focus and scaling in actual app.|
+|33,34,35,37|Prior isolated fixes retained. U1 available. No production parity claim.|
+|38|BLOCKED fixture privilege on both base and candidate. Run full suite on disposable symlink-capable runner.|
+|39|VERIFIED E1 test scope at 85e2417, 40/40. No release claim.|
+|40|P0 CONFIRMED E3 both builds. Global save flag resets newer draft. SL-01B App.svelte request and draft correlation.|
+|41|P0 CONFIRMED E4 at 85e2417. Refused values enter effective view. SL-02 bridge.ts isolate rejection from applied state.|
+|42|P0 CONFIRMED E4 at 85e2417. Wizard Back and replacement PIN input during pending operations. SL-01B invalidate obsolete intent.|
+|43|P1 CONFIRMED U2 at e94bbcb. Compact focus stolen by Prompt close. B-03A restore heading on navigation.|
+|44|P1 CONFIRMED U2. HomeView duplicate guidance and multiple live regions. Consolidate, then test narration.|
+|45|P1 CONFIRMED U1 and source. Hardcoded clock/date in SettingsLayout. Inject localized preview data.|
+|46|P1 CONFIRMED U2. Fixed-width AppShell rail splits words. Adaptive compact mode required.|
+|47|P0 BLOCKED E5 at 85e2417. Arming exceeded CI threshold. Investigate matched runner timing, no root cause yet.|
+
+[130 corrections](reviews/PR130-01.md) · [131 corrections](reviews/PR131-01.md) · [Neon](assignments/R6-Neon.md)

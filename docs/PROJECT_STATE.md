@@ -1,3 +1,5 @@
+﻿> **R6 · 13 Dec 2026 · [PR 130](development/reviews/PR130-01.md) 85e2417 and [PR 131](development/reviews/PR131-01.md) e94bbcb both REQUIRED CHANGES. Reviewed bases 3d8d3cb and 0b0260c respectively. Integration remains codex/r4-integration at 0b0260c663b03d64611bdcfbe8a04dbac3221bc4 plus R6 docs. No accepted combined code or physical qualification. D-39 verified. D-13 reopened. D-38/47 blocked. [Next coding work](development/assignments/R6-Neon.md). Older snapshots below are historical.**
+
 # R5 · 13 December 2026 · Neon implementation handoff
 GitHub whyarealltheuserstaken/softlock. Current release v0.1.11 and feat/apple-hig-ui-revamp 05dfb699e53a58efcfe9742944f1c212a36babc6, parent f9fd6c4a3d6377e5844a201c952d795efd58b917. Main 26178c7ba1d819e74dd8e300b025796d2f3ba266, two commits behind. PR [129](https://github.com/whyarealltheuserstaken/softlock/pull/129) open to main at release, no R4 implementation PR. Do not duplicate it or assume merged. Development version unchanged.
 

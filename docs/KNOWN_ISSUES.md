@@ -1,3 +1,5 @@
+﻿> **R6 · [Live dispositions and new D-40 through D-47 records](development/R6-MATRIX.md). D-39 verified in test scope. D-8 original cases pass. D-13 reopened. Prior observations retained below.**
+
 # Defect register · R5
 [Current dispositions and required tests](development/R5-MATRIX.md) override historical observations below. [R5 evidence](testing/R5.md).
 v0.1.11 R2 reconciliation in [audit](audits/R2/Audit.md). R2 order retained. Actual, source, suspected cause and evidence follow each ID. Reproduce via named R2 observation or inspect cited path for source-only risks. Expected result, test procedure and regression requirements in linked assignment. No R4 fix SHA, PR or independent pass at intake. See [live register](development/INDEX.md) for subsequent results.
