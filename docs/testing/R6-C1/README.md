@@ -19,3 +19,8 @@ U1 check/build passed with same warnings. review.test.mjs and b03a.test.mjs pass
 
 ## D-47
 Earlier 85e2417 Windows 2022 job 151175161248 printed 40–571 ms, median 41. On [130](https://github.com/whyarealltheuserstaken/softlock/actions/runs/49149094843) 36 checks green. Jobs 151191635403 and 151191635357 printed 41–42 and 40–42 ms respectively. Log lines can repeat. service_session.rs retains strict <500 ms. No attribution to runner or production. Preserve failed trace, compare matched repeat runs with worker load and launch timestamps, investigate outliers before qualification.
+
+## Additional Edge observations
+Run node c1announce.mjs in the UI review directory as for U2. Loading, unknown, conflict and ready each exposed one status. Error exposed role=status Action failed plus role=alert Action failed with guidance. DOM duplication confirmed, speech not measured. About BUTTON at 1050×730 became BODY at 360×730 after 250 ms. Repeated twice. See D-48/49.
+
+11:10 PST · [131](https://github.com/whyarealltheuserstaken/softlock/actions/runs/49149552119) 20 checks green including ci ok 151199062958. Windows 2022 job 151193093566 printed 41 ms, 2025 job 151193093440 printed 41–42 ms. #130 ci ok 151197677231. These results apply to the reviewed checks, not the upcoming mounted build. GitHub mergeability was true at intake and recalculating on #131 after documentation publication. Verify current base and recompute before any PR action.
