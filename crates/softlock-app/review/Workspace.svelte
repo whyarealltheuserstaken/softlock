@@ -165,16 +165,20 @@
       {@render scene()}
       <Button disabled={!editable} onclick={()=>open('Preview')}>Preview for 10 seconds</Button>
       {@render mode()}
-      <Row label="Background and text">
-        <input type="color" aria-label="Background" disabled={!editable} bind:value={draft.bg}/>
-        <input type="color" aria-label="Text" disabled={!editable} bind:value={draft.fg}/>
+      <Row label="Colors">
+        <div class="bar choices" role="group" aria-label="Colors">
+          <label><input type="color" disabled={!editable} bind:value={draft.bg}/>Background</label>
+          <label><input type="color" disabled={!editable} bind:value={draft.fg}/>Text</label>
+        </div>
       </Row>
       <Row label="Text opacity · {draft.opacity}%"><input type="range" aria-label="Text opacity" disabled={!editable} min="30" max="100" bind:value={draft.opacity}/></Row>
       {#if draft.mode==='Dimmed'}<Row label="Dimming · {draft.dim}%"><input type="range" aria-label="Dimming" disabled={!editable} min="10" max="90" bind:value={draft.dim}/></Row>{/if}
       <Row label="Time and date">
-        <label><input type="checkbox" disabled={!editable} bind:checked={draft.clock}/>Clock</label>
-        <label><input type="checkbox" disabled={!editable||!draft.clock} bind:checked={draft.full}/>24-hour</label>
-        <label><input type="checkbox" disabled={!editable} bind:checked={draft.date}/>Date</label>
+        <div class="bar choices" role="group" aria-label="Time and date">
+          <label><input type="checkbox" disabled={!editable} bind:checked={draft.clock}/>Clock</label>
+          <label><input type="checkbox" disabled={!editable||!draft.clock} bind:checked={draft.full}/>24-hour</label>
+          <label><input type="checkbox" disabled={!editable} bind:checked={draft.date}/>Date</label>
+        </div>
       </Row>
       <Row label="Instructions"><label><input type="checkbox" disabled={!editable} bind:checked={draft.hint}/>Optional hint</label></Row>
       <Row label="Public message" description="Use sample text only."><Field label="Public message" disabled={!editable} bind:value={draft.message}/></Row>
@@ -250,6 +254,8 @@
   .views .scene,.views .workspace{height:clamp(160px,13vw,200px)}
   .workspace svg{width:100%;height:100%;min-height:0}
   .views .scene{overflow:auto}
+  .choices{gap:4px 16px;justify-content:flex-end}
+  @media(max-width:719px){.choices{justify-content:flex-start}}
   input[type=color]{padding:2px}
   @media(max-width:899px){.shell{grid-template-columns:174px 1fr}}
   @media(max-width:719px){.mobile{display:block}aside{display:none}.shell{display:block}}
