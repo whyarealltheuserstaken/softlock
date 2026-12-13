@@ -9,3 +9,6 @@ D5 · 2026-12-13 · owner assigned Neon implementation and Codex independent rev
 D6 · 2026-12-13 · owner authorized incremental UI work. Start shared controls, navigation and static views now rather than waiting on all engineering. Isolate unverified stateful views. Preserves native behavior and limits accidental simulated claims. Revisit per component contract in B-03. D4 holds for migrations, policy, installer and new evidence protocol remain.
 
 D7 · 13 Dec 2026 · Codex independent reviewer. Both R6 submissions need corrections. Retain separate heads rather than integrating on passing happy-path tests. The structural merge tree is clean but stale responses and accessibility failures block acceptance. Production mounting is next after component-specific gates. Revisit on corrected immutable heads. No owner policy or installation change.
+
+## R6-C1-01 · 2026-12-13 · bounded development integration approved
+Accept #131 component ancestry on codex/r6-b03b with the integration records. Keep #130 separate until authoritative readback passes. Waiting on unrelated native qualification would delay navigation unnecessarily. Combining both now would carry a known preference overwrite. Cost is a later coordinated App.svelte merge. No policy, storage or release authority granted. Revisit after [C2](development/assignments/B-03B.md) and native review.

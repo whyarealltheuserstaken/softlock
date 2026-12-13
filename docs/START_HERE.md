@@ -1,4 +1,6 @@
-﻿> **R6 · After AGENTS.md read PROJECT_STATE.md and [current continuation packet](development/assignments/R6-Neon.md). The R5 prompt is historical.**
+> **R6-C1 · 13 Dec 2026 · Current** — [Neon assignment](development/assignments/B-03B.md) · [matrix](development/R6-MATRIX.md). #131 91663cd PASS WITH CONCERNS for static mount on codex/r6-b03b. #130 6514c31 REQUIRED CHANGES on D-13. Neon owns production App.svelte exclusively for B-03B. Engineering continues separately. No combined build, physical qualification or release. Earlier snapshots below are historical.
+
+> **R6 · After AGENTS.md read PROJECT_STATE.md and [current continuation packet](development/assignments/R6-Neon.md). The R5 prompt is historical.**
 
 # Start here
 1. Read [agent rules](../AGENTS.md), [current truth](PROJECT_STATE.md), [resume instructions](HANDOFF.md), [active work](development/INDEX.md) and only your packet.

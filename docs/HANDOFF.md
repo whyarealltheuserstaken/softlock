@@ -1,4 +1,6 @@
-﻿> **R6 · [Use this single Neon prompt](development/assignments/R6-Neon.md). Continue PRs 130 and 131. Both require corrections before acceptance. [Current matrix](development/R6-MATRIX.md). Do not execute the historical R5 branch creation steps below.**
+> **R6-C1 · 13 Dec 2026 · Current** — [Neon assignment](development/assignments/B-03B.md) · [matrix](development/R6-MATRIX.md). #131 91663cd PASS WITH CONCERNS for static mount on codex/r6-b03b. #130 6514c31 REQUIRED CHANGES on D-13. Neon owns production App.svelte exclusively for B-03B. Engineering continues separately. No combined build, physical qualification or release. Earlier snapshots below are historical.
+
+> **R6 · [Use this single Neon prompt](development/assignments/R6-Neon.md). Continue PRs 130 and 131. Both require corrections before acceptance. [Current matrix](development/R6-MATRIX.md). Do not execute the historical R5 branch creation steps below.**
 
 # R5 · Single continuation prompt for Neon
 You are Neon, primary implementation owner for SoftLock, a Windows utility for protecting a live desktop while trusted automation continues. Codex owns product direction, integration coordination and independent review. Start coding after the checks below. Work in this repository. Read AGENTS.md first, then docs/START_HERE.md, PROJECT_STATE.md, this prompt, development/INDEX.md and the relevant packet. Keep this integration checkout available for docs while working on the separate engineering branch.
