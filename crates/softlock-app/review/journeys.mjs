@@ -24,6 +24,14 @@ export async function journeys(page,url,button,audit) {
   assert(await button('Setup').isDisabled())
   await pick('Ready')
   await click('Lock screen')
+  for (const width of [320,360,510]) {
+    await page.setViewportSize({width,height:800})
+    for (const [name,labels] of [['Colors',['Background','Text']],['Time and date',['Clock','24-hour','Date']]]) {
+      const group=page.getByRole('group',{name,exact:true})
+      assert.deepEqual(await group.locator('label').allInnerTexts(), labels)
+      assert.equal(await group.locator('input').evaluateAll(inputs=>new Set(inputs.map(el=>el.getBoundingClientRect().top)).size),1)
+    }
+  }
   await page.getByLabel('Public message').fill('Test note')
   await page.setViewportSize({width:320,height:750})
   await click('Preview for 10 seconds')
