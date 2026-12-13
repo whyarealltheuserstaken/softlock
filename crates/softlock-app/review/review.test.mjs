@@ -1,3 +1,4 @@
+import {journeys} from './journeys.mjs'
 import { chromium } from '@playwright/test'
 import { createServer } from 'vite'
 import { AxeBuilder } from '@axe-core/playwright'
@@ -46,9 +47,11 @@ try {
     }
     await audit()
   }
+  await journeys(page,server.resolvedUrls.local[0],button,audit)
   assert.deepEqual(errors,[])
   console.log('Component checks passed')
 } finally {
   await browser?.close()
   await server.close()
 }
+
