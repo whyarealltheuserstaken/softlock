@@ -45,6 +45,8 @@
     font: 400 var(--text-body, 0.9375rem) / 1.3 var(--font-ui, "Segoe UI Variable", "Segoe UI", sans-serif);
     min-height: 40px;
     cursor: pointer;
+    overflow-wrap: normal;
+    word-break: normal;
   }
 
   .sl-nav-item:hover {

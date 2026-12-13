@@ -14,10 +14,18 @@
     type StatusSummary,
   } from "../src/ui";
 
+  let shell: AppShell<UiRoute>;
   let route = $state<UiRoute>("Home");
   let mode = $state<AvailabilityState>("ready");
+  let previewDataMode = $state<"localized" | "absent">("localized");
   let dirty = $state(false);
   let notice = $state("");
+
+  function navigateSecondary(next: UiRoute) {
+    route = next;
+    notice = "";
+    void shell?.focusHeading();
+  }
 
   let displayMode = $state<"Opaque" | "Dimmed" | "See-through">("Opaque");
   let backgroundColor = $state("#0f1726");
@@ -57,7 +65,7 @@
       label: "Protection unknown",
       tone: "warn",
       headline: "Service status unavailable",
-      detail: "Cannot confirm protection state. Stay at the computer or use Default OS Lock.",
+      detail: "Cannot confirm protection state. Stay at the computer or open Recovery steps.",
     },
     locked: {
       state: "locked",
@@ -150,7 +158,11 @@
       showDate,
       showHint,
       publicMessage,
-      preferredMethodLabel: preferredMethod,
+      preferredMethodLabel: mode === "ready" || mode === "locked" ? preferredMethod : null,
+      previewLabel: "Preview",
+      previewTime12: previewDataMode === "localized" ? "4:45 PM" : undefined,
+      previewTime24: previewDataMode === "localized" ? "16:45" : undefined,
+      previewDate: previewDataMode === "localized" ? "Wednesday" : undefined,
     },
     unlockMethods: {
       preferredMethod,
@@ -211,9 +223,17 @@
       <option value="error">error</option>
     </select>
   </label>
+  <label>
+    Preview data
+    <select aria-label="Preview data" bind:value={previewDataMode}>
+      <option value="localized">localized</option>
+      <option value="absent">absent</option>
+    </select>
+  </label>
 </div>
 
 <AppShell
+  bind:this={shell}
   routes={UI_ROUTES}
   current={route}
   statusLabel={status.label}
@@ -228,7 +248,7 @@
       model={homeModel}
       onStart={() => (notice = "Start requested.")}
       onDefaultOsLock={() => (notice = "Default OS Lock requested.")}
-      onNavigateSecondary={(next) => (route = next)}
+      onNavigateSecondary={(next) => navigateSecondary(next)}
       onResolveConflict={() => (mode = "ready")}
     />
   {:else if route === "About"}
@@ -237,7 +257,7 @@
     <SettingsLayout
       {route}
       model={settingsModel}
-      onNavigateRecovery={() => (route = "Recovery")}
+      onNavigateRecovery={() => navigateSecondary("Recovery")}
       onPatchLockScreen={(patch) => {
         if (patch.displayMode !== undefined) displayMode = patch.displayMode;
         if (patch.backgroundColor !== undefined) backgroundColor = patch.backgroundColor;

@@ -33,11 +33,19 @@
   let menuModal: Prompt;
   let headingEl: HTMLHeadingElement;
 
-  async function navigateTo(route: T) {
-    menuModal?.close();
-    onNavigate(route);
+  export async function focusHeading() {
     await tick();
     headingEl?.focus();
+  }
+
+  function navigateTo(route: T) {
+    onNavigate(route);
+    menuModal.close({
+      restoreFocus: false,
+      onClosed: () => {
+        void focusHeading();
+      },
+    });
   }
 </script>
 
@@ -95,6 +103,7 @@
     min-height: 100vh;
     background: var(--bg-cell);
     color: var(--label);
+    container-type: inline-size;
   }
 
   .sl-skip {
@@ -117,7 +126,7 @@
 
   .sl-shell {
     display: grid;
-    grid-template-columns: 210px 1fr;
+    grid-template-columns: 13.125rem 1fr;
     min-height: 100vh;
   }
 
@@ -135,6 +144,8 @@
     padding: 20px 16px 8px;
     color: var(--label);
     font-size: 1rem;
+    overflow-wrap: normal;
+    word-break: normal;
   }
 
   .sl-main {
@@ -170,10 +181,6 @@
     color: var(--label);
   }
 
-  .sl-page-title:focus {
-    outline: none;
-  }
-
   .sl-content {
     min-width: 0;
   }
@@ -182,16 +189,18 @@
     margin-top: 24px;
   }
 
-  @media (max-width: 899px) {
+  /* Adapt to text scale as well as available inline width (60em = 900px at 100%, 1800px at 200%) */
+  @container (max-width: 59.9375em) {
     .sl-shell {
-      grid-template-columns: 174px 1fr;
+      grid-template-columns: 10.875rem 1fr;
     }
     .sl-main {
       padding: 20px 22px;
     }
   }
 
-  @media (max-width: 719px) {
+  /* Compact navigation below 48em (720px at 100%, 1440px at 200%) so rail labels never split mid-word */
+  @container (max-width: 47.9375em) {
     .sl-shell {
       display: block;
     }

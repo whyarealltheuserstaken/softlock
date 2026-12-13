@@ -6,10 +6,12 @@
     label,
     tone = "accent",
     showIcon = true,
+    live = true,
   }: {
     label: string;
     tone?: UiTone;
     showIcon?: boolean;
+    live?: boolean;
   } = $props();
 
   const iconByTone: Record<UiTone, IconName> = {
@@ -20,7 +22,11 @@
   };
 </script>
 
-<strong class="sl-status" role="status" style:color={"var(--" + tone + ")"}>
+<strong
+  class="sl-status"
+  role={live ? "status" : undefined}
+  style:color={"var(--" + tone + ")"}
+>
   {#if showIcon}
     <Icon name={iconByTone[tone]} size={16} />
   {/if}

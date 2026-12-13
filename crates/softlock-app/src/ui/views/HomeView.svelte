@@ -17,13 +17,24 @@
     onNavigateSecondary?: (route: "Readiness" | "Recovery") => void;
     onResolveConflict?: () => void;
   } = $props();
+
+  let hasStatusBanner = $derived(
+    model.status.state === "unknown" ||
+      model.status.state === "error" ||
+      model.status.state === "loading" ||
+      Boolean(model.hasConflict),
+  );
+
+  let showDistinctBlockedReason = $derived(
+    !model.canStart &&
+      Boolean(model.startBlockedReason) &&
+      !hasStatusBanner &&
+      model.startBlockedReason !== model.status.detail,
+  );
 </script>
 
 <div class="sl-home">
   <h2 class="sl-home-headline">{model.status.headline}</h2>
-  {#if model.status.detail}
-    <p class="sl-home-detail">{model.status.detail}</p>
-  {/if}
 
   {#if model.status.state === "unknown" || model.status.state === "error"}
     <Banner
@@ -42,7 +53,7 @@
     <Banner
       tone="warn"
       title="Configuration conflict"
-      message="Resolve incoming changes before starting protection or running setup."
+      message={model.status.detail || "Resolve incoming changes before starting protection or running setup."}
     >
       {#snippet actions()}
         {#if onResolveConflict}
@@ -50,29 +61,34 @@
         {/if}
       {/snippet}
     </Banner>
+  {:else if model.status.detail}
+    <p class="sl-home-detail">{model.status.detail}</p>
   {/if}
 
   <div class="sl-home-actions">
     <Button
       primary
-      disabled={!model.canStart}
+      disabled={!model.canStart || !onStart}
       pending={model.startPending}
       onclick={() => onStart?.()}
     >
       Start {product.productName}
     </Button>
     <Button
-      disabled={!model.canDefaultOsLock}
+      disabled={!model.canDefaultOsLock || !onDefaultOsLock}
       onclick={() => onDefaultOsLock?.()}
     >
       Default OS Lock
     </Button>
-    <Button onclick={() => onNavigateSecondary?.(model.secondaryRoute)}>
+    <Button
+      disabled={!onNavigateSecondary}
+      onclick={() => onNavigateSecondary?.(model.secondaryRoute)}
+    >
       {model.secondaryLabel}
     </Button>
   </div>
 
-  {#if !model.canStart && model.startBlockedReason}
+  {#if showDistinctBlockedReason}
     <p class="sl-home-blocked">{model.startBlockedReason}</p>
   {/if}
 

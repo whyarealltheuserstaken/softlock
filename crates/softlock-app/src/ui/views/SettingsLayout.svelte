@@ -52,6 +52,16 @@
 
   let ls = $derived(model.lockScreen);
   let editable = $derived(model.editable);
+  let previewTimeText = $derived(
+    ls.showClock ? (ls.clock24Hour ? ls.previewTime24 ?? "" : ls.previewTime12 ?? "") : "",
+  );
+  let previewDateText = $derived(ls.showDate ? (ls.previewDate ?? "") : "");
+  let previewHeaderLine = $derived(
+    [previewTimeText, previewDateText].filter(Boolean).join(" · "),
+  );
+  let previewReturnText = $derived(
+    ls.preferredMethodLabel ? `Return with ${ls.preferredMethodLabel}` : "Return method unverified",
+  );
 </script>
 
 <div class="sl-settings">
@@ -114,23 +124,21 @@
   {:else if route === "Lock screen"}
     <div
       class="sl-preview-box"
+      data-testid="lock-screen-preview"
       style:background={ls.displayMode === "Opaque"
         ? ls.backgroundColor
         : "hsl(214 30% " + (ls.displayMode === "Dimmed" ? 90 - ls.dimming * 0.8 : 90) + "%)"}
     >
+      <span class="sl-preview-tag">{ls.previewLabel ?? "Preview"}</span>
       <div class="sl-preview-copy" style:color={ls.textColor} style:opacity={ls.textOpacity / 100}>
-        {#if ls.showClock || ls.showDate}
-          <div class="sl-tabular">
-            {ls.showClock ? (ls.clock24Hour ? "14:08" : "2:08 PM") : ""}
-            {ls.showClock && ls.showDate ? " · " : ""}
-            {ls.showDate ? "Friday" : ""}
-          </div>
+        {#if previewHeaderLine}
+          <div class="sl-tabular" data-testid="preview-clock-date">{previewHeaderLine}</div>
         {/if}
         {#if ls.publicMessage}
           <div class="sl-preview-msg">{ls.publicMessage}</div>
         {/if}
       </div>
-      <strong class="sl-preview-plate">Return with {ls.preferredMethodLabel}</strong>
+      <strong class="sl-preview-plate" data-testid="preview-return-method">{previewReturnText}</strong>
     </div>
 
     {#if onPreview}
@@ -549,6 +557,15 @@
     background: #101d31;
     color: #ffffff;
     padding: 8px 12px;
+    border-radius: var(--radius-control, 5px);
+  }
+
+  .sl-preview-tag {
+    background: #101d31;
+    color: #ffffff;
+    font-size: var(--text-meta, 0.84375rem);
+    font-weight: 600;
+    padding: 2px 8px;
     border-radius: var(--radius-control, 5px);
   }
 

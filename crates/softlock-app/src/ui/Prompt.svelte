@@ -2,6 +2,11 @@
   import type { Snippet } from "svelte";
   import Button from "./Button.svelte";
 
+  export interface PromptCloseOptions {
+    restoreFocus?: boolean;
+    onClosed?: () => void;
+  }
+
   let {
     title,
     cancelLabel = "Cancel",
@@ -16,27 +21,43 @@
 
   let el: HTMLDialogElement;
   let invoker: HTMLElement | null = null;
+  let restoreFocusOnClose = true;
+  let pendingAfterClose: (() => void) | null = null;
 
   export function show() {
     if (document.activeElement instanceof HTMLElement) {
       invoker = document.activeElement;
     }
+    restoreFocusOnClose = true;
+    pendingAfterClose = null;
     if (!el.open) {
       el.showModal();
     }
   }
 
-  export function close() {
+  export function close(options?: PromptCloseOptions) {
+    restoreFocusOnClose = options?.restoreFocus ?? true;
+    pendingAfterClose = options?.onClosed ?? null;
     if (el.open) {
       el.close();
+    } else if (pendingAfterClose) {
+      const cb = pendingAfterClose;
+      pendingAfterClose = null;
+      cb();
     }
   }
 
   function handleClose() {
+    const shouldRestore = restoreFocusOnClose;
+    const afterClose = pendingAfterClose;
+    restoreFocusOnClose = true;
+    pendingAfterClose = null;
     onclose?.();
     const target = invoker;
     invoker = null;
-    if (target && target.isConnected && document.activeElement !== target) {
+    if (afterClose) {
+      afterClose();
+    } else if (shouldRestore && target && target.isConnected && document.activeElement !== target) {
       target.focus();
     }
   }
@@ -45,7 +66,7 @@
 <dialog class="sl-dialog" onclose={handleClose} bind:this={el} aria-label={title}>
   <div class="sl-dialog-header">
     <h2>{title}</h2>
-    <Button onclick={close}>{cancelLabel}</Button>
+    <Button onclick={() => close()}>{cancelLabel}</Button>
   </div>
   <div class="sl-dialog-body">
     {@render children()}

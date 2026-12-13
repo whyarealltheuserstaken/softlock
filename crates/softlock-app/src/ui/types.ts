@@ -46,7 +46,11 @@ export interface LockScreenAppearanceModel {
   showDate: boolean;
   showHint: boolean;
   publicMessage: string;
-  preferredMethodLabel: string;
+  preferredMethodLabel?: string | null;
+  previewLabel?: string;
+  previewTime12?: string;
+  previewTime24?: string;
+  previewDate?: string;
 }
 
 export interface HomeViewModel {

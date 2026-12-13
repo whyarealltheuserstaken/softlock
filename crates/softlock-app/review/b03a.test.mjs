@@ -31,7 +31,7 @@ for (const file of walkFiles(srcDir)) {
   )
 }
 
-// 2. Prove zero sample/simulation claims in src/ui/
+// 2. Prove zero sample/simulation claims or hardcoded preview dates/times in src/ui/
 const forbiddenClaims = [
   'Simulation only',
   'Connected in scenario',
@@ -42,6 +42,9 @@ const forbiddenClaims = [
   'Component simulation',
   'No sample apps found',
   './stories',
+  '14:08',
+  '2:08 PM',
+  'Friday',
 ]
 for (const file of walkFiles(uiDir)) {
   const content = readFileSync(file, 'utf8')
@@ -119,7 +122,20 @@ try {
   await stateSelect.selectOption('ready')
   assert(await startBtn.isEnabled(), `${startLabel} must be enabled in state=ready`)
 
-  // Verify compact Menu dialog keyboard open & Escape focus return
+  // D-44: Unknown state shows ONE actionable explanation (no triplication) and ONE polite live region
+  await stateSelect.selectOption('unknown')
+  const unknownMainText = await page.locator('main').innerText()
+  const detailMatches = unknownMainText.split('Cannot confirm protection state.').length - 1
+  assert.equal(detailMatches, 1, `Expected 1 occurrence of unknown guidance, found ${detailMatches}`)
+  const politeLiveRegions = await page.locator('[role="status"]').count()
+  assert.equal(politeLiveRegions, 1, `Expected 1 polite live region in unknown state, found ${politeLiveRegions}`)
+  if (captureDir) {
+    await page.setViewportSize({ width: 800, height: 700 })
+    await page.screenshot({ path: path.join(captureDir, 'unknown-light-800.png'), fullPage: true })
+  }
+  await stateSelect.selectOption('ready')
+
+  // D-43: Compact Menu dialog keyboard Escape restores invoker; route selection transfers focus to H1 after close
   await page.setViewportSize({ width: 360, height: 800 })
   const menuBtn = page.getByRole('button', { name: 'Open navigation menu' })
   await menuBtn.focus()
@@ -128,9 +144,68 @@ try {
   await page.keyboard.press('Escape')
   assert(await menuBtn.evaluate((el) => el === document.activeElement), 'Focus must return to Menu button after Escape')
 
+  await menuBtn.focus()
+  await page.keyboard.press('Enter')
+  await page.locator('dialog[open]').waitFor()
+  const aboutBtn = page.locator('dialog[open]').getByRole('button', { name: 'About', exact: true })
+  await aboutBtn.focus()
+  await page.keyboard.press('Enter')
+  await page.waitForTimeout(300)
+  const compactFocus = await page.evaluate(() => [
+    document.activeElement?.tagName,
+    document.activeElement?.textContent?.trim(),
+  ])
+  assert.deepEqual(compactFocus, ['H1', 'About'], `Compact navigation focus must land on H1 About, got ${JSON.stringify(compactFocus)}`)
+
+  // D-43: Secondary action route change moves focus to destination H1
+  await page.setViewportSize({ width: 1150, height: 850 })
+  await page.locator('aside').getByRole('button', { name: 'Home', exact: true }).click()
+  await page.getByRole('button', { name: 'Review readiness', exact: true }).click()
+  const secondaryFocus = await page.evaluate(() => [
+    document.activeElement?.tagName,
+    document.activeElement?.textContent?.trim(),
+  ])
+  assert.deepEqual(secondaryFocus, ['H1', 'Readiness'], `Secondary route focus must land on H1 Readiness, got ${JSON.stringify(secondaryFocus)}`)
+
+  // D-45: Lock screen preview uses injected localized values (12h, 24h, date-only, absent, unknown return method)
+  await page.locator('aside').getByRole('button', { name: 'Lock screen', exact: true }).click()
+  assert.equal(await page.getByTestId('preview-clock-date').innerText(), '4:45 PM · Wednesday')
+  await page.getByLabel('24-hour').check()
+  assert.equal(await page.getByTestId('preview-clock-date').innerText(), '16:45 · Wednesday')
+  await page.getByLabel('Clock').uncheck()
+  assert.equal(await page.getByTestId('preview-clock-date').innerText(), 'Wednesday')
+  await page.getByLabel('Clock').check()
+  await page.getByLabel('24-hour').uncheck()
+  await page.getByLabel('Preview data').selectOption('absent')
+  assert.equal(await page.getByTestId('preview-clock-date').count(), 0, 'Absent preview data must hide clock/date line')
+  await page.getByLabel('Preview data').selectOption('localized')
+  await stateSelect.selectOption('unknown')
+  assert.equal(await page.getByTestId('preview-return-method').innerText(), 'Return method unverified')
+  await stateSelect.selectOption('ready')
+
+  // D-46: Adaptive compact navigation at 200% text scaling + forced colors across 719/720/800/899/900
+  await page.emulateMedia({ colorScheme: 'light', forcedColors: 'active', reducedMotion: 'reduce' })
+  await page.evaluate(() => (document.documentElement.style.fontSize = '200%'))
+  for (const width of [719, 720, 800, 899, 900]) {
+    await page.setViewportSize({ width, height: 700 })
+    assert(await menuBtn.isVisible(), `Compact Menu must be visible at ${width}px with 200% text`)
+    const overflowing = await page.evaluate(() =>
+      [...document.querySelectorAll('main *, aside *')]
+        .filter((x) => x.clientWidth && x.scrollWidth > x.clientWidth + 2)
+        .map((x) => x.tagName),
+    )
+    assert.deepEqual(overflowing, [], `Unexpected element overflow at ${width}px 200% forced-colors: ${overflowing}`)
+  }
+  if (captureDir) {
+    await page.setViewportSize({ width: 720, height: 700 })
+    await page.screenshot({ path: path.join(captureDir, 'forced-720-200pct.png'), fullPage: true })
+  }
+  await page.evaluate(() => (document.documentElement.style.fontSize = '100%'))
+  await page.emulateMedia({ colorScheme: 'light', forcedColors: 'none', reducedMotion: 'reduce' })
+
   // Verify grouped color & time controls alignment on Lock screen at 320, 360, 510
   await page.setViewportSize({ width: 1150, height: 850 })
-  await page.getByRole('button', { name: 'Lock screen', exact: true }).click()
+  await page.locator('aside').getByRole('button', { name: 'Lock screen', exact: true }).click()
   for (const width of [320, 360, 510]) {
     await page.setViewportSize({ width, height: 800 })
     for (const [name, labels] of [
@@ -162,7 +237,7 @@ try {
     for (const width of [320, 360, 800, 1150]) {
       await page.setViewportSize({ width, height: 800 })
       // Navigate to Home for overflow & capture
-      if (width < 720) {
+      if (await menuBtn.isVisible()) {
         await menuBtn.click()
         await page.locator('dialog[open]').getByRole('button', { name: 'Home', exact: true }).click()
       } else {

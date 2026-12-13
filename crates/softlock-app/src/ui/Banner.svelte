@@ -7,12 +7,14 @@
     tone = "accent",
     title,
     message = "",
+    live = false,
     assertive = false,
     actions,
   }: {
     tone?: UiTone;
     title: string;
     message?: string;
+    live?: boolean;
     assertive?: boolean;
     actions?: Snippet;
   } = $props();
@@ -27,7 +29,7 @@
 
 <div
   class="sl-banner"
-  role={assertive ? "alert" : "status"}
+  role={assertive ? "alert" : live ? "status" : undefined}
   style:--banner-accent={"var(--" + tone + ")"}
 >
   <div class="sl-banner-icon">
