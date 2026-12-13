@@ -292,7 +292,7 @@ export function fallbackNotice(atUtcMs: number, reason: string): string {
 
 const labels = {
   Unlocked: `${product.productName} ${ui.statusOff}`,
-  Arming: ui.arming,
+  Arming: ui.arming.replace("{product}", product.productName),
   Locked: ui.lockReported,
   Unlocking: ui.unlocking,
   FailingClosed: ui.windowsPending,

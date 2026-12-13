@@ -49,7 +49,7 @@
   "serviceUnavailable": "Service unavailable",
   "serviceBusy": "Service busy",
   "serviceChecking": "Checking service…",
-  "arming": "Turning on SoftLock…",
+  "arming": "Turning on {product}…",
   "lockReported": "Service reports locked · coverage unverified",
   "unlocking": "Unlocking…",
   "windowsPending": "Switching to Windows lock…",
