@@ -25,9 +25,17 @@
   let pinSaved = $state(false);
   let testLockStarted = $state(false);
   let testLockCompleted = $state(false);
+  let observedLock = $state(false);
 
   $effect(() => {
-    if (testLockStarted && !view.locked && view.state === "Unlocked") {
+    if (!view.editing) pinInput = "";
+    if (view.state === "Unknown") {
+      testLockStarted = false;
+      testLockCompleted = false;
+      observedLock = false;
+    }
+    if (testLockStarted && view.state === "Locked") observedLock = true;
+    if (testLockStarted && observedLock && bridge.kind === "fake" && !view.locked && view.state === "Unlocked") {
       testLockCompleted = true;
     }
   });
@@ -80,6 +88,7 @@
   }
 
   async function onStartTestLock() {
+    observedLock = false;
     testLockStarted = true;
     testLockCompleted = false;
     await bridge.lock("App");
@@ -148,7 +157,7 @@
     {:else if step === 4}
       <h3>{ui.wizardUnlockHeading}</h3>
       <p data-testid="wizard-hello-status">
-        {view.helloDetected ? ui.wizardHelloDetected : ui.wizardHelloNotDetected}
+        {view.helloDetected === null ? ui.helloUnknown : view.helloDetected ? ui.wizardHelloDetected : ui.wizardHelloNotDetected}
       </p>
       <div class="field">
         <label for="wizard-pin">{ui.wizardOptionalPin}</label>
@@ -157,11 +166,13 @@
             id="wizard-pin"
             type="password"
             bind:value={pinInput}
+            disabled={!view.editing}
             data-testid="wizard-pin-input"
           />
           <button
             type="button"
             onclick={() => void onSetWizardPin()}
+            disabled={!view.editing}
             data-testid="wizard-set-pin"
           >
             {ui.setPin}
@@ -289,7 +300,7 @@
             {/each}
           </ul>
         {:else}
-          <p>{ui.heatNoSensors}</p>
+          <p>{bridge.kind === "fake" ? ui.heatNoSensors : ui.sensorUnknown}</p>
         {/if}
       </div>
 
@@ -394,7 +405,7 @@
     {:else if step === 10}
       <h3>{ui.wizardTestLockHeading}</h3>
       <p>{ui.wizardTestLockIntro}</p>
-      {#if view.locked}
+      {#if view.state === "Locked"}
         <p class="warn" role="status" data-testid="wizard-test-lock-status">
           {ui.wizardTestLockActive}
         </p>
@@ -405,7 +416,7 @@
       {/if}
       <button
         type="button"
-        disabled={view.locked}
+        disabled={!view.editing}
         onclick={() => void onStartTestLock()}
         data-testid="wizard-test-lock"
       >
@@ -435,7 +446,7 @@
     {:else}
       <button
         type="button"
-        disabled={view.locked}
+        disabled={!view.editing}
         onclick={() => void onCompleteWizard()}
         data-testid="wizard-finish"
       >
