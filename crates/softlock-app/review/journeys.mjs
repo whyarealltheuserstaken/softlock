@@ -5,10 +5,15 @@ export async function journeys(page,url,button,audit) {
   const pick = value=>page.getByLabel('Scenario').selectOption(value)
   const click = label=>button(label).click()
   const onPage = text=>page.getByText(text,{exact:true}).first().waitFor()
+  await click('Readiness')
+  await onPage('Connected in scenario')
+  await onPage('Checked during startup')
+  await click('Home')
   await click('Start '+product.productName)
   await pick('Unknown')
   await onPage('Protection unknown')
   assert(await button('Start '+product.productName).isDisabled())
+  assert(await button('Setup').isDisabled())
   await pick('Ready')
   await click('Lock screen')
   await page.getByLabel('Public message').fill('Test note')
@@ -16,6 +21,7 @@ export async function journeys(page,url,button,audit) {
   await click('Preview for 10 seconds')
   await page.locator('dialog[open]').waitFor({state:'detached',timeout:12000})
   await pick('Conflict')
+  assert(await button('Setup').isDisabled())
   await click('Apply changes')
   await click('Keep draft')
   await click('Apply changes')
@@ -41,4 +47,5 @@ export async function journeys(page,url,button,audit) {
     }
   }
 }
+
 

@@ -64,7 +64,7 @@
   <Navigation items={routes} current={page} {go}/>
 {/snippet}
 {#snippet scene()}
-  <div class="scene" style:background={draft.mode==='Opaque'?draft.bg:'#465970'}>
+  <div class="scene" style:background={draft.mode==='Opaque'?draft.bg:'hsl(214 30% '+(draft.mode==='Dimmed'?90-draft.dim*0.8:90)+'%)'}>
     <div style:color={draft.fg} style:opacity={draft.opacity/100}>
       {draft.clock?(draft.full?'14:08':'2:08 PM'):''} {draft.date?'· Friday':''}
       <div>{draft.message}</div>
@@ -153,9 +153,13 @@
         </div>
       </div>
     {:else if page==='Readiness'}
-      {#each ['Service response','Input restrictions','Display coverage','Return methods','Disk encryption','Agent compatibility'] as item}
-        <Row label={item}>{story==='Confirmed'&&['Input restrictions','Display coverage'].includes(item)?'Confirmed in scenario':'Unverified'}</Row>
-      {/each}
+      <h2>Before starting</h2>
+      <Row label="Service response">{editable||story==='Confirmed'?'Connected in scenario':'Unverified'}</Row>
+      <Row label="Return method">{editable||story==='Confirmed'?saved.method+' available':'Unverified'}</Row>
+      <Row label="Input and displays">{editable?'Available to start':story==='Confirmed'?'Active in scenario':'Unverified'}</Row>
+      <h2>During protection</h2>
+      <Row label="Input restrictions and display coverage">{story==='Confirmed'?'Confirmed in scenario':editable?'Checked during startup':'Unverified'}</Row>
+      <Row label="Disk encryption and agent compatibility">Untested</Row>
       <Button onclick={()=>go('Recovery')}>Recovery steps</Button>
     {:else if page==='Lock screen'}
       {@render scene()}
@@ -206,6 +210,7 @@
       <p>The LocalSystem service coordinates temporary settings and recovery. A signed-in desktop remains accessible to software. Use Windows lock for session isolation.</p>
     {/if}
     </div>
+    {#if story==='Conflict'&&!dirty}<p>Resolve incoming changes before setup or start.</p><Button onclick={()=>open('Compare changes')}>Compare revisions</Button>{/if}
     <p role="status">{notice}</p>
     {#if dirty&&!step}<DraftBar {apply} {discard} blocked={editable?'':'Wait for verified idle.'}/>{/if}
   </main>
@@ -242,9 +247,13 @@
   .scene,.workspace{min-height:148px;display:grid;place-items:center;border-radius:6px;margin:12px 0;padding:12px;background:#101d31;color:white;text-align:center}
   .scene strong{background:#101d31;padding:8px;border-radius:5px}
   .workspace{background:#c5dcfa}
+  .views .scene,.views .workspace{height:clamp(160px,13vw,200px)}
+  .workspace svg{width:100%;height:100%;min-height:0}
+  .views .scene{overflow:auto}
   input[type=color]{padding:2px}
   @media(max-width:899px){.shell{grid-template-columns:174px 1fr}}
   @media(max-width:719px){.mobile{display:block}aside{display:none}.shell{display:block}}
   @media(max-width:510px){.views{grid-template-columns:1fr}}
 </style>
+
 
