@@ -1508,17 +1508,57 @@ fn cancel_watch_read() {
     }
 }
 
+enum StatusFlight {
+    Idle,
+    Reading,
+    Queued(u64),
+}
+
+impl StatusFlight {
+    // One worker owns the read. A burst replaces its single queued follow-up.
+    fn request(&mut self, seq: u64) -> bool {
+        if matches!(self, Self::Idle) {
+            *self = Self::Reading;
+            true
+        } else {
+            *self = Self::Queued(seq);
+            false
+        }
+    }
+
+    fn finish(&mut self) -> Option<u64> {
+        if let Self::Queued(seq) = *self {
+            *self = Self::Reading;
+            Some(seq)
+        } else {
+            *self = Self::Idle;
+            None
+        }
+    }
+}
+
 // Keep the subscription reader responsive during a blocking metadata request.
 fn request_status() {
-    static PENDING: AtomicBool = AtomicBool::new(false);
-    if !PENDING.swap(true, Ordering::AcqRel) {
-        let started = current_view().seq;
-        thread::spawn(move || {
+    static FLIGHT: Mutex<StatusFlight> = Mutex::new(StatusFlight::Idle);
+    let flight = || FLIGHT.lock().unwrap_or_else(|poison| poison.into_inner());
+    let mut started = {
+        let mut pending = flight();
+        let seq = current_view().seq;
+        if QUIT.load(Ordering::Acquire) || !pending.request(seq) {
+            return;
+        }
+        seq
+    };
+    thread::spawn(move || {
+        while !QUIT.load(Ordering::Acquire) {
             let next = read_status();
             publish_if_current(next, Some(started));
-            PENDING.store(false, Ordering::Release);
-        });
-    }
+            let Some(seq) = flight().finish() else {
+                return;
+            };
+            started = seq;
+        }
+    });
 }
 
 fn watch_states() {
@@ -2137,6 +2177,40 @@ fn wide(text: &str) -> Vec<u16> {
 
 #[cfg(test)]
 mod owner_file_tests {
+    #[test]
+    fn reconnect_during_status_read_coalesces_to_latest_session() {
+        let mut flight = super::StatusFlight::Idle;
+        let mut slot = OwnerView::unknown();
+        let first = slot.seq;
+        assert!(flight.request(first));
+        for _ in 0..20 {
+            assert!(super::replace_view(
+                &mut slot,
+                Some(OwnerView::unknown()),
+                None
+            ));
+            assert!(!flight.request(slot.seq));
+        }
+        let idle = OwnerView {
+            service_running: true,
+            state: Some(StateName::Unlocked),
+            ..OwnerView::unknown()
+        };
+        assert!(!super::replace_view(
+            &mut slot,
+            Some(idle.clone()),
+            Some(first)
+        ));
+        assert!(slot.locked());
+        let retry = flight.finish().expect("one coalesced refresh");
+        assert_eq!(retry, slot.seq);
+        assert!(super::replace_view(&mut slot, Some(idle), Some(retry)));
+        assert!(!slot.locked());
+        assert_eq!(flight.finish(), None);
+        assert!(flight.request(slot.seq));
+        assert_eq!(flight.finish(), None);
+    }
+
     #[test]
     fn stale_status_cannot_replace_newer_state_or_disconnect() {
         let mut slot = OwnerView::unknown();
