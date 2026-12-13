@@ -1,0 +1,39 @@
+## main...origin/main
+26178c7ba1d819e74dd8e300b025796d2f3ba266
+05dfb699e53a58efcfe9742944f1c212a36babc6 refs/heads/feat/apple-hig-ui-revamp
+26178c7ba1d819e74dd8e300b025796d2f3ba266 refs/heads/main
+05dfb699e53a58efcfe9742944f1c212a36babc6 refs/tags/v0.1.11
+08e5cd67672776de6edaec43b0f14b40d5a1ec2b
+ancestor exit 0
+0	2
+05dfb699e53a58efcfe9742944f1c212a36babc6 chore(release): bump version to 0.1.11
+f9fd6c4a3d6377e5844a201c952d795efd58b917 feat(ux): autostart tray-only toggle, View PIN via Windows Hello, Default OS Lock label, expanded lock screen look with crisp HUD text
+ Cargo.lock                                    |  20 +-
+ Cargo.toml                                    |   2 +-
+ crates/softlock-app/e2e/smoke.spec.ts         |   2 +-
+ crates/softlock-app/src-tauri/src/actions.rs  |   4 +-
+ crates/softlock-app/src-tauri/src/lib.rs      |  81 ++++
+ crates/softlock-app/src-tauri/src/owner.rs    | 238 +++++++++++-
+ crates/softlock-app/src-tauri/tauri.conf.json |   5 +-
+ crates/softlock-app/src/App.svelte            | 347 +++++++++++++++++-
+ crates/softlock-app/src/ipc/bridge.ts         |  82 +++++
+ crates/softlock-app/src/strings/ui.json       |  15 +-
+ crates/softlock-core/src/config.rs            |  37 +-
+ crates/softlock-core/src/controller.rs        |   2 +
+ crates/softlock-core/src/dispatch.rs          |   1 +
+ crates/softlock-core/src/ipc.rs               |   5 +
+ crates/softlock-core/src/lib.rs               |   3 +-
+ crates/softlock-core/src/platform.rs          |  38 ++
+ crates/softlock-core/tests/seam1.rs           |   1 +
+ crates/softlock-lockhost/src/win/overlay.rs   | 510 ++++++++++++++++++++++----
+ crates/softlock-lockhost/src/win/session.rs   |  47 +++
+ crates/softlock-service/src/authority.rs      |  42 ++-
+ crates/softlock-service/src/secrets.rs        | 130 +++++++
+ crates/softlock-service/tests/seam2.rs        |   1 +
+ docs/schema/config.schema.json                |  34 +-
+ installer/windows/product.wxs                 |   4 +-
+ 24 files changed, 1545 insertions(+), 106 deletions(-)
+softlock-app.exe 1D0E0DB0998387E4B6CBF72704E049AE1A3CB5BA544B5C616F170C0EA062F805 R2 match True
+softlock-broker.exe ED36B2BE51B40FE3AB77BC032100576150D014E823025052E920D76092285051 R2 match True
+softlock-lockhost.exe 0472903F39EEEA0518C1360C0F8139D1428E8F7F636030B0ED06A506D08FF36F R2 match True
+softlock-service.exe 6451F24A375C8D2331BCA854F786BA56CDFAD07F5091561748FD22BB08796C3A R2 match True

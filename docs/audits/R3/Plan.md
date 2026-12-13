@@ -10,19 +10,19 @@ All items proposed and unissued. M 3–5, L 6–10 engineer days. XL needs sever
 
 |Priority|Packet|Delivery|Prerequisites and size|
 |---|---|---|---|
-|P0|[SL-01](Assignments/SL-01.md)|Truthful status, stale responses, PIN lifecycle and production fixtures|Approved release ancestry · L|
-|P0|[SL-01B](Assignments/SL-01B.md)|Correct action outcomes|SL-01 · M|
-|P0|[SL-02](Assignments/SL-02.md)|Persist effective settings|Storage decision · L|
-|P0|[SL-03](Assignments/SL-03.md)|Bind sensitive approval|02 and owner PIN policy · L|
-|P0|[SL-04](Assignments/SL-04.md)|Align return routes and setup|01B, 02, 03 and recovery policy · XL|
-|P0|[SL-05](Assignments/SL-05.md)|Verify restoration through failure|Journal decision · L|
-|P0|[SL-06](Assignments/SL-06.md)|Keep native prompts readable|Capture harness · L|
-|P0|[SL-07](Assignments/SL-07.md)|Qualify installation and startup|Packaging decision · L|
-|P0|[SL-08](Assignments/SL-08.md)|Prove claimed capabilities|01, 05, 07 · L|
-|P1|[SL-12](Assignments/SL-12.md)|Make diagnostics useful and private|02 and 08 · M|
-|P1|[B-01](Assignments/B-01.md)|Isolated visual foundations|Design review · M|
-|P1|[B-02](Assignments/B-02.md)|Rehearse complete journeys|B-01 and draft contract · L|
-|P1|[B-03](Assignments/B-03.md)|Integrate approved views in slices|B-02 and all A gates · XL|
+|P0|[SL-01](../../development/assignments/SL-01.md)|Truthful status, stale responses, PIN lifecycle and production fixtures|Approved release ancestry · L|
+|P0|[SL-01B](../../development/assignments/SL-01B.md)|Correct action outcomes|SL-01 · M|
+|P0|[SL-02](../../development/assignments/SL-02.md)|Persist effective settings|Storage decision · L|
+|P0|[SL-03](../../development/assignments/SL-03.md)|Bind sensitive approval|02 and owner PIN policy · L|
+|P0|[SL-04](../../development/assignments/SL-04.md)|Align return routes and setup|01B, 02, 03 and recovery policy · XL|
+|P0|[SL-05](../../development/assignments/SL-05.md)|Verify restoration through failure|Journal decision · L|
+|P0|[SL-06](../../development/assignments/SL-06.md)|Keep native prompts readable|Capture harness · L|
+|P0|[SL-07](../../development/assignments/SL-07.md)|Qualify installation and startup|Packaging decision · L|
+|P0|[SL-08](../../development/assignments/SL-08.md)|Prove claimed capabilities|01, 05, 07 · L|
+|P1|[SL-12](../../development/assignments/SL-12.md)|Make diagnostics useful and private|02 and 08 · M|
+|P1|[B-01](../../development/assignments/B-01.md)|Isolated visual foundations|Design review · M|
+|P1|[B-02](../../development/assignments/B-02.md)|Rehearse complete journeys|B-01 and draft contract · L|
+|P1|[B-03](../../development/assignments/B-03.md)|Integrate approved views in slices|B-02 and all A gates · XL|
 
 ## Sequence and file ownership
 - **M0 verified** · release pinned and distribution compared. Integration approval outstanding. No fix accepted. R2 regression evidence [retained here](Evidence/R2-observations.json).
@@ -62,3 +62,4 @@ No new navigation until each capability qualifies. Existing settings stay visibl
 4. Approve durable configuration ownership, migration and rollback policy, consent versioning, method eligibility and existing-user recovery. Decide retained verified View PIN versus reset-only separately. Preserve current feature pending decision.
 5. Approve journal behavior, prerequisite distribution and signing strategy, and a disposable physical/VM lab with recovery supervision. No live-machine tests.
 6. Defer profile grants, summary retention, automation permissions and differentiated monitor policies to separate reviews. No future feature is included by default.
+

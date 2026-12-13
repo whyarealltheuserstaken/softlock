@@ -1,0 +1,30 @@
+ Cargo.lock                                    |  32 +-
+ Cargo.toml                                    |   2 +-
+ crates/softlock-app/e2e/smoke.spec.ts         |   2 +-
+ crates/softlock-app/src-tauri/src/actions.rs  |   4 +-
+ crates/softlock-app/src-tauri/src/lib.rs      |  83 +++-
+ crates/softlock-app/src-tauri/src/owner.rs    | 257 +++++++++++-
+ crates/softlock-app/src-tauri/tauri.conf.json |   5 +-
+ crates/softlock-app/src/App.svelte            | 347 ++++++++++++++++-
+ crates/softlock-app/src/ipc/bridge.ts         |  82 ++++
+ crates/softlock-app/src/strings/ui.json       |  15 +-
+ crates/softlock-core/src/config.rs            |  37 +-
+ crates/softlock-core/src/controller.rs        |   2 +
+ crates/softlock-core/src/dispatch.rs          |   1 +
+ crates/softlock-core/src/ipc.rs               |   5 +
+ crates/softlock-core/src/lib.rs               |   3 +-
+ crates/softlock-core/src/platform.rs          |  38 ++
+ crates/softlock-core/tests/seam1.rs           |   1 +
+ crates/softlock-lockhost/src/win/overlay.rs   | 540 ++++++++++++++++++++++----
+ crates/softlock-lockhost/src/win/session.rs   |  49 ++-
+ crates/softlock-service/src/authority.rs      |  42 +-
+ crates/softlock-service/src/platform.rs       |   4 +-
+ crates/softlock-service/src/secrets.rs        | 130 +++++++
+ crates/softlock-service/src/settings.rs       |   2 +-
+ crates/softlock-service/src/windows.rs        |  10 +-
+ crates/softlock-service/tests/seam2.rs        |   7 +
+ crates/softlock-windows/src/win.rs            |   5 +-
+ docs/schema/config.schema.json                |  34 +-
+ installer/windows/product.wxs                 |   4 +-
+ 28 files changed, 1599 insertions(+), 144 deletions(-)
+

@@ -1,0 +1,32 @@
+
+> softlock@0.1.0 build
+> vite build
+
+vite v7.3.8 building client environment for production...
+transforming...
+12:59:33 PM [vite-plugin-svelte] src/Wizard.svelte:22:49 This reference only captures the initial value of `view`. Did you mean to reference it inside a derived instead?
+https://svelte.dev/e/state_referenced_locally
+20:   const TOTAL_STEPS = 10;
+21:   let step = $state(1);
+22:   let draft = $state<UserSettings>(cloneSettings(view.settings));
+                                                         ^
+23:   let failClosedChecked = $state(view.failClosedAcknowledged);
+24:   let pinInput = $state("");
+12:59:33 PM [vite-plugin-svelte] src/Wizard.svelte:23:33 This reference only captures the initial value of `view`. Did you mean to reference it inside a derived instead?
+https://svelte.dev/e/state_referenced_locally
+21:   let step = $state(1);
+22:   let draft = $state<UserSettings>(cloneSettings(view.settings));
+23:   let failClosedChecked = $state(view.failClosedAcknowledged);
+                                         ^
+24:   let pinInput = $state("");
+25:   let pinSaved = $state(false);
+✓ 121 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                   0.39 kB │ gzip:  0.27 kB
+dist/assets/index-BwkJzZ9W.css    9.42 kB │ gzip:  2.43 kB
+dist/assets/event-Cs6lN1fb.js     1.41 kB │ gzip:  0.68 kB
+dist/assets/core-BUhCcD2K.js      2.70 kB │ gzip:  1.11 kB
+dist/assets/index-Doa7uzNq.js   118.30 kB │ gzip: 36.69 kB
+✓ built in 1.64s
+

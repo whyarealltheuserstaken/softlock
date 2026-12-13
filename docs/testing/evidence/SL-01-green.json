@@ -1,0 +1,921 @@
+{
+  "scope": "R4 Vite production build, mocked Tauri IPC, no Windows actions",
+  "edge": "159.0.4402.55",
+  "errors": [],
+  "initial": {
+    "ipcBridge": "tauri",
+    "platformSupport": "ready",
+    "lockSource": "",
+    "sources": "",
+    "setPin": "0",
+    "quit": "no",
+    "serviceStop": "false",
+    "locked": "off",
+    "notice": "",
+    "editing": "on",
+    "configOffer": "none",
+    "configHotkey": "Ctrl+Alt+Shift+L",
+    "configResult": "",
+    "hardLock": "0",
+    "displayMode": "opaque",
+    "dimPercent": "50",
+    "showClock": "on",
+    "batteryFloor": "15",
+    "heatCheck": "auto",
+    "previewCount": "0",
+    "serviceVersion": "",
+    "updateChannel": "stable",
+    "updateStatus": "idle",
+    "updateAutoCheck": "on",
+    "unlockMethods": "windows_hello",
+    "confirmPending": "no",
+    "pauseEnabled": "off",
+    "pauseCount": "0",
+    "failClosedAck": "no",
+    "diskEncryption": "unknown"
+  },
+  "sections": [
+    "Status",
+    "Lock screen",
+    "Unlock methods",
+    "Keep awake & online",
+    "Pause apps",
+    "Hardening",
+    "Updates",
+    "About service"
+  ],
+  "startupReadFailureShowsOff": true,
+  "matrix": [
+    {
+      "width": 320,
+      "mode": "light",
+      "state": "Unlocked",
+      "label": "SoftLock is off",
+      "lockEnabled": true,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 320,
+      "mode": "light",
+      "state": "Arming",
+      "label": "Turning on SoftLock…",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 320,
+      "mode": "light",
+      "state": "Locked",
+      "label": "Service reports locked · coverage unverified",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 320,
+      "mode": "light",
+      "state": "Unlocking",
+      "label": "Unlocking…",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 320,
+      "mode": "light",
+      "state": "FailingClosed",
+      "label": "Switching to Windows lock…",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 320,
+      "mode": "light",
+      "state": "OsLocked",
+      "label": "Windows is locked",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 320,
+      "mode": "light",
+      "state": "Recovering",
+      "label": "Restoring settings…",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 320,
+      "mode": "light",
+      "state": "Unknown",
+      "label": "Protection unknown",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 320,
+      "mode": "dark",
+      "state": "Unlocked",
+      "label": "SoftLock is off",
+      "lockEnabled": true,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 320,
+      "mode": "dark",
+      "state": "Arming",
+      "label": "Turning on SoftLock…",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 320,
+      "mode": "dark",
+      "state": "Locked",
+      "label": "Service reports locked · coverage unverified",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 320,
+      "mode": "dark",
+      "state": "Unlocking",
+      "label": "Unlocking…",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 320,
+      "mode": "dark",
+      "state": "FailingClosed",
+      "label": "Switching to Windows lock…",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 320,
+      "mode": "dark",
+      "state": "OsLocked",
+      "label": "Windows is locked",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 320,
+      "mode": "dark",
+      "state": "Recovering",
+      "label": "Restoring settings…",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 320,
+      "mode": "dark",
+      "state": "Unknown",
+      "label": "Protection unknown",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 400,
+      "mode": "light",
+      "state": "Unlocked",
+      "label": "SoftLock is off",
+      "lockEnabled": true,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 400,
+      "mode": "light",
+      "state": "Arming",
+      "label": "Turning on SoftLock…",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 400,
+      "mode": "light",
+      "state": "Locked",
+      "label": "Service reports locked · coverage unverified",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 400,
+      "mode": "light",
+      "state": "Unlocking",
+      "label": "Unlocking…",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 400,
+      "mode": "light",
+      "state": "FailingClosed",
+      "label": "Switching to Windows lock…",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 400,
+      "mode": "light",
+      "state": "OsLocked",
+      "label": "Windows is locked",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 400,
+      "mode": "light",
+      "state": "Recovering",
+      "label": "Restoring settings…",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 400,
+      "mode": "light",
+      "state": "Unknown",
+      "label": "Protection unknown",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 400,
+      "mode": "dark",
+      "state": "Unlocked",
+      "label": "SoftLock is off",
+      "lockEnabled": true,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 400,
+      "mode": "dark",
+      "state": "Arming",
+      "label": "Turning on SoftLock…",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 400,
+      "mode": "dark",
+      "state": "Locked",
+      "label": "Service reports locked · coverage unverified",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 400,
+      "mode": "dark",
+      "state": "Unlocking",
+      "label": "Unlocking…",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 400,
+      "mode": "dark",
+      "state": "FailingClosed",
+      "label": "Switching to Windows lock…",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 400,
+      "mode": "dark",
+      "state": "OsLocked",
+      "label": "Windows is locked",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 400,
+      "mode": "dark",
+      "state": "Recovering",
+      "label": "Restoring settings…",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 400,
+      "mode": "dark",
+      "state": "Unknown",
+      "label": "Protection unknown",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 600,
+      "mode": "light",
+      "state": "Unlocked",
+      "label": "SoftLock is off",
+      "lockEnabled": true,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 600,
+      "mode": "light",
+      "state": "Arming",
+      "label": "Turning on SoftLock…",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 600,
+      "mode": "light",
+      "state": "Locked",
+      "label": "Service reports locked · coverage unverified",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 600,
+      "mode": "light",
+      "state": "Unlocking",
+      "label": "Unlocking…",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 600,
+      "mode": "light",
+      "state": "FailingClosed",
+      "label": "Switching to Windows lock…",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 600,
+      "mode": "light",
+      "state": "OsLocked",
+      "label": "Windows is locked",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 600,
+      "mode": "light",
+      "state": "Recovering",
+      "label": "Restoring settings…",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 600,
+      "mode": "light",
+      "state": "Unknown",
+      "label": "Protection unknown",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 600,
+      "mode": "dark",
+      "state": "Unlocked",
+      "label": "SoftLock is off",
+      "lockEnabled": true,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 600,
+      "mode": "dark",
+      "state": "Arming",
+      "label": "Turning on SoftLock…",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 600,
+      "mode": "dark",
+      "state": "Locked",
+      "label": "Service reports locked · coverage unverified",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 600,
+      "mode": "dark",
+      "state": "Unlocking",
+      "label": "Unlocking…",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 600,
+      "mode": "dark",
+      "state": "FailingClosed",
+      "label": "Switching to Windows lock…",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 600,
+      "mode": "dark",
+      "state": "OsLocked",
+      "label": "Windows is locked",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 600,
+      "mode": "dark",
+      "state": "Recovering",
+      "label": "Restoring settings…",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 600,
+      "mode": "dark",
+      "state": "Unknown",
+      "label": "Protection unknown",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 720,
+      "mode": "light",
+      "state": "Unlocked",
+      "label": "SoftLock is off",
+      "lockEnabled": true,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 720,
+      "mode": "light",
+      "state": "Arming",
+      "label": "Turning on SoftLock…",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 720,
+      "mode": "light",
+      "state": "Locked",
+      "label": "Service reports locked · coverage unverified",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 720,
+      "mode": "light",
+      "state": "Unlocking",
+      "label": "Unlocking…",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 720,
+      "mode": "light",
+      "state": "FailingClosed",
+      "label": "Switching to Windows lock…",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 720,
+      "mode": "light",
+      "state": "OsLocked",
+      "label": "Windows is locked",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 720,
+      "mode": "light",
+      "state": "Recovering",
+      "label": "Restoring settings…",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 720,
+      "mode": "light",
+      "state": "Unknown",
+      "label": "Protection unknown",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 720,
+      "mode": "dark",
+      "state": "Unlocked",
+      "label": "SoftLock is off",
+      "lockEnabled": true,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 720,
+      "mode": "dark",
+      "state": "Arming",
+      "label": "Turning on SoftLock…",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 720,
+      "mode": "dark",
+      "state": "Locked",
+      "label": "Service reports locked · coverage unverified",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 720,
+      "mode": "dark",
+      "state": "Unlocking",
+      "label": "Unlocking…",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 720,
+      "mode": "dark",
+      "state": "FailingClosed",
+      "label": "Switching to Windows lock…",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 720,
+      "mode": "dark",
+      "state": "OsLocked",
+      "label": "Windows is locked",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 720,
+      "mode": "dark",
+      "state": "Recovering",
+      "label": "Restoring settings…",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 720,
+      "mode": "dark",
+      "state": "Unknown",
+      "label": "Protection unknown",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 800,
+      "mode": "light",
+      "state": "Unlocked",
+      "label": "SoftLock is off",
+      "lockEnabled": true,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 800,
+      "mode": "light",
+      "state": "Arming",
+      "label": "Turning on SoftLock…",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 800,
+      "mode": "light",
+      "state": "Locked",
+      "label": "Service reports locked · coverage unverified",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 800,
+      "mode": "light",
+      "state": "Unlocking",
+      "label": "Unlocking…",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 800,
+      "mode": "light",
+      "state": "FailingClosed",
+      "label": "Switching to Windows lock…",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 800,
+      "mode": "light",
+      "state": "OsLocked",
+      "label": "Windows is locked",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 800,
+      "mode": "light",
+      "state": "Recovering",
+      "label": "Restoring settings…",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 800,
+      "mode": "light",
+      "state": "Unknown",
+      "label": "Protection unknown",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 800,
+      "mode": "dark",
+      "state": "Unlocked",
+      "label": "SoftLock is off",
+      "lockEnabled": true,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 800,
+      "mode": "dark",
+      "state": "Arming",
+      "label": "Turning on SoftLock…",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 800,
+      "mode": "dark",
+      "state": "Locked",
+      "label": "Service reports locked · coverage unverified",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 800,
+      "mode": "dark",
+      "state": "Unlocking",
+      "label": "Unlocking…",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 800,
+      "mode": "dark",
+      "state": "FailingClosed",
+      "label": "Switching to Windows lock…",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 800,
+      "mode": "dark",
+      "state": "OsLocked",
+      "label": "Windows is locked",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 800,
+      "mode": "dark",
+      "state": "Recovering",
+      "label": "Restoring settings…",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 800,
+      "mode": "dark",
+      "state": "Unknown",
+      "label": "Protection unknown",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 1024,
+      "mode": "light",
+      "state": "Unlocked",
+      "label": "SoftLock is off",
+      "lockEnabled": true,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 1024,
+      "mode": "light",
+      "state": "Arming",
+      "label": "Turning on SoftLock…",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 1024,
+      "mode": "light",
+      "state": "Locked",
+      "label": "Service reports locked · coverage unverified",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 1024,
+      "mode": "light",
+      "state": "Unlocking",
+      "label": "Unlocking…",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 1024,
+      "mode": "light",
+      "state": "FailingClosed",
+      "label": "Switching to Windows lock…",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 1024,
+      "mode": "light",
+      "state": "OsLocked",
+      "label": "Windows is locked",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 1024,
+      "mode": "light",
+      "state": "Recovering",
+      "label": "Restoring settings…",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 1024,
+      "mode": "light",
+      "state": "Unknown",
+      "label": "Protection unknown",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 1024,
+      "mode": "dark",
+      "state": "Unlocked",
+      "label": "SoftLock is off",
+      "lockEnabled": true,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 1024,
+      "mode": "dark",
+      "state": "Arming",
+      "label": "Turning on SoftLock…",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 1024,
+      "mode": "dark",
+      "state": "Locked",
+      "label": "Service reports locked · coverage unverified",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 1024,
+      "mode": "dark",
+      "state": "Unlocking",
+      "label": "Unlocking…",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 1024,
+      "mode": "dark",
+      "state": "FailingClosed",
+      "label": "Switching to Windows lock…",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 1024,
+      "mode": "dark",
+      "state": "OsLocked",
+      "label": "Windows is locked",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 1024,
+      "mode": "dark",
+      "state": "Recovering",
+      "label": "Restoring settings…",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    },
+    {
+      "width": 1024,
+      "mode": "dark",
+      "state": "Unknown",
+      "label": "Protection unknown",
+      "lockEnabled": false,
+      "startupEnabled": false,
+      "overflow": false
+    }
+  ],
+  "lateDisplay": 0,
+  "visibleBefore": 1,
+  "visibleAfter": 0,
+  "staleLabel": "Service reports locked · coverage unverified",
+  "cycles": 20,
+  "productionSamples": false,
+  "bad": []
+}

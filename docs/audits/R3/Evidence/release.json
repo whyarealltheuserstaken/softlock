@@ -1,0 +1,24 @@
+{
+  "tag_name": "v0.1.11",
+  "body": "## SoftLock 0.1.11\n\n- **Auto open on startup (starts in system tray)**: Configurable in both the MSI installer and inside the SoftLock app without UAC. Always launches quietly into the system tray (--tray) with zero window flash.\n- **View saved PIN with Windows Hello**: Click **View PIN** to authenticate with Windows Hello and temporarily reveal your saved SoftLock PIN (auto-hides after 15 seconds or on lock).\n- **Tray label update**: Renamed the hard-lock tray action to **Default OS Lock**.\n- **Expanded lock screen customizations & crisp translucent text**: Customize background color, text color, text opacity (30-100%), 12/24-hour clock, date display, and unlock hint. A separate topmost HUD text layer keeps the clock, date, message, and unlock prompts sharp even over low-opacity dimmed or see-through backgrounds.",
+  "published_at": "2026-12-12T21:01:45Z",
+  "html_url": "https://github.com/whyarealltheuserstaken/softlock/releases/tag/v0.1.11",
+  "files": [
+    {
+      "name": "manifest-stable.json",
+      "digest": "sha256:964d981f0deab8e722b505f7d033ddf2cc7c4b0504464ff5dbd421ac81f71446"
+    },
+    {
+      "name": "manifest-stable.json.minisig",
+      "digest": "sha256:c6fa152ef17478883dd4f5666b015c9c12f7ea5351055fe48bfd216cac094c84"
+    },
+    {
+      "name": "softlock-0.1.11.msi",
+      "digest": "sha256:6a0f9a550a960cd756944499210c516c399fb39066a6ca68771acde4a518edb6"
+    },
+    {
+      "name": "softlock-0.1.11.msi.minisig",
+      "digest": "sha256:298bbfa511505f4e8f4bfd4d07336cfa2b520ebf4e5399483708031994b422f6"
+    }
+  ]
+}
