@@ -114,6 +114,22 @@ export interface PauseSummaryView {
   resumeFailures: string[];
 }
 
+export type OperationOutcomeKind =
+  | "succeeded"
+  | "rejected"
+  | "cancelled"
+  | "denied"
+  | "unavailable"
+  | "failed"
+  | "stale"
+  | "unconfirmed";
+
+export interface OperationReceipt {
+  opId: number;
+  kind: OperationOutcomeKind;
+  message: string | null;
+}
+
 export interface OwnerView {
   transport: "connecting" | "busy" | "unavailable" | "connected";
   settingsLoaded: boolean;
@@ -150,6 +166,8 @@ export interface OwnerView {
   helloDetected: boolean | null;
   lockError: string | null;
   diagnosticsPath: string | null;
+  lastPinOp: OperationReceipt | null;
+  lastSaveOp: OperationReceipt | null;
   update: UpdateView;
 }
 
@@ -401,6 +419,8 @@ function emptyView(): OwnerView {
     helloDetected: null,
     lockError: null,
     diagnosticsPath: null,
+    lastPinOp: null,
+    lastSaveOp: null,
     update: {
       channel: "stable",
       autoCheck: true,
@@ -639,20 +659,34 @@ class FakeBridge implements IpcBridge {
 
   private savedFakePin: string | null = null;
   private fakeAutostart = true;
+  private nextOpId = 0;
 
   async setPin(pin: string): Promise<OwnerView> {
+    const opId = ++this.nextOpId;
     if ([...pin].length < MIN_PIN_LEN) {
-      this.view = { ...this.view, fieldError: "too-short" };
+      this.view = {
+        ...this.view,
+        fieldError: "too-short",
+        lastPinOp: { opId, kind: "rejected", message: ui.pinTooShort },
+      };
       this.emit();
       return this.view;
     }
     if (window.__SOFTLOCK_PIN_RESULT__ === "needs-confirmation") {
-      this.view = { ...this.view, fieldError: "confirmation-needed" };
+      this.view = {
+        ...this.view,
+        fieldError: "confirmation-needed",
+        lastPinOp: { opId, kind: "denied", message: ui.confirmationNeeded },
+      };
       this.emit();
       return this.view;
     }
-    if (!this.view.serviceRunning) {
-      this.view = { ...failClosed(this.view), fieldError: null };
+    if (!this.view.serviceRunning || !this.view.editing) {
+      this.view = {
+        ...failClosed(this.view),
+        fieldError: null,
+        lastPinOp: { opId, kind: "unavailable", message: ui.serviceUnavailable },
+      };
       this.emit();
       return this.view;
     }
@@ -662,6 +696,7 @@ class FakeBridge implements IpcBridge {
       fieldError: null,
       setPinCount: this.view.setPinCount + 1,
       serviceStop: false,
+      lastPinOp: { opId, kind: "succeeded", message: null },
     };
     this.emit();
     return this.view;
@@ -690,21 +725,25 @@ class FakeBridge implements IpcBridge {
   }
 
   async saveSettings(settings: UserSettings): Promise<OwnerView> {
+    const opId = ++this.nextOpId;
     if (this.view.locked || !this.view.serviceRunning) {
       this.view = {
         ...this.view,
         configErrors: ui.lockedBanner,
         settingsSaved: false,
+        lastSaveOp: { opId, kind: "unavailable", message: ui.lockedBanner },
       };
       this.emit();
       return this.view;
     }
     const errors = validateSettingsClient(settings);
     if (errors.length > 0) {
+      const message = errors.join("\n");
       this.view = {
         ...this.view,
-        configErrors: errors.join("\n"),
+        configErrors: message,
         settingsSaved: false,
+        lastSaveOp: { opId, kind: "rejected", message },
       };
       this.emit();
       return this.view;
@@ -719,6 +758,7 @@ class FakeBridge implements IpcBridge {
         settingsSaved: false,
         pendingConfirmation: { fields: sensitive, settings: next },
         confirmError: null,
+        lastSaveOp: { opId, kind: "unconfirmed", message: ui.confirmationNeeded },
       };
       this.emit();
       return this.view;
@@ -733,6 +773,7 @@ class FakeBridge implements IpcBridge {
       settingsSaved: true,
       pendingConfirmation: null,
       confirmError: null,
+      lastSaveOp: { opId, kind: "succeeded", message: null },
       update: {
         ...this.view.update,
         channel: next.updates.channel,
@@ -744,6 +785,7 @@ class FakeBridge implements IpcBridge {
   }
 
   async confirmSensitiveChange(approved = true): Promise<OwnerView> {
+    const opId = ++this.nextOpId;
     const pending = this.view.pendingConfirmation;
     if (!pending) {
       return this.view;
@@ -756,6 +798,7 @@ class FakeBridge implements IpcBridge {
         confirmError: ui.confirmSensitiveFailed,
         configResult: "NeedsConfirmation",
         settingsSaved: false,
+        lastSaveOp: { opId, kind: "cancelled", message: ui.confirmSensitiveFailed },
       };
       this.emit();
       return this.view;
@@ -771,6 +814,7 @@ class FakeBridge implements IpcBridge {
       settingsSaved: true,
       pendingConfirmation: null,
       confirmError: null,
+      lastSaveOp: { opId, kind: "succeeded", message: null },
       update: {
         ...this.view.update,
         channel: next.updates.channel,
@@ -1041,6 +1085,9 @@ class TauriBridge implements IpcBridge {
   private stop: Array<() => void> = [];
   private checking = false;
   private validity = 0;
+  private nextOpId = 0;
+  private latestPinOpId = 0;
+  private latestSaveOpId = 0;
 
   // A response from a previous idle interval cannot authorize work in this one.
   private guard() {
@@ -1100,53 +1147,139 @@ class TauriBridge implements IpcBridge {
   }
 
   async setPin(pin: string): Promise<OwnerView> {
+    const opId = ++this.nextOpId;
+    this.latestPinOpId = opId;
     if ([...pin].length < MIN_PIN_LEN) {
-      this.view = { ...this.view, fieldError: "too-short" };
+      this.view = {
+        ...this.view,
+        fieldError: "too-short",
+        lastPinOp: { opId, kind: "rejected", message: ui.pinTooShort },
+      };
       this.emit();
       return this.view;
     }
-    if (!this.view.editing) return this.view;
+    if (!this.view.editing) {
+      this.view = {
+        ...this.view,
+        lastPinOp: { opId, kind: "unavailable", message: ui.lockedBanner },
+      };
+      this.emit();
+      return this.view;
+    }
     const valid = this.guard();
     try {
       const { invoke } = await import("@tauri-apps/api/core");
       const outcome = await invoke<{ accepted: boolean; field_error: string | null }>("set_pin", {
         pin,
       });
-      if (!valid() || !this.view.editing) return this.view;
-      this.view = {
-        ...this.view,
-        fieldError: outcome.field_error,
-        setPinCount: outcome.accepted ? this.view.setPinCount + 1 : this.view.setPinCount,
-      };
-      if (!outcome.accepted && outcome.field_error === null) {
-        this.view = failClosed(this.view);
+      if (!valid() || !this.view.editing || this.latestPinOpId !== opId) {
+        return {
+          ...this.view,
+          lastPinOp: { opId, kind: "stale", message: "PIN result superseded or session changed." },
+        };
+      }
+      if (outcome.accepted && outcome.field_error === null) {
+        this.view = {
+          ...this.view,
+          fieldError: null,
+          setPinCount: this.view.setPinCount + 1,
+          lastPinOp: { opId, kind: "succeeded", message: null },
+        };
+      } else if (outcome.field_error === "confirmation-needed") {
+        this.view = {
+          ...this.view,
+          fieldError: outcome.field_error,
+          lastPinOp: { opId, kind: "denied", message: ui.confirmationNeeded },
+        };
+      } else if (outcome.field_error !== null) {
+        this.view = {
+          ...this.view,
+          fieldError: outcome.field_error,
+          lastPinOp: {
+            opId,
+            kind: "rejected",
+            message: pinErrorText(outcome.field_error) ?? outcome.field_error,
+          },
+        };
+      } else {
+        this.view = {
+          ...failClosed(this.view),
+          fieldError: null,
+          lastPinOp: { opId, kind: "failed", message: ui.serviceUnavailable },
+        };
       }
     } catch {
-      if (!valid()) return this.view;
-      this.view = failClosed({ ...this.view, fieldError: null });
+      if (!valid() || this.latestPinOpId !== opId) {
+        return {
+          ...this.view,
+          lastPinOp: { opId, kind: "stale", message: "PIN result superseded or session changed." },
+        };
+      }
+      this.view = {
+        ...failClosed({ ...this.view, fieldError: null }),
+        lastPinOp: { opId, kind: "failed", message: ui.serviceUnavailable },
+      };
     }
     this.emit();
     return this.view;
   }
 
   async saveSettings(settings: UserSettings): Promise<OwnerView> {
-    if (!this.view.editing) return this.view;
+    const opId = ++this.nextOpId;
+    this.latestSaveOpId = opId;
+    if (!this.view.editing) {
+      this.view = {
+        ...this.view,
+        settingsSaved: false,
+        lastSaveOp: { opId, kind: "unavailable", message: ui.lockedBanner },
+      };
+      this.emit();
+      return this.view;
+    }
     const valid = this.guard();
     try {
       const { invoke } = await import("@tauri-apps/api/core");
       const outcome = await invoke<SettingsSaveDto>("save_settings", { settings });
-      if (!valid() || !this.view.editing) return this.view;
+      if (!valid() || !this.view.editing || this.latestSaveOpId !== opId) {
+        return {
+          ...this.view,
+          settingsSaved: false,
+          lastSaveOp: {
+            opId,
+            kind: "stale",
+            message: "Save result superseded or session changed.",
+          },
+        };
+      }
+      const errText = outcome.errors.join("\n");
       this.view = {
         ...this.view,
         settings: outcome.settings,
         configHotkey: outcome.settings.lock.hotkey,
-        configErrors: outcome.errors.join("\n"),
+        configErrors: errText,
         configResult: outcome.applied ? "Applied" : "",
         settingsSaved: outcome.applied,
+        lastSaveOp: outcome.applied
+          ? { opId, kind: "succeeded", message: null }
+          : { opId, kind: "rejected", message: errText || ui.configErrors },
       };
     } catch {
-      if (!valid()) return this.view;
-      this.view = failClosed(this.view);
+      if (!valid() || this.latestSaveOpId !== opId) {
+        return {
+          ...this.view,
+          settingsSaved: false,
+          lastSaveOp: {
+            opId,
+            kind: "stale",
+            message: "Save result superseded or session changed.",
+          },
+        };
+      }
+      this.view = {
+        ...failClosed(this.view),
+        settingsSaved: false,
+        lastSaveOp: { opId, kind: "failed", message: ui.serviceUnavailable },
+      };
     }
     this.emit();
     return this.view;
@@ -1200,31 +1333,67 @@ class TauriBridge implements IpcBridge {
   }
 
   async confirmSensitiveChange(approved = true): Promise<OwnerView> {
+    const opId = ++this.nextOpId;
+    this.latestSaveOpId = opId;
     const pending = this.view.pendingConfirmation;
     if (!pending || !approved) {
       return this.cancelSensitiveConfirmation();
     }
-    if (!this.view.editing) return this.view;
+    if (!this.view.editing) {
+      return {
+        ...this.view,
+        settingsSaved: false,
+        lastSaveOp: { opId, kind: "unavailable", message: ui.lockedBanner },
+      };
+    }
     const valid = this.guard();
     try {
       const { invoke } = await import("@tauri-apps/api/core");
-      await invoke("save_settings", { settings: pending.settings });
-      if (!valid() || !this.view.editing) return this.view;
+      const outcome = await invoke<SettingsSaveDto>("save_settings", {
+        settings: pending.settings,
+      });
+      if (!valid() || !this.view.editing || this.latestSaveOpId !== opId) {
+        return {
+          ...this.view,
+          settingsSaved: false,
+          lastSaveOp: {
+            opId,
+            kind: "stale",
+            message: "Confirmation result superseded or session changed.",
+          },
+        };
+      }
+      const errText = outcome.errors.join("\n");
       this.view = {
         ...this.view,
-        settings: cloneSettings(pending.settings),
+        settings: outcome.applied ? cloneSettings(outcome.settings) : this.view.settings,
         pendingConfirmation: null,
-        confirmError: null,
-        settingsSaved: true,
+        confirmError: outcome.applied ? null : errText || ui.confirmSensitiveFailed,
+        configErrors: outcome.applied ? "" : errText,
+        settingsSaved: outcome.applied,
+        lastSaveOp: outcome.applied
+          ? { opId, kind: "succeeded", message: null }
+          : { opId, kind: "rejected", message: errText || ui.confirmSensitiveFailed },
       };
       this.emit();
     } catch {
-      if (!valid()) return this.view;
+      if (!valid() || this.latestSaveOpId !== opId) {
+        return {
+          ...this.view,
+          settingsSaved: false,
+          lastSaveOp: {
+            opId,
+            kind: "stale",
+            message: "Confirmation result superseded or session changed.",
+          },
+        };
+      }
       this.view = {
         ...this.view,
         pendingConfirmation: null,
         confirmError: ui.confirmSensitiveFailed,
         settingsSaved: false,
+        lastSaveOp: { opId, kind: "failed", message: ui.confirmSensitiveFailed },
       };
       this.emit();
     }

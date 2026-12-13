@@ -23,6 +23,12 @@
   let failClosedChecked = $state(view.failClosedAcknowledged);
   let pinInput = $state("");
   let pinSaved = $state(false);
+  let pinPending = $state(false);
+  let pinError = $state<string | null>(null);
+  let pinAttemptSeq = 0;
+  let savePending = $state(false);
+  let saveError = $state<string | null>(null);
+  let saveAttemptSeq = 0;
   let testLockStarted = $state(false);
   let testLockCompleted = $state(false);
   let observedLock = $state(false);
@@ -76,13 +82,41 @@
   }
 
   async function onSetWizardPin() {
-    const result = await bridge.setPin(pinInput);
-    if (!result.fieldError) {
-      pinSaved = true;
-      pinInput = "";
-      draft.unlock.softlock_pin_enabled = true;
-      if (!draft.unlock.methods.includes("softlock_pin")) {
-        draft.unlock.methods = [...draft.unlock.methods, "softlock_pin"];
+    if (pinPending || !view.editing) return;
+    const attempt = ++pinAttemptSeq;
+    const beforeCount = view.setPinCount;
+    const candidate = pinInput;
+    pinInput = "";
+    pinSaved = false;
+    pinError = null;
+    pinPending = true;
+    try {
+      const result = await bridge.setPin(candidate);
+      if (attempt !== pinAttemptSeq) return;
+      if (
+        result.lastPinOp?.kind === "succeeded" &&
+        result.fieldError === null &&
+        result.setPinCount > beforeCount
+      ) {
+        pinSaved = true;
+        pinError = null;
+        draft.unlock.softlock_pin_enabled = true;
+        if (!draft.unlock.methods.includes("softlock_pin")) {
+          draft.unlock.methods = [...draft.unlock.methods, "softlock_pin"];
+        }
+      } else {
+        pinSaved = false;
+        pinError =
+          result.lastPinOp?.message ??
+          (result.fieldError === "too-short"
+            ? ui.pinTooShort
+            : result.fieldError === "confirmation-needed"
+              ? ui.confirmationNeeded
+              : ui.serviceUnavailable);
+      }
+    } finally {
+      if (attempt === pinAttemptSeq) {
+        pinPending = false;
       }
     }
   }
@@ -95,11 +129,32 @@
   }
 
   async function onCompleteWizard() {
-    const res = await bridge.saveSettings(draft);
-    if (res.pendingConfirmation) {
-      await bridge.confirmSensitiveChange(true);
+    if (savePending || !view.editing) return;
+    const attempt = ++saveAttemptSeq;
+    saveError = null;
+    savePending = true;
+    try {
+      let res = await bridge.saveSettings(draft);
+      if (attempt !== saveAttemptSeq) return;
+      if (res.pendingConfirmation) {
+        res = await bridge.confirmSensitiveChange(true);
+        if (attempt !== saveAttemptSeq) return;
+      }
+      if (res.settingsSaved && res.lastSaveOp?.kind === "succeeded") {
+        saveError = null;
+        onFinish();
+      } else {
+        saveError =
+          res.lastSaveOp?.message ||
+          res.configErrors ||
+          res.confirmError ||
+          ui.configErrors;
+      }
+    } finally {
+      if (attempt === saveAttemptSeq) {
+        savePending = false;
+      }
     }
-    onFinish();
   }
 
   function canAdvance(): boolean {
@@ -172,14 +227,16 @@
           <button
             type="button"
             onclick={() => void onSetWizardPin()}
-            disabled={!view.editing}
+            disabled={!view.editing || pinPending}
             data-testid="wizard-set-pin"
           >
             {ui.setPin}
           </button>
         </div>
-        {#if view.fieldError === "too-short"}
-          <p class="error" role="alert">{ui.pinTooShort}</p>
+        {#if pinError}
+          <p class="error" role="alert" data-testid="wizard-pin-error">{pinError}</p>
+        {:else if view.fieldError === "too-short"}
+          <p class="error" role="alert" data-testid="wizard-pin-error">{ui.pinTooShort}</p>
         {/if}
         {#if pinSaved}
           <p class="ok" role="status" data-testid="wizard-pin-saved">{ui.settingsSaved}</p>
@@ -444,9 +501,12 @@
         {ui.wizardNext}
       </button>
     {:else}
+      {#if saveError}
+        <p class="error" role="alert" data-testid="wizard-save-error">{saveError}</p>
+      {/if}
       <button
         type="button"
-        disabled={!view.editing}
+        disabled={!view.editing || savePending}
         onclick={() => void onCompleteWizard()}
         data-testid="wizard-finish"
       >

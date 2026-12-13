@@ -288,13 +288,16 @@
     hideRevealedPin();
     pinSavedMessage = false;
     const before = view.setPinCount;
-    await bridge.setPin(pin);
+    const candidate = pin;
+    pin = "";
+    const result = await bridge.setPin(candidate);
     view = bridge.current();
-    if (!view.fieldError) {
-      pin = "";
-      if (view.setPinCount > before) {
-        pinSavedMessage = true;
-      }
+    if (
+      result.lastPinOp?.kind === "succeeded" &&
+      result.fieldError === null &&
+      result.setPinCount > before
+    ) {
+      pinSavedMessage = true;
     }
   }
 
