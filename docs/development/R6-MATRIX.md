@@ -2,7 +2,9 @@
 - D-8, D-40, D-41, D-42 VERIFIED at mock scope on 6514c31. Draft retention, rejection isolation and pending guards pass. Native cancellation and session changes unqualified.
 - D-13 REOPENED P0. Preference off displayed, authority returns on after full save. SL-02 C2. D-14 remains blocked.
 - D-39 VERIFIED test scope 40/40 again. D-38 fixture blocked. D-47 qualification open after prior 571 ms. Keep strict 500 ms gate.
-- D-43 focus, D-44 announcement count, D-45 preview data and D-46 adaptive rail VERIFIED component scope at 91663cd. WebView2, Narrator and actual mount pending.
+- D-43 focus, D-44 unknown-state announcement count, D-45 preview data and D-46 adaptive rail VERIFIED component scope at 91663cd. WebView2, Narrator and actual mount pending.
+- D-48 P1 CONFIRMED 13 Dec 2026 on 91663cd. Error repeats the same label in live Status and alert Banner. Require one live owner before Home binding. Speech unverified.
+- D-49 P1 CONFIRMED same date and SHA. AppShell hides focused rail at compact width, focus falls to BODY. Require visible Menu focus before mount acceptance. Both assigned B-03B, no fix yet. [Reproduction](../testing/R6-C1/c1announce.mjs).
 - Remaining rows unchanged. Original round follows.
 # R6 · Current defect matrix
 13 Dec 2026 · [R5 details](R5-MATRIX.md) retained. This matrix governs candidate status. D-1 through D-39 keep their prior reproduction records. New rows below are the persistent records for D-40 through D-47, discovered 13 Dec 2026. [Tests E1–5 and U1–2](../testing/R6/README.md) include commits, procedure and observed failures. New open items have no verified fix or PR beyond the listed candidate.
