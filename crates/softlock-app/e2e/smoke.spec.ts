@@ -28,6 +28,8 @@ test("tray lock now and the app button record tray and app sources", async ({ pa
   await page.goto("/");
   await page.getByTestId("tray-lock").click();
   await expect(page.locator("main")).toHaveAttribute("data-lock-source", "Tray");
+  await expect(page.getByTestId("lock")).toBeDisabled();
+  await page.evaluate(() => window.__SOFTLOCK_PUSH_STATE__?.("Unlocked"));
   await page.getByTestId("lock").click();
   await expect(page.locator("main")).toHaveAttribute("data-lock-source", "App");
   await expect(page.locator("main")).toHaveAttribute("data-sources", "Tray,App");
@@ -39,8 +41,8 @@ test("subscribe shows locked and returns to unlocked after the pin stream", asyn
   await expect(page.getByTestId("status-line")).toContainText("is off");
   await expect(page.getByTestId("tray-status")).toContainText("is off");
   await page.evaluate(() => window.__SOFTLOCK_PUSH_STATE__?.("Locked"));
-  await expect(page.getByTestId("status-line")).toContainText("is on");
-  await expect(page.getByTestId("tray-status")).toContainText("is on");
+  await expect(page.getByTestId("status-line")).toContainText("coverage unverified");
+  await expect(page.getByTestId("tray-status")).toContainText("coverage unverified");
   await expect(page.locator("main")).toHaveAttribute("data-locked", "on");
   await page.evaluate(() => window.__SOFTLOCK_PUSH_STATE__?.("Unlocked"));
   await expect(page.getByTestId("status-line")).toContainText("is off");
@@ -52,9 +54,10 @@ test("a pipe error does not show the unlocked state", async ({ page }) => {
   await page.goto("/");
   await page.evaluate(() => window.__SOFTLOCK_PUSH_STATE__?.("Unlocked"));
   await page.evaluate(() => window.__SOFTLOCK_FAIL_PIPE__?.());
-  await expect(page.getByTestId("status-line")).toContainText("is on");
-  await expect(page.getByTestId("service-line")).toHaveText("Service not running");
-  await expect(page.locator("main")).toHaveAttribute("data-locked", "on");
+  await expect(page.getByTestId("status-line")).toHaveText("Protection unknown");
+  await expect(page.getByTestId("service-line")).toHaveText("Service unavailable");
+  await expect(page.locator("main")).toHaveAttribute("data-locked", "unknown");
+  await expect(page.getByTestId("lock")).toBeDisabled();
 });
 
 test("settings rejects a too-short pin and sets a long enough pin", async ({ page }) => {

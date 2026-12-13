@@ -33,7 +33,10 @@
   let revealingPin = false;
   let revealPinError: string | null = null;
   let revealTimer: ReturnType<typeof setTimeout> | null = null;
-  let autostartEnabled = true;
+  let revealIntent = 0;
+  let autostartEnabled: boolean | null = null;
+  let startupPending = false;
+  let checking = false;
   let autostartError: string | null = null;
   let confirmDowngrade = false;
 
@@ -62,6 +65,8 @@
     return `rgba(${r}, ${g}, ${b}, ${alpha})`;
   }
   let unlockFieldError: string | null = null;
+  let wizardMounted = false;
+  $: if (wizardOpen && view.settingsLoaded) wizardMounted = true;
   let wizardOpen =
     typeof window !== "undefined" &&
     new URLSearchParams(window.location.search).get("wizard") === "1";
@@ -155,7 +160,25 @@
     });
   }
 
-  $: controlsDisabled = !view.editing;
+  $: controlsDisabled = !view.editing || !supported;
+  $: lockIndicator = view.state === "Unlocked" ? "off" : view.state === "Locked" ? "on" : "unknown";
+
+  async function readStartup() {
+    startupPending = true;
+    autostartEnabled = await bridge.getAutostart();
+    autostartError = autostartEnabled === null ? ui.startupUnknown : null;
+    startupPending = false;
+  }
+
+  async function recheck() {
+    checking = true;
+    try {
+      if (autostartEnabled === null && !startupPending) void readStartup();
+      await bridge.recheck?.();
+    } finally {
+      checking = false;
+    }
+  }
   $: previewOpacity =
     draft.lock.display === "opaque"
       ? 1
@@ -168,27 +191,41 @@
       supported = status.supported;
       platformMessage = status.supported ? null : status.message;
     });
-    void bridge.getAutostart().then((enabled) => {
-      autostartEnabled = enabled;
-    });
+    void readStartup();
+    const blur = () => { if (revealedPin) hideRevealedPin(); };
+    const visibility = () => { if (document.hidden) hideRevealedPin(); };
+    const escape = (e: KeyboardEvent) => { if (e.key === "Escape") hideRevealedPin(); };
+    window.addEventListener("blur", blur);
+    window.addEventListener("pagehide", hideRevealedPin);
+    window.addEventListener("hashchange", hideRevealedPin);
+    window.addEventListener("keydown", escape);
+    document.addEventListener("visibilitychange", visibility);
     const unsub = bridge.subscribe((next) => {
-      const settingsChanged = JSON.stringify(next.settings) !== JSON.stringify(view.settings);
       view = next;
-      if (next.locked && revealedPin) {
+      if (!next.editing || next.quit) {
+        pin = "";
         hideRevealedPin();
       }
-      if (!draftDirty || settingsChanged) {
+      if (!draftDirty) {
         draft = cloneSettings(next.settings);
         draftDirty = false;
       }
     });
     return () => {
       unsub();
-      if (revealTimer) clearTimeout(revealTimer);
+      hideRevealedPin();
+      window.removeEventListener("blur", blur);
+      window.removeEventListener("pagehide", hideRevealedPin);
+      window.removeEventListener("hashchange", hideRevealedPin);
+      window.removeEventListener("keydown", escape);
+      document.removeEventListener("visibilitychange", visibility);
     };
   });
 
   function hideRevealedPin() {
+    revealIntent++;
+    revealingPin = false;
+    revealPinError = null;
     revealedPin = null;
     if (revealTimer) {
       clearTimeout(revealTimer);
@@ -201,10 +238,14 @@
       hideRevealedPin();
       return;
     }
+    if (revealingPin || !view.editing || document.hidden) return;
+    const intent = ++revealIntent;
     revealingPin = true;
     revealPinError = null;
     const res = await bridge.revealPin();
+    if (intent !== revealIntent) return;
     revealingPin = false;
+    if (!view.editing || document.hidden || !document.hasFocus()) return;
     if (res.pin !== null) {
       revealedPin = res.pin;
       if (revealTimer) clearTimeout(revealTimer);
@@ -220,7 +261,9 @@
   async function toggleAutostart(event: Event) {
     const checked = (event.currentTarget as HTMLInputElement).checked;
     autostartError = null;
+    startupPending = true;
     const res = await bridge.setAutostart(checked);
+    startupPending = false;
     autostartEnabled = res.enabled;
     autostartError = res.error;
   }
@@ -327,8 +370,8 @@
   <header class="sidebar">
     <div class="brand">
       <h1>{product.productName}</h1>
-      <p class="status-pill" data-locked={view.locked ? "on" : "off"}>
-        <span data-testid="status-line">{statusLine(view)}</span>
+      <p class="status-pill" data-locked={lockIndicator}>
+        <span aria-live="polite" aria-atomic="true" data-testid="status-line">{statusLine(view)}</span>
       </p>
       <p class="service-pill" data-testid="service-line">{serviceLine(view)}</p>
     </div>
@@ -357,7 +400,7 @@
     data-set-pin={view.setPinCount}
     data-quit={view.quit ? "local" : "no"}
     data-service-stop={view.serviceStop ? "true" : "false"}
-    data-locked={view.locked ? "on" : "off"}
+    data-locked={lockIndicator}
     data-notice={view.notice}
     data-editing={view.editing ? "on" : "off"}
     data-config-offer={view.configOffer ? "pending" : "none"}
@@ -381,12 +424,13 @@
     data-fail-closed-ack={view.failClosedAcknowledged ? "yes" : "no"}
     data-disk-encryption={view.diskEncryption}
   >
-    {#if wizardOpen}
+    {#if wizardOpen && (view.settingsLoaded || bridge.kind === "fake" || wizardMounted)}
       <Wizard
         {bridge}
         {view}
         onFinish={() => {
           wizardOpen = false;
+          wizardMounted = false;
           view = bridge.current();
           draft = cloneSettings(view.settings);
           draftDirty = false;
@@ -399,7 +443,13 @@
 
     {#if controlsDisabled}
       <p class="banner locked-banner" data-testid="locked-banner" role="alert">
-        {ui.lockedBanner}
+        {#if view.state === "Locked"}
+          {ui.lockedBanner} {ui.stayHere}
+        {:else if view.state === "Unknown" && view.transport !== "connecting"}
+          {ui.stayHere}
+        {:else}
+          {ui.readOnly}
+        {/if}
       </p>
     {/if}
 
@@ -495,7 +545,7 @@
           <button
             type="button"
             class="btn primary"
-            data-testid="accept-config"
+            data-testid="accept-config" disabled={view.locked || !view.settingsLoaded}
             onclick={() => {
               view = bridge.acceptConfig();
             }}
@@ -505,7 +555,7 @@
           <button
             type="button"
             class="btn"
-            data-testid="decline-config"
+            data-testid="decline-config" disabled={view.locked || !view.settingsLoaded}
             onclick={() => {
               view = bridge.declineConfig();
             }}
@@ -521,10 +571,10 @@
         <p data-testid="tray-status">{statusLine(view)}</p>
         <p data-testid="tray-service">{serviceLine(view)}</p>
         <div class="actions">
-          <button type="button" class="btn" data-testid="tray-lock" onclick={lockFromTray}>
+          <button type="button" class="btn" data-testid="tray-lock" disabled={controlsDisabled} onclick={lockFromTray}>
             {ui.lockNow}
           </button>
-          <button type="button" class="btn" data-testid="tray-hard-lock" onclick={lockForReal}>
+          <button type="button" class="btn" data-testid="tray-hard-lock" disabled={!view.serviceRunning} onclick={lockForReal}>
             {ui.lockForReal}
           </button>
           <button type="button" class="btn" data-testid="tray-quit" onclick={quit}>
@@ -546,20 +596,24 @@
           <dd data-testid="last-self-check">
             {view.lastSelfCheckUtcMs !== null
               ? formatLocalClock(view.lastSelfCheckUtcMs)
-              : ui.neverChecked}
+              : ui.unknownValue}
           </dd>
         </div>
       </dl>
 
       <div class="actions">
-        <button type="button" class="btn primary" data-testid="lock" onclick={lockFromApp}>
+        <button type="button" class="btn primary" data-testid="lock" disabled={controlsDisabled} onclick={lockFromApp}>
           {ui.lock}
         </button>
+        {#if bridge.recheck}
+          <button type="button" class="btn" data-testid="recheck" disabled={checking} onclick={recheck}>{ui.checkAgain}</button>
+        {/if}
         <button
           type="button"
           class="btn"
-          data-testid="open-wizard"
+          data-testid="open-wizard" disabled={controlsDisabled}
           onclick={() => {
+            hideRevealedPin();
             wizardOpen = true;
           }}
         >
@@ -627,7 +681,7 @@
           <p class="hint" role="status">{ui.viewingPinPrompt}</p>
         {/if}
         {#if revealedPin !== null}
-          <div class="revealed-pin-box" data-testid="revealed-pin" role="status">
+          <div class="revealed-pin-box" data-testid="revealed-pin">
             <span class="hint">{ui.revealedPinLabel}</span>
             <code class="revealed-pin-value">{revealedPin}</code>
           </div>
@@ -642,7 +696,9 @@
           <input
             type="checkbox"
             data-testid="autostart-toggle"
-            checked={autostartEnabled}
+            checked={autostartEnabled === true}
+            indeterminate={autostartEnabled === null}
+            disabled={startupPending || autostartEnabled === null}
             onchange={toggleAutostart}
           />
           <span>
@@ -1139,7 +1195,7 @@
               {/each}
             </ul>
           {:else}
-            <p class="hint">{ui.heatNoSensors}</p>
+            <p class="hint">{bridge.kind === "fake" ? ui.heatNoSensors : ui.sensorUnknown}</p>
           {/if}
         </div>
 
@@ -1196,6 +1252,7 @@
           <span>{ui.pauseEnabledLabel}</span>
         </label>
 
+        {#if bridge.kind === "tauri" && !view.runningApps.length}<p class="hint">{ui.appsUnknown}</p>{/if}
         <ul class="method-list" data-testid="pause-picker-list">
           {#each view.runningApps as app (app.path)}
             {@const selected = draft.pause.apps.some((entry) => entry.path === app.path)}
