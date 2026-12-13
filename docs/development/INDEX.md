@@ -3,9 +3,9 @@ From a fresh clone run git fetch origin --tags, git rev-parse v0.1.11^{commit} (
 R4 overrides planning-only headers for SL-01, B-01 and B-02 only. Read AGENTS.md first. Report via RECORDS.md. [Defect index](../KNOWN_ISSUES.md). Each packet below inherits this register, baseline and independent review requirement.
 |Task|Owner|Status|Implemented|Verified|Physical|Release|
 |---|---|---|---|---|---|---|
-|[SL-01](assignments/SL-01.md)|Integrity|ASSIGNED|No|No|Pending|No|
-|[B-01](assignments/B-01.md)|UI|ASSIGNED|No|No|Pending|No|
-|[B-02](assignments/B-02.md)|UI|ASSIGNED|No|No|Pending|No|
+|[SL-01](assignments/SL-01.md)|Integrity + Frontend|UNDER REVIEW|Candidate|Partial|Pending|No|
+|[B-01](assignments/B-01.md)|UI|VERIFIED|Yes|Isolated|Pending|No|
+|[B-02](assignments/B-02.md)|UI|VERIFIED|Yes|Isolated|Pending|No|
 |[SL-01B](assignments/SL-01B.md)|Unassigned|DEFERRED|No|No|Pending|No|
 |[SL-02](assignments/SL-02.md)|Unassigned|DEFERRED|No|No|Pending|No|
 |[SL-03](assignments/SL-03.md)|Unassigned|DEFERRED|No|No|Pending|No|
@@ -19,3 +19,13 @@ R4 overrides planning-only headers for SL-01, B-01 and B-02 only. Read AGENTS.md
 
 SL-01 owns native app and current UI, no wire or policy changes. UI owns new isolated review directory and dedicated tests only. SL-01B waits on app handoff. SL-02 persistence fixtures, SL-05 restoration models, SL-06 contrast vectors and SL-07 MSI inventory can be prepared independently. Reserve shared authority and host files in sequence per R3 Plan. SL-03/04 depend on policy review and SL-08 on effect evidence.
 B-03 supersedes all-at-once gate. First isolate shared controls and static About after UI review and verified build identity. Then shell and navigation with draft/focus preservation. Home and tray require SL-01 and verified eligibility, not unrelated installer work. Settings wait for 02, setup for 01B/03/04, appearance for 06, recovery for 05/12. Every slice must preserve auth and pass independent review.
+
+
+## Traceability
+- SL-01 · D-1/2/4/7/20/28/31/32/36 · codex/sl01-native 33aebad and codex/sl01-ui 2c5333a · combined 98577aa · [review 1](reviews/SL-01-01.md) · [UI log](logs/SL-01-ui.md). Distinguish display changes from separate persistence and authorization defects.
+- B-01 · D-33 · 46940f3 → 7f1778b → 4de106f · [review 1](reviews/B-01-01.md) · [review 2](reviews/B-01-02.md).
+- B-02 · D-34/35 · 7f1778b → 9509490 → 4de106f · [round 1](reviews/B-02-01.md) · [round 2](reviews/B-02-02.md) · [round 3](reviews/B-02-03.md) · [component inventory](../../crates/softlock-app/review/README.md). Integrated isolated kit via 4cde92f. No production imports.
+- [Tests T1–T7](../testing/README.md) · [UI handoff](logs/B-01-02.md). No PR or release yet. Retain superseded rounds.
+
+- SL-01 correction D-36 · 08bd758 · candidate 3d8d3cb · [round 2](reviews/SL-01-02.md) · BLOCKED D-38/39 and downstream Windows proof. Native logs on [candidate](https://github.com/whyarealltheuserstaken/softlock/tree/3d8d3cb6cb8040fd54e2d900c0d3c4c53c2b3d90/docs/development/logs).
+- B-02 D-37 · 5a5f609 · [round 4](reviews/B-02-04.md). Isolated kit accepted through 1f7cc04.

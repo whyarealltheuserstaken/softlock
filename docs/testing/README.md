@@ -12,3 +12,5 @@ Windows x64, Rust 1.100.0 MSVC, Node 26, Edge 159. All builds v0.1.11 developmen
 |T7 real service, security, installer, manual owner, agent and hardware|No R4 deployed candidate. Use Windows.md on authorized equipment.|BLOCKED. Guard and PIN tests above simulated only. No commercial qualification.|
 
 Commands use disposable clones. Do not commit generated test results or temporary harness copies. Deliver sanitized data under docs/testing/evidence. Retain historical failures by ID.
+
+T5 repeated at 5a5f609, pass. Compact label checks extended. T6 final 3d8d3cb compiled, 25 passed and 1 fixture failure. Release control 05dfb69 had identical fixture failure. [Details](../development/reviews/SL-01-02.md).
