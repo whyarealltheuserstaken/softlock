@@ -1,0 +1,43 @@
+{
+  "errors": [],
+  "overflow": [],
+  "checks": 190,
+  "flows": [
+    "First-run acknowledgement starts clear",
+    "Finish stays off",
+    "Start is pending",
+    "Unknown supersedes earlier start",
+    "Return enters recovery",
+    "Export failure",
+    "Conflict requires second apply",
+    "Contrast guard",
+    "Narrow navigation and cancellation",
+    "Tray dismissal"
+  ],
+  "axe": [
+    [
+      "Ready",
+      []
+    ],
+    [
+      "Service unavailable",
+      []
+    ],
+    [
+      "First launch",
+      []
+    ],
+    [
+      "Dark Ready",
+      []
+    ],
+    [
+      "Dark Protection unknown",
+      []
+    ],
+    [
+      "Dark First launch",
+      []
+    ]
+  ]
+}

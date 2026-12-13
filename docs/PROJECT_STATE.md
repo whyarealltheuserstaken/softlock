@@ -1,0 +1,3 @@
+# R4 · 2026-12-12 · implementation intake
+Released v0.1.11 and feat/apple-hig-ui-revamp at 05dfb699e53a58efcfe9742944f1c212a36babc6. Feature parent f9fd6c4a3d6377e5844a201c952d795efd58b917. GitHub main 26178c7ba1d819e74dd8e300b025796d2f3ba266. Development codex/r4-integration based on release, no version bump. See development/INDEX.md for owners and gates.
+R1–R3 planning accepted. R4 integration base verified. SL-01 and B-01/B-02 authorized. No candidate accepted at intake. Status projection, delayed reveal, sample data, conflicting saves, restoration and installation remain open per KNOWN_ISSUES.md. Production integration depends on evidence per slice. No hardware qualification or release clearance. Pending choices in DECISIONS.md.
