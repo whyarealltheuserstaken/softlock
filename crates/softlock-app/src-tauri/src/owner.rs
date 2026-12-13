@@ -37,7 +37,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::PCWSTR;
 
-use crate::actions::{self, autostart_command, autostart_value_name, service_line, status_line};
+use crate::actions::{self, autostart_command, autostart_value_name};
 use crate::client::{self, OwnerView, exchange, public_pipe_name, status_text, view_from_status};
 
 const WM_TRAY: u32 = 0x8000;
@@ -345,13 +345,13 @@ pub fn install_update(confirm_downgrade: bool) -> crate::updater::UpdateStateDto
     crate::updater::download_and_install(confirm_downgrade, transact)
 }
 
-pub fn get_settings() -> softlock_core::UserConfig {
+pub fn get_settings() -> Result<softlock_core::UserConfig, String> {
     if let Ok(ResponseKind::Config { toml, .. }) = transact(RequestKind::GetConfig)
         && let Ok(parsed) = softlock_core::Config::parse(&toml)
     {
-        return parsed.parsed().clone();
+        return Ok(parsed.parsed().clone());
     }
-    softlock_core::UserConfig::default()
+    Err("Settings unavailable".into())
 }
 
 pub fn save_settings(
@@ -525,22 +525,7 @@ fn run_tray_action(action: TrayAction) {
 }
 
 fn perform_hard_lock() {
-    let outcome = transact(actions::hard_lock_request());
-    match outcome {
-        Ok(ResponseKind::Accepted | ResponseKind::AlreadyLocked) => {
-            if let Ok(status) = transact(RequestKind::GetStatus) {
-                publish(&view_from_status(&status));
-            }
-        }
-        Ok(_) => {
-            if let Ok(status) = transact(RequestKind::GetStatus) {
-                publish(&view_from_status(&status));
-            } else {
-                publish(&OwnerView::unknown());
-            }
-        }
-        Err(_) => publish(&OwnerView::unknown()),
-    }
+    perform_and_refresh(actions::hard_lock_request());
 }
 
 pub fn lock_for_real() {
@@ -548,32 +533,21 @@ pub fn lock_for_real() {
 }
 
 fn perform_lock(source: LockSource) {
-    let outcome = transact(actions::lock_request(source));
-    match outcome {
-        Ok(ResponseKind::Accepted | ResponseKind::AlreadyLocked) => {
-            if let Ok(status) = transact(RequestKind::GetStatus) {
-                publish(&view_from_status(&status));
-                return;
-            }
-            let prev = current_view();
-            publish(&OwnerView {
-                service_running: true,
-                state: Some(softlock_core::StateName::Locked),
-                lock_source: Some(source),
-                service_version: prev.service_version,
-                last_self_check_utc_ms: prev.last_self_check_utc_ms,
-            });
-        }
-        Ok(response) => {
-            if let Ok(status) = transact(RequestKind::GetStatus) {
-                publish(&view_from_status(&status));
-            } else {
-                let _ = response;
-                publish(&OwnerView::unknown());
-            }
-        }
-        Err(_) => publish(&OwnerView::unknown()),
+    if matches!(source, LockSource::App | LockSource::Tray) && current_view().locked() {
+        return;
     }
+    perform_and_refresh(actions::lock_request(source));
+}
+
+fn perform_and_refresh(request: RequestKind) {
+    let started = current_view().seq;
+    // The acknowledgement is never evidence of the resulting state.
+    let next = if transact(request).is_ok() {
+        read_status()
+    } else {
+        OwnerView::unknown()
+    };
+    publish_if_current(next, Some(started));
 }
 
 pub enum PinSend {
@@ -615,8 +589,7 @@ pub fn current_notice() -> String {
 }
 
 fn publish_current() {
-    let view = current_view();
-    publish(&view);
+    commit_view(None, None);
 }
 
 static CURSOR_REFRESH_ACTIVE: AtomicBool = AtomicBool::new(false);
@@ -814,14 +787,40 @@ fn schedule_cursor_refresh(after_os_lock: bool) {
 }
 
 fn publish(view: &OwnerView) {
-    let prev_state = {
+    publish_if_current(view.clone(), None);
+}
+
+fn publish_if_current(next: OwnerView, expected: Option<u64>) {
+    commit_view(Some(next), expected);
+}
+
+fn replace_view(slot: &mut OwnerView, next: Option<OwnerView>, expected: Option<u64>) -> bool {
+    if expected.is_some_and(|seq| seq != slot.seq) {
+        return false;
+    }
+    let seq = slot.seq + 1;
+    if let Some(next) = next {
+        *slot = next;
+    } else if slot.seq == 0 {
+        // A UI-only refresh cannot turn initial checking into a failed check.
+        return true;
+    }
+    slot.seq = seq;
+    true
+}
+
+fn commit_view(next: Option<OwnerView>, expected: Option<u64>) {
+    let (prev_state, snapshot) = {
         let mut slot = view_slot()
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
         let prev = slot.state;
-        *slot = view.clone();
-        prev
+        if QUIT.load(Ordering::Acquire) || !replace_view(&mut slot, next, expected) {
+            return;
+        }
+        (prev, slot.clone())
     };
+    let view = &snapshot;
     if prev_state.is_some()
         && prev_state != Some(softlock_core::StateName::Unlocked)
         && view.state == Some(softlock_core::StateName::Unlocked)
@@ -840,45 +839,8 @@ fn publish(view: &OwnerView) {
         let _ = unsafe { PostMessageW(Some(hwnd), WM_REFRESH, WPARAM(0), LPARAM(0)) };
     }
     if let Some(app) = APP.get() {
-        let _ = app.emit(
-            "owner-view",
-            ViewEvent {
-                service_running: view.service_running,
-                locked: view.locked(),
-                state: state_label(view.state),
-                lock_source: view
-                    .lock_source
-                    .map(client::lock_source_name)
-                    .map(str::to_string),
-                status_line: status_line(view.service_running, view.state),
-                service_line: service_line(view.service_running).to_string(),
-                notice: notice_text(),
-                config_errors: config_errors(),
-                config_offer: config_offer(),
-                config_hotkey: config_hotkey(),
-            },
-        );
+        let _ = app.emit("owner-view", crate::view_dto(view));
     }
-}
-
-#[derive(Clone, serde::Serialize)]
-struct ViewEvent {
-    service_running: bool,
-    locked: bool,
-    state: String,
-    lock_source: Option<String>,
-    status_line: String,
-    service_line: String,
-    notice: String,
-    config_errors: String,
-    config_offer: bool,
-    config_hotkey: String,
-}
-
-fn state_label(state: Option<softlock_core::StateName>) -> String {
-    state
-        .map(|state| format!("{state:?}"))
-        .unwrap_or_else(|| "Locked".to_string())
 }
 
 pub fn set_fallback_notice(notice: String) {
@@ -1058,15 +1020,21 @@ pub fn poll_config_once() {
     observe_config(&mut seen.1);
 }
 
-#[cfg(any(test, feature = "simulated-physical", feature = "live-fail-closed"))]
-pub fn refresh_from_service() -> bool {
+fn read_status() -> OwnerView {
     match transact(RequestKind::GetStatus) {
-        Ok(response) => {
-            publish(&client::view_from_status(&response));
-            true
+        Ok(response @ (ResponseKind::Status { .. } | ResponseKind::Busy)) => {
+            view_from_status(&response)
         }
-        Err(_) => false,
+        _ => OwnerView::unknown(),
     }
+}
+
+pub fn refresh_from_service() -> bool {
+    let started = current_view().seq;
+    let next = read_status();
+    let received = next.state.is_some();
+    publish_if_current(next, Some(started));
+    received
 }
 
 fn watch_config_file() {
@@ -1540,6 +1508,19 @@ fn cancel_watch_read() {
     }
 }
 
+// Keep the subscription reader responsive during a blocking metadata request.
+fn request_status() {
+    static PENDING: AtomicBool = AtomicBool::new(false);
+    if !PENDING.swap(true, Ordering::AcqRel) {
+        let started = current_view().seq;
+        thread::spawn(move || {
+            let next = read_status();
+            publish_if_current(next, Some(started));
+            PENDING.store(false, Ordering::Release);
+        });
+    }
+}
+
 fn watch_states() {
     WATCH_THREAD.store(unsafe { GetCurrentThreadId() }, Ordering::Release);
     while !QUIT.load(Ordering::Acquire) {
@@ -1580,12 +1561,23 @@ fn watch_states() {
             if let Ok(ResponseKind::FellBackToOsLock { fallback }) = &decoded {
                 set_fallback_notice(actions::fallback_notice(fallback));
             }
-            let next = client::view_after(&current_view(), &decoded);
-            if decoded.is_ok() {
-                publish(&next);
-            } else {
-                publish(&OwnerView::unknown());
-                break;
+            match decoded {
+                Ok(ResponseKind::StateChanged { .. } | ResponseKind::Status { .. }) => {
+                    let next = client::view_after(&current_view(), &decoded);
+                    publish(&next);
+                    if next.service_version.is_none() {
+                        request_status();
+                    }
+                }
+                Ok(ResponseKind::FellBackToOsLock { .. }) => publish_current(),
+                Ok(ResponseKind::Busy) => {
+                    publish(&OwnerView::busy());
+                    break;
+                }
+                _ => {
+                    publish(&OwnerView::unknown());
+                    break;
+                }
             }
         }
     }
@@ -1648,7 +1640,7 @@ fn window_loop() -> i32 {
             windows::Win32::System::RemoteDesktop::NOTIFY_FOR_THIS_SESSION,
         );
     }
-    publish(&current_view());
+    publish_current();
     let mut message = MSG::default();
     loop {
         let pulled = unsafe { GetMessageW(&mut message, None, 0, 0) };
@@ -1705,6 +1697,8 @@ unsafe extern "system" fn wndproc(
         }
         windows::Win32::UI::WindowsAndMessaging::WM_WTSSESSION_CHANGE => {
             const WTS_SESSION_UNLOCK: usize = 0x8;
+            publish(&OwnerView::unknown());
+            request_status();
             if wparam.0 == WTS_SESSION_UNLOCK {
                 schedule_cursor_refresh(true);
             }
@@ -1749,8 +1743,8 @@ fn show_menu(hwnd: HWND) {
         Err(_) => return,
     };
     let view = current_view();
-    let status = wide(&status_line(view.service_running, view.state));
-    let service = wide(service_line(view.service_running));
+    let status = wide(&view.status_line());
+    let service = wide(view.service_line());
     let lock_now = wide(&ui_text("lockNow"));
     let lock_for_real = wide(&ui_text("lockForReal"));
     let quit = wide(&ui_text("quit"));
@@ -1763,10 +1757,19 @@ fn show_menu(hwnd: HWND) {
         }
         let open_label = wide(&format!("Open {}", softlock_core::PRODUCT_DISPLAY_NAME));
         let _ = AppendMenuW(menu, MF_STRING, CMD_OPEN, PCWSTR(open_label.as_ptr()));
-        let _ = AppendMenuW(menu, MF_STRING, CMD_LOCK, PCWSTR(lock_now.as_ptr()));
+        let lock_flags = if view.locked() {
+            MF_STRING | MF_GRAYED
+        } else {
+            MF_STRING
+        };
+        let _ = AppendMenuW(menu, lock_flags, CMD_LOCK, PCWSTR(lock_now.as_ptr()));
         let _ = AppendMenuW(
             menu,
-            MF_STRING,
+            if view.service_running {
+                MF_STRING
+            } else {
+                MF_STRING | MF_GRAYED
+            },
             CMD_HARD_LOCK,
             PCWSTR(lock_for_real.as_ptr()),
         );
@@ -1821,8 +1824,8 @@ fn tray_data(hwnd: HWND) -> NOTIFYICONDATAW {
     let notice = notice_text();
     let tip = wide(&format!(
         "{} — {}{}",
-        status_line(view.service_running, view.state),
-        service_line(view.service_running),
+        view.status_line(),
+        view.service_line(),
         if notice.is_empty() {
             String::new()
         } else {
@@ -1839,17 +1842,24 @@ const RUN_SUBKEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const STARTUP_APPROVED_RUN_SUBKEY: &str =
     r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
 
-fn registry_run_value(root: windows::Win32::System::Registry::HKEY) -> Option<String> {
+const STARTUP_UNAVAILABLE: &str = "Startup setting unavailable";
+
+fn registry_run_value(
+    root: windows::Win32::System::Registry::HKEY,
+) -> Result<Option<String>, String> {
     use windows::Win32::System::Registry::{
         KEY_READ, REG_VALUE_TYPE, RegCloseKey, RegOpenKeyExW, RegQueryValueExW,
     };
     let subkey = wide(RUN_SUBKEY);
     let name = wide(autostart_value_name());
     let mut hkey = windows::Win32::System::Registry::HKEY::default();
-    if unsafe { RegOpenKeyExW(root, PCWSTR(subkey.as_ptr()), Some(0), KEY_READ, &mut hkey) }
-        .is_err()
-    {
-        return None;
+    let opened =
+        unsafe { RegOpenKeyExW(root, PCWSTR(subkey.as_ptr()), Some(0), KEY_READ, &mut hkey) };
+    if opened == windows::Win32::Foundation::ERROR_FILE_NOT_FOUND {
+        return Ok(None);
+    }
+    if opened.is_err() {
+        return Err(STARTUP_UNAVAILABLE.into());
     }
     let mut kind = REG_VALUE_TYPE(0);
     let mut bytes_len: u32 = 0;
@@ -1867,7 +1877,11 @@ fn registry_run_value(root: windows::Win32::System::Registry::HKEY) -> Option<St
         unsafe {
             let _ = RegCloseKey(hkey);
         }
-        return None;
+        return if probe == windows::Win32::Foundation::ERROR_FILE_NOT_FOUND {
+            Ok(None)
+        } else {
+            Err(STARTUP_UNAVAILABLE.into())
+        };
     }
     let mut buf = vec![0u16; (bytes_len as usize).div_ceil(2)];
     let read = unsafe {
@@ -1883,21 +1897,21 @@ fn registry_run_value(root: windows::Win32::System::Registry::HKEY) -> Option<St
     unsafe {
         let _ = RegCloseKey(hkey);
     }
-    if read.is_err() {
-        return None;
+    if read.is_err() || kind != REG_SZ {
+        return Err(STARTUP_UNAVAILABLE.into());
     }
     let nul = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
-    Some(String::from_utf16_lossy(&buf[..nul]))
+    Ok(Some(String::from_utf16_lossy(&buf[..nul])))
 }
 
-fn startup_approved_disabled() -> bool {
+fn startup_approved_disabled() -> Result<bool, String> {
     use windows::Win32::System::Registry::{
         KEY_READ, REG_BINARY, REG_VALUE_TYPE, RegCloseKey, RegOpenKeyExW, RegQueryValueExW,
     };
     let subkey = wide(STARTUP_APPROVED_RUN_SUBKEY);
     let name = wide(autostart_value_name());
     let mut hkey = windows::Win32::System::Registry::HKEY::default();
-    if unsafe {
+    let opened = unsafe {
         RegOpenKeyExW(
             HKEY_CURRENT_USER,
             PCWSTR(subkey.as_ptr()),
@@ -1905,10 +1919,12 @@ fn startup_approved_disabled() -> bool {
             KEY_READ,
             &mut hkey,
         )
+    };
+    if opened == windows::Win32::Foundation::ERROR_FILE_NOT_FOUND {
+        return Ok(false);
     }
-    .is_err()
-    {
-        return false;
+    if opened.is_err() {
+        return Err(STARTUP_UNAVAILABLE.into());
     }
     let mut kind = REG_VALUE_TYPE(0);
     let mut data = [0u8; 16];
@@ -1926,7 +1942,13 @@ fn startup_approved_disabled() -> bool {
     unsafe {
         let _ = RegCloseKey(hkey);
     }
-    read.is_ok() && kind == REG_BINARY && bytes_len >= 4 && (data[0] & 0x01) == 1
+    if read == windows::Win32::Foundation::ERROR_FILE_NOT_FOUND {
+        return Ok(false);
+    }
+    if read.is_err() || kind != REG_BINARY || bytes_len < 4 {
+        return Err(STARTUP_UNAVAILABLE.into());
+    }
+    Ok((data[0] & 0x01) == 1)
 }
 
 fn write_startup_approved(enabled: bool) {
@@ -1950,7 +1972,7 @@ fn write_startup_approved(enabled: bool) {
 /// If an older HKCU Run value exists without `--tray`, upgrade it in place so
 /// sign-in launch stays in the tray instead of opening the main window.
 fn ensure_autostart_uses_tray() {
-    let Some(existing) = registry_run_value(HKEY_CURRENT_USER) else {
+    let Ok(Some(existing)) = registry_run_value(HKEY_CURRENT_USER) else {
         return;
     };
     if existing.contains("--tray") {
@@ -1959,14 +1981,14 @@ fn ensure_autostart_uses_tray() {
     let _ = set_autostart_enabled(true);
 }
 
-pub fn autostart_enabled() -> bool {
+pub fn autostart_enabled() -> Result<bool, String> {
     use windows::Win32::System::Registry::HKEY_LOCAL_MACHINE;
-    let has_hkcu = registry_run_value(HKEY_CURRENT_USER).is_some();
-    let has_hklm = registry_run_value(HKEY_LOCAL_MACHINE).is_some();
+    let has_hkcu = registry_run_value(HKEY_CURRENT_USER)?.is_some();
+    let has_hklm = registry_run_value(HKEY_LOCAL_MACHINE)?.is_some();
     if !has_hkcu && !has_hklm {
-        return false;
+        return Ok(false);
     }
-    !startup_approved_disabled()
+    Ok(!startup_approved_disabled()?)
 }
 
 pub fn reveal_pin() -> Result<String, String> {
@@ -2005,7 +2027,7 @@ pub fn set_autostart_enabled(enabled: bool) -> Result<bool, String> {
     };
     let key = wide(RUN_SUBKEY);
     let name = wide(autostart_value_name());
-    let has_hklm = registry_run_value(HKEY_LOCAL_MACHINE).is_some();
+    let has_hklm = registry_run_value(HKEY_LOCAL_MACHINE)?.is_some();
     if enabled {
         if !has_hklm {
             let exe = std::env::current_exe().map_err(|e| e.to_string())?;
@@ -2115,6 +2137,44 @@ fn wide(text: &str) -> Vec<u16> {
 
 #[cfg(test)]
 mod owner_file_tests {
+    #[test]
+    fn stale_status_cannot_replace_newer_state_or_disconnect() {
+        let mut slot = OwnerView::unknown();
+        let idle = OwnerView {
+            service_running: true,
+            state: Some(StateName::Unlocked),
+            ..OwnerView::unknown()
+        };
+        let active = OwnerView {
+            state: Some(StateName::Locked),
+            ..idle.clone()
+        };
+        for _ in 0..20 {
+            let start = slot.seq;
+            assert!(super::replace_view(&mut slot, Some(active.clone()), None));
+            assert!(!super::replace_view(
+                &mut slot,
+                Some(idle.clone()),
+                Some(start)
+            ));
+            assert_eq!(slot.state, Some(StateName::Locked));
+            let earlier = slot.seq;
+            assert!(super::replace_view(
+                &mut slot,
+                Some(OwnerView::unknown()),
+                None
+            ));
+            assert!(!super::replace_view(
+                &mut slot,
+                Some(idle.clone()),
+                Some(earlier)
+            ));
+            assert!(slot.locked());
+            assert_eq!(slot.state, None);
+            assert_eq!(slot.transport(), "unavailable");
+        }
+    }
+
     use super::{
         CONFIG_ERRORS, CONFIG_OFFER, WINDOW, config_errors, config_offer, config_watch_ready,
         poll_config_once, publish, read_user_file, register_hotkey, replace_registered_hotkey,
@@ -2221,6 +2281,7 @@ mod owner_file_tests {
         CONFIG_OFFER.store(false, Ordering::Release);
         assert!(!config_watch_ready(&OwnerView::unknown()));
         let live = OwnerView {
+            seq: 1,
             service_running: true,
             state: Some(StateName::Unlocked),
             lock_source: None,

@@ -16,7 +16,7 @@ pub use owner::{
 use tauri::Manager;
 use zeroize::Zeroize;
 
-use actions::{pin_field_error, service_line, status_line};
+use actions::pin_field_error;
 use client::OwnerView;
 use softlock_core::Secret;
 
@@ -30,7 +30,9 @@ struct PlatformStatus {
 struct OwnerViewDto {
     service_running: bool,
     locked: bool,
-    state: String,
+    seq: u64,
+    transport: &'static str,
+    state: Option<String>,
     lock_source: Option<String>,
     status_line: String,
     service_line: String,
@@ -127,16 +129,15 @@ fn view_dto(view: &OwnerView) -> OwnerViewDto {
     OwnerViewDto {
         service_running: view.service_running,
         locked: view.locked(),
-        state: view
-            .state
-            .map(|state| format!("{state:?}"))
-            .unwrap_or_else(|| "Locked".to_string()),
+        seq: view.seq,
+        transport: view.transport(),
+        state: view.state.map(|state| format!("{state:?}")),
         lock_source: view
             .lock_source
             .map(client::lock_source_name)
             .map(str::to_string),
-        status_line: status_line(view.service_running, view.state),
-        service_line: service_line(view.service_running).to_string(),
+        status_line: view.status_line(),
+        service_line: view.service_line().to_string(),
         service_version: view.service_version.clone(),
         last_self_check_utc_ms: view.last_self_check_utc_ms,
         notice: shown_notice(),
@@ -208,6 +209,13 @@ fn platform_status() -> PlatformStatus {
 
 #[tauri::command]
 fn owner_view() -> OwnerViewDto {
+    view_dto(&shown_view())
+}
+
+#[tauri::command]
+async fn refresh_owner_view() -> OwnerViewDto {
+    #[cfg(windows)]
+    let _ = tauri::async_runtime::spawn_blocking(owner::refresh_from_service).await;
     view_dto(&shown_view())
 }
 
@@ -390,19 +398,15 @@ async fn set_update_auto_check(auto_check: bool) -> updater::UpdateStateDto {
 }
 
 #[tauri::command]
-async fn get_settings() -> softlock_core::UserConfig {
-    tauri::async_runtime::spawn_blocking(|| {
-        #[cfg(windows)]
-        {
-            owner::get_settings()
-        }
-        #[cfg(not(windows))]
-        {
-            softlock_core::UserConfig::default()
-        }
-    })
-    .await
-    .unwrap_or_default()
+async fn get_settings() -> Result<softlock_core::UserConfig, String> {
+    #[cfg(windows)]
+    {
+        tauri::async_runtime::spawn_blocking(owner::get_settings)
+            .await
+            .map_err(|_| "Settings unavailable".to_string())?
+    }
+    #[cfg(not(windows))]
+    Err("Settings unavailable".into())
 }
 
 #[tauri::command]
@@ -418,7 +422,7 @@ async fn save_settings(settings: softlock_core::UserConfig) -> SettingsSaveOutco
                 },
                 Err(errors) => SettingsSaveOutcome {
                     applied: false,
-                    settings: owner::get_settings(),
+                    settings,
                     errors,
                 },
             }
@@ -504,16 +508,16 @@ fn export_diagnostics() -> Result<String, String> {
 }
 
 #[tauri::command]
-async fn get_autostart() -> bool {
+async fn get_autostart() -> Result<bool, String> {
     #[cfg(windows)]
     {
         tauri::async_runtime::spawn_blocking(owner::autostart_enabled)
             .await
-            .unwrap_or(false)
+            .map_err(|_| "Startup setting unavailable".to_string())?
     }
     #[cfg(not(windows))]
     {
-        false
+        Err("Startup setting unavailable".into())
     }
 }
 
@@ -602,6 +606,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             platform_status,
             owner_view,
+            refresh_owner_view,
             lock_from_app,
             lock_for_real,
             set_pin,
@@ -651,6 +656,50 @@ mod tests {
         } else {
             assert!(status.supported);
             assert!(status.message.is_none());
+        }
+    }
+}
+
+#[cfg(test)]
+mod projection_tests {
+    use super::*;
+    use softlock_core::StateName::*;
+
+    #[test]
+    fn projection_separates_restriction_from_evidence() {
+        let boot = view_dto(&OwnerView::unknown());
+        assert_eq!(boot.transport, "connecting");
+        assert_eq!(boot.state, None);
+        assert!(boot.locked);
+        let busy = view_dto(&OwnerView::busy());
+        assert_eq!(busy.transport, "busy");
+        assert_eq!(busy.status_line, "Protection unknown");
+        assert!(busy.locked);
+        let name = softlock_core::PRODUCT_DISPLAY_NAME;
+        let off = format!("{name} is off");
+        let starting = format!("Turning on {name}…");
+        for (phase, expected) in [
+            (Unlocked, off.as_str()),
+            (Arming, starting.as_str()),
+            (Locked, "Service reports locked · coverage unverified"),
+            (Unlocking, "Unlocking…"),
+            (FailingClosed, "Switching to Windows lock…"),
+            (OsLocked, "Windows is locked"),
+            (Recovering, "Restoring settings…"),
+        ] {
+            let view = OwnerView {
+                service_running: true,
+                state: Some(phase),
+                seq: 9,
+                ..OwnerView::unknown()
+            };
+            let dto = view_dto(&view);
+            assert_eq!(dto.transport, "connected");
+            assert_eq!(dto.status_line, expected);
+            assert_eq!(dto.seq, 9);
+            assert_eq!(dto.locked, phase != Unlocked);
+            assert_eq!(dto.state, Some(format!("{phase:?}")));
+            assert_eq!(dto.service_version, None);
         }
     }
 }
