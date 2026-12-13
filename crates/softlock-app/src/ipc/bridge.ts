@@ -1089,6 +1089,16 @@ class TauriBridge implements IpcBridge {
   private latestPinOpId = 0;
   private latestSaveOpId = 0;
   private updatePrefGen = 0;
+  private writeQueue: Promise<unknown> = Promise.resolve();
+
+  private enqueueWrite<T>(task: () => Promise<T>): Promise<T> {
+    const run = this.writeQueue.then(task, task);
+    this.writeQueue = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
 
   // A response from a previous idle interval cannot authorize work in this one.
   private guard() {
@@ -1228,76 +1238,81 @@ class TauriBridge implements IpcBridge {
   async saveSettings(settings: UserSettings): Promise<OwnerView> {
     const opId = ++this.nextOpId;
     this.latestSaveOpId = opId;
-    if (!this.view.editing) {
-      this.view = {
-        ...this.view,
-        settingsSaved: false,
-        lastSaveOp: { opId, kind: "unavailable", message: ui.lockedBanner },
-      };
-      this.emit();
-      return this.view;
-    }
-    const valid = this.guard();
-    const startUpdatePrefGen = this.updatePrefGen;
-    try {
-      const { invoke } = await import("@tauri-apps/api/core");
-      const outcome = await invoke<SettingsSaveDto>("save_settings", { settings });
-      if (!valid() || !this.view.editing || this.latestSaveOpId !== opId) {
-        return {
+    return this.enqueueWrite(async () => {
+      if (!this.view.editing) {
+        this.view = {
           ...this.view,
           settingsSaved: false,
-          lastSaveOp: {
-            opId,
-            kind: "stale",
-            message: "Save result superseded or session changed.",
-          },
+          lastSaveOp: { opId, kind: "unavailable", message: ui.lockedBanner },
         };
+        this.emit();
+        return this.view;
       }
-      const errText = outcome.errors.join("\n");
-      if (outcome.applied) {
-        const appliedSettings = cloneSettings(outcome.settings);
-        if (this.updatePrefGen !== startUpdatePrefGen) {
-          appliedSettings.updates = { ...this.view.settings.updates };
+      const valid = this.guard();
+      const startUpdatePrefGen = this.updatePrefGen;
+      // Merge the latest confirmed update preferences right before sending on the serialized boundary.
+      const payload = cloneSettings(settings);
+      payload.updates = { ...this.view.settings.updates };
+      try {
+        const { invoke } = await import("@tauri-apps/api/core");
+        const outcome = await invoke<SettingsSaveDto>("save_settings", { settings: payload });
+        if (!valid() || !this.view.editing || this.latestSaveOpId !== opId) {
+          return {
+            ...this.view,
+            settingsSaved: false,
+            lastSaveOp: {
+              opId,
+              kind: "stale",
+              message: "Save result superseded or session changed.",
+            },
+          };
+        }
+        const errText = outcome.errors.join("\n");
+        if (outcome.applied) {
+          const appliedSettings = cloneSettings(outcome.settings);
+          if (this.updatePrefGen !== startUpdatePrefGen) {
+            appliedSettings.updates = { ...this.view.settings.updates };
+          }
+          this.view = {
+            ...this.view,
+            settings: appliedSettings,
+            configHotkey: appliedSettings.lock.hotkey,
+            configErrors: errText,
+            configResult: "Applied",
+            settingsSaved: true,
+            lastSaveOp: { opId, kind: "succeeded", message: null },
+          };
+        } else {
+          // D-41: Rejected save must never replace effective settings or hotkey.
+          this.view = {
+            ...this.view,
+            configErrors: errText,
+            configResult: "",
+            settingsSaved: false,
+            lastSaveOp: { opId, kind: "rejected", message: errText || ui.configErrors },
+          };
+        }
+      } catch {
+        if (!valid() || this.latestSaveOpId !== opId) {
+          return {
+            ...this.view,
+            settingsSaved: false,
+            lastSaveOp: {
+              opId,
+              kind: "stale",
+              message: "Save result superseded or session changed.",
+            },
+          };
         }
         this.view = {
-          ...this.view,
-          settings: appliedSettings,
-          configHotkey: appliedSettings.lock.hotkey,
-          configErrors: errText,
-          configResult: "Applied",
-          settingsSaved: true,
-          lastSaveOp: { opId, kind: "succeeded", message: null },
-        };
-      } else {
-        // D-41: Rejected save must never replace effective settings or hotkey.
-        this.view = {
-          ...this.view,
-          configErrors: errText,
-          configResult: "",
+          ...failClosed(this.view),
           settingsSaved: false,
-          lastSaveOp: { opId, kind: "rejected", message: errText || ui.configErrors },
+          lastSaveOp: { opId, kind: "failed", message: ui.serviceUnavailable },
         };
       }
-    } catch {
-      if (!valid() || this.latestSaveOpId !== opId) {
-        return {
-          ...this.view,
-          settingsSaved: false,
-          lastSaveOp: {
-            opId,
-            kind: "stale",
-            message: "Save result superseded or session changed.",
-          },
-        };
-      }
-      this.view = {
-        ...failClosed(this.view),
-        settingsSaved: false,
-        lastSaveOp: { opId, kind: "failed", message: ui.serviceUnavailable },
-      };
-    }
-    this.emit();
-    return this.view;
+      this.emit();
+      return this.view;
+    });
   }
 
   async openPreview(look: UserSettings["lock"]): Promise<OwnerView> {
@@ -1350,84 +1365,88 @@ class TauriBridge implements IpcBridge {
   async confirmSensitiveChange(approved = true): Promise<OwnerView> {
     const opId = ++this.nextOpId;
     this.latestSaveOpId = opId;
-    const pending = this.view.pendingConfirmation;
-    if (!pending || !approved) {
-      return this.cancelSensitiveConfirmation();
-    }
-    if (!this.view.editing) {
-      return {
-        ...this.view,
-        settingsSaved: false,
-        lastSaveOp: { opId, kind: "unavailable", message: ui.lockedBanner },
-      };
-    }
-    const valid = this.guard();
-    const startUpdatePrefGen = this.updatePrefGen;
-    try {
-      const { invoke } = await import("@tauri-apps/api/core");
-      const outcome = await invoke<SettingsSaveDto>("save_settings", {
-        settings: pending.settings,
-      });
-      if (!valid() || !this.view.editing || this.latestSaveOpId !== opId) {
+    return this.enqueueWrite(async () => {
+      const pending = this.view.pendingConfirmation;
+      if (!pending || !approved) {
+        return this.cancelSensitiveConfirmation();
+      }
+      if (!this.view.editing) {
         return {
           ...this.view,
           settingsSaved: false,
-          lastSaveOp: {
-            opId,
-            kind: "stale",
-            message: "Confirmation result superseded or session changed.",
-          },
+          lastSaveOp: { opId, kind: "unavailable", message: ui.lockedBanner },
         };
       }
-      const errText = outcome.errors.join("\n");
-      if (outcome.applied) {
-        const appliedSettings = cloneSettings(outcome.settings);
-        if (this.updatePrefGen !== startUpdatePrefGen) {
-          appliedSettings.updates = { ...this.view.settings.updates };
+      const valid = this.guard();
+      const startUpdatePrefGen = this.updatePrefGen;
+      const payload = cloneSettings(pending.settings);
+      payload.updates = { ...this.view.settings.updates };
+      try {
+        const { invoke } = await import("@tauri-apps/api/core");
+        const outcome = await invoke<SettingsSaveDto>("save_settings", {
+          settings: payload,
+        });
+        if (!valid() || !this.view.editing || this.latestSaveOpId !== opId) {
+          return {
+            ...this.view,
+            settingsSaved: false,
+            lastSaveOp: {
+              opId,
+              kind: "stale",
+              message: "Confirmation result superseded or session changed.",
+            },
+          };
+        }
+        const errText = outcome.errors.join("\n");
+        if (outcome.applied) {
+          const appliedSettings = cloneSettings(outcome.settings);
+          if (this.updatePrefGen !== startUpdatePrefGen) {
+            appliedSettings.updates = { ...this.view.settings.updates };
+          }
+          this.view = {
+            ...this.view,
+            settings: appliedSettings,
+            configHotkey: appliedSettings.lock.hotkey,
+            pendingConfirmation: null,
+            confirmError: null,
+            configErrors: "",
+            settingsSaved: true,
+            lastSaveOp: { opId, kind: "succeeded", message: null },
+          };
+        } else {
+          this.view = {
+            ...this.view,
+            pendingConfirmation: null,
+            confirmError: errText || ui.confirmSensitiveFailed,
+            configErrors: errText,
+            settingsSaved: false,
+            lastSaveOp: { opId, kind: "rejected", message: errText || ui.confirmSensitiveFailed },
+          };
+        }
+        this.emit();
+      } catch {
+        if (!valid() || this.latestSaveOpId !== opId) {
+          return {
+            ...this.view,
+            settingsSaved: false,
+            lastSaveOp: {
+              opId,
+              kind: "stale",
+              message: "Confirmation result superseded or session changed.",
+            },
+          };
         }
         this.view = {
           ...this.view,
-          settings: appliedSettings,
-          configHotkey: appliedSettings.lock.hotkey,
           pendingConfirmation: null,
-          confirmError: null,
-          configErrors: "",
-          settingsSaved: true,
-          lastSaveOp: { opId, kind: "succeeded", message: null },
-        };
-      } else {
-        this.view = {
-          ...this.view,
-          pendingConfirmation: null,
-          confirmError: errText || ui.confirmSensitiveFailed,
-          configErrors: errText,
+          confirmError: ui.confirmSensitiveFailed,
           settingsSaved: false,
-          lastSaveOp: { opId, kind: "rejected", message: errText || ui.confirmSensitiveFailed },
+          lastSaveOp: { opId, kind: "failed", message: ui.confirmSensitiveFailed },
         };
+        this.emit();
       }
-      this.emit();
-    } catch {
-      if (!valid() || this.latestSaveOpId !== opId) {
-        return {
-          ...this.view,
-          settingsSaved: false,
-          lastSaveOp: {
-            opId,
-            kind: "stale",
-            message: "Confirmation result superseded or session changed.",
-          },
-        };
-      }
-      this.view = {
-        ...this.view,
-        pendingConfirmation: null,
-        confirmError: ui.confirmSensitiveFailed,
-        settingsSaved: false,
-        lastSaveOp: { opId, kind: "failed", message: ui.confirmSensitiveFailed },
-      };
-      this.emit();
-    }
-    return this.view;
+      return this.view;
+    });
   }
 
   cancelSensitiveConfirmation(): OwnerView {
@@ -1578,35 +1597,39 @@ class TauriBridge implements IpcBridge {
   }
 
   async setUpdateChannel(channel: UpdateChannelName): Promise<OwnerView> {
-    const valid = this.guard();
-    const updates = ++this.updates;
-    try {
-      const { invoke } = await import("@tauri-apps/api/core");
-      const dto = await invoke<UpdateDto>("set_update_channel", { channel });
-      if (!valid() || updates !== this.updates) return this.view;
-      this.applyUpdate(dto);
-    } catch {
-      if (!valid()) return this.view;
-      this.view = failClosed(this.view);
-      this.emit();
-    }
-    return this.view;
+    return this.enqueueWrite(async () => {
+      const valid = this.guard();
+      const updates = ++this.updates;
+      try {
+        const { invoke } = await import("@tauri-apps/api/core");
+        const dto = await invoke<UpdateDto>("set_update_channel", { channel });
+        if (!valid() || updates !== this.updates) return this.view;
+        this.applyUpdate(dto);
+      } catch {
+        if (!valid()) return this.view;
+        this.view = failClosed(this.view);
+        this.emit();
+      }
+      return this.view;
+    });
   }
 
   async setUpdateAutoCheck(autoCheck: boolean): Promise<OwnerView> {
-    const valid = this.guard();
-    const updates = ++this.updates;
-    try {
-      const { invoke } = await import("@tauri-apps/api/core");
-      const dto = await invoke<UpdateDto>("set_update_auto_check", { autoCheck });
-      if (!valid() || updates !== this.updates) return this.view;
-      this.applyUpdate(dto);
-    } catch {
-      if (!valid()) return this.view;
-      this.view = failClosed(this.view);
-      this.emit();
-    }
-    return this.view;
+    return this.enqueueWrite(async () => {
+      const valid = this.guard();
+      const updates = ++this.updates;
+      try {
+        const { invoke } = await import("@tauri-apps/api/core");
+        const dto = await invoke<UpdateDto>("set_update_auto_check", { autoCheck });
+        if (!valid() || updates !== this.updates) return this.view;
+        this.applyUpdate(dto);
+      } catch {
+        if (!valid()) return this.view;
+        this.view = failClosed(this.view);
+        this.emit();
+      }
+      return this.view;
+    });
   }
 
   private applyUpdate(dto: UpdateDto) {

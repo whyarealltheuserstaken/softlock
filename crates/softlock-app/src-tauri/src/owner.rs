@@ -354,47 +354,92 @@ pub fn get_settings() -> Result<softlock_core::UserConfig, String> {
     Err("Settings unavailable".into())
 }
 
+static CONFIG_WRITE_LOCK: Mutex<()> = Mutex::new(());
+
 pub fn save_settings(
     next: softlock_core::UserConfig,
 ) -> Result<softlock_core::UserConfig, Vec<String>> {
     if current_view().locked() {
         return Err(vec!["Settings cannot be changed while locked".to_string()]);
     }
-    let toml = next.to_toml_document()?;
+    let (verified, previous_hotkey, previous_toml, committed_toml) =
+        save_settings_with(next, transact, confirm_sensitive_change)?;
+    if !keep_hotkey_registered(&previous_hotkey, &committed_toml, Some(previous_toml)) {
+        return Err(vec![
+            "Could not register that hotkey; kept the previous hotkey".to_string(),
+        ]);
+    }
+    *CONFIG_ERRORS
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner()) = String::new();
+    refresh_hotkey();
+    publish_current();
+    Ok(verified)
+}
+
+fn save_settings_with<F, C>(
+    mut next: softlock_core::UserConfig,
+    mut tx: F,
+    mut confirm: C,
+) -> Result<(softlock_core::UserConfig, actions::Hotkey, String, String), Vec<String>>
+where
+    F: FnMut(RequestKind) -> Result<ResponseKind, String>,
+    C: FnMut() -> bool,
+{
+    let _write_guard = CONFIG_WRITE_LOCK
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
     let Ok(ResponseKind::Config {
         toml: previous_toml,
         revision,
-    }) = transact(RequestKind::GetConfig)
+    }) = tx(RequestKind::GetConfig)
     else {
         return Err(vec!["Service not running".to_string()]);
     };
+    let Ok(previous_parsed) = softlock_core::Config::parse(&previous_toml) else {
+        return Err(vec!["Could not read current settings".to_string()]);
+    };
+    // D-13: Ordinary full-settings saves must retain authoritative update preferences
+    // from the same fresh document whose revision is being written.
+    next.updates = previous_parsed.parsed().updates.clone();
+    let toml = next.to_toml_document()?;
     let previous_hotkey =
         actions::hotkey_from_document(&previous_toml).unwrap_or_else(actions::default_hotkey);
-    let put = match transact(RequestKind::PutConfig {
+    let put = match tx(RequestKind::PutConfig {
         toml: toml.clone(),
         base_revision: revision,
     }) {
-        Ok(ResponseKind::NeedsConfirmation { .. }) if confirm_sensitive_change() => {
-            transact(RequestKind::PutConfig {
-                toml: toml.clone(),
-                base_revision: revision,
-            })
-        }
+        Ok(ResponseKind::NeedsConfirmation { .. }) if confirm() => tx(RequestKind::PutConfig {
+            toml: toml.clone(),
+            base_revision: revision,
+        }),
         other => other,
     };
     match put {
         Ok(ResponseKind::Applied) => {
-            if !keep_hotkey_registered(&previous_hotkey, &toml, Some(previous_toml)) {
+            // Verify effective authority state via fresh readback before reporting synchronized success.
+            let Ok(ResponseKind::Config {
+                toml: effective_toml,
+                ..
+            }) = tx(RequestKind::GetConfig)
+            else {
                 return Err(vec![
-                    "Could not register that hotkey; kept the previous hotkey".to_string(),
+                    "Settings saved, but could not verify effective settings; reload to confirm"
+                        .to_string(),
                 ]);
-            }
-            *CONFIG_ERRORS
-                .lock()
-                .unwrap_or_else(|poison| poison.into_inner()) = String::new();
-            refresh_hotkey();
-            publish_current();
-            Ok(next)
+            };
+            let Ok(effective) = softlock_core::Config::parse(&effective_toml) else {
+                return Err(vec![
+                    "Settings saved, but could not verify effective settings; reload to confirm"
+                        .to_string(),
+                ]);
+            };
+            Ok((
+                effective.parsed().clone(),
+                previous_hotkey,
+                previous_toml,
+                effective_toml,
+            ))
         }
         Ok(ResponseKind::Invalid { errors }) => Err(errors),
         Ok(ResponseKind::NeedsConfirmation { fields }) => Err(vec![format!(
@@ -473,19 +518,45 @@ pub fn set_update_settings(
     if current_view().locked() {
         return update_state();
     }
-    if let Ok(ResponseKind::Config { toml, revision }) = transact(RequestKind::GetConfig) {
-        let updated = crate::updater::rewrite_updates_toml(&toml, channel, auto_check);
-        if matches!(
-            transact(RequestKind::PutConfig {
-                toml: updated,
-                base_revision: revision,
-            }),
-            Ok(ResponseKind::Applied)
-        ) {
-            return update_state();
-        }
-    }
+    let _ = set_update_settings_with(channel, auto_check, transact);
     update_state()
+}
+
+fn set_update_settings_with<F>(
+    channel: Option<softlock_core::UpdateChannel>,
+    auto_check: Option<bool>,
+    mut tx: F,
+) -> Result<softlock_core::UserConfig, String>
+where
+    F: FnMut(RequestKind) -> Result<ResponseKind, String>,
+{
+    let _write_guard = CONFIG_WRITE_LOCK
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
+    let Ok(ResponseKind::Config { toml, revision }) = tx(RequestKind::GetConfig) else {
+        return Err("Service not running".to_string());
+    };
+    let updated = crate::updater::rewrite_updates_toml(&toml, channel, auto_check);
+    match tx(RequestKind::PutConfig {
+        toml: updated,
+        base_revision: revision,
+    }) {
+        Ok(ResponseKind::Applied) => {
+            let Ok(ResponseKind::Config {
+                toml: effective_toml,
+                ..
+            }) = tx(RequestKind::GetConfig)
+            else {
+                return Err("Could not verify updated preferences".to_string());
+            };
+            softlock_core::Config::parse(&effective_toml)
+                .map(|c| c.parsed().clone())
+                .map_err(|_| "Could not parse verified preferences".to_string())
+        }
+        Ok(ResponseKind::Conflict) => Err("Conflict".to_string()),
+        Ok(ResponseKind::Locked) => Err("Locked".to_string()),
+        _ => Err("Could not save update preferences".to_string()),
+    }
 }
 
 fn enqueue_lock(source: LockSource) {
@@ -2627,5 +2698,173 @@ mod owner_file_tests {
             "cross-thread hotkey replacement failed with err={}",
             super::HOTKEY_ERROR.load(Ordering::Acquire)
         );
+    }
+
+    #[test]
+    fn d13_raw_stale_client_control_demonstrates_unsafe_overwrite() {
+        // Control: an uncoordinated stale full document paired with a newer revision overwrites auto_check.
+        let mut initial = softlock_core::UserConfig::default();
+        initial.updates.auto_check = true;
+        let stale_full = initial.to_toml_document().expect("stale doc");
+
+        let pref_updated = crate::updater::rewrite_updates_toml(
+            &stale_full,
+            Some(softlock_core::UpdateChannel::Dev),
+            Some(false),
+        );
+        let after_pref = softlock_core::Config::parse(&pref_updated).expect("pref parsed");
+        assert!(!after_pref.parsed().updates.auto_check);
+        assert_eq!(after_pref.parsed().updates.channel, softlock_core::UpdateChannel::Dev);
+
+        // If a raw writer submits stale_full against the new revision without preserving authoritative updates:
+        let overwritten = softlock_core::Config::parse(&stale_full).expect("overwritten");
+        assert!(overwritten.parsed().updates.auto_check);
+        assert_eq!(overwritten.parsed().updates.channel, softlock_core::UpdateChannel::Stable);
+    }
+
+    #[test]
+    fn d13_save_settings_preserves_authoritative_update_prefs_and_verifies_readback() {
+        use super::{RequestKind, ResponseKind};
+        use std::sync::{Arc, Mutex as StdMutex};
+
+        struct FakeAuthority {
+            toml: String,
+            revision: u64,
+        }
+        let default_toml = softlock_core::UserConfig::default()
+            .to_toml_document()
+            .expect("default toml");
+        let auth = Arc::new(StdMutex::new(FakeAuthority {
+            toml: default_toml,
+            revision: 1,
+        }));
+        let tx = {
+            let auth = Arc::clone(&auth);
+            move |req: RequestKind| -> Result<ResponseKind, String> {
+                let mut a = auth.lock().unwrap();
+                match req {
+                    RequestKind::GetConfig => Ok(ResponseKind::Config {
+                        toml: a.toml.clone(),
+                        revision: a.revision,
+                    }),
+                    RequestKind::PutConfig { toml, base_revision } => {
+                        if base_revision != a.revision {
+                            return Ok(ResponseKind::Conflict);
+                        }
+                        a.toml = toml;
+                        a.revision += 1;
+                        Ok(ResponseKind::Applied)
+                    }
+                    _ => Err("unexpected".into()),
+                }
+            }
+        };
+
+        // Order A: preference writer commits Dev + auto_check=false first.
+        let after_pref = super::set_update_settings_with(
+            Some(softlock_core::UpdateChannel::Dev),
+            Some(false),
+            tx.clone(),
+        )
+        .expect("pref commit");
+        assert!(!after_pref.updates.auto_check);
+        assert_eq!(after_pref.updates.channel, softlock_core::UpdateChannel::Dev);
+
+        // Now a stale full-settings caller submits Stable + auto_check=true + show_clock=false.
+        let mut stale_full = softlock_core::UserConfig::default();
+        stale_full.updates.channel = softlock_core::UpdateChannel::Stable;
+        stale_full.updates.auto_check = true;
+        stale_full.lock.show_clock = false;
+
+        let (verified, _, _, _) =
+            super::save_settings_with(stale_full, tx.clone(), || false).expect("save verified");
+        assert!(!verified.lock.show_clock, "unrelated clock edit must persist");
+        assert!(!verified.updates.auto_check, "authoritative auto_check=false must survive");
+        assert_eq!(
+            verified.updates.channel,
+            softlock_core::UpdateChannel::Dev,
+            "authoritative channel=Dev must survive"
+        );
+
+        // Verify fresh authority readback agrees completely.
+        let final_doc = auth.lock().unwrap().toml.clone();
+        let final_cfg = softlock_core::Config::parse(&final_doc).expect("final parse");
+        assert!(!final_cfg.parsed().lock.show_clock);
+        assert!(!final_cfg.parsed().updates.auto_check);
+        assert_eq!(final_cfg.parsed().updates.channel, softlock_core::UpdateChannel::Dev);
+    }
+
+    #[test]
+    fn d13_conflict_read_failure_and_readback_failure_never_silently_overwrite_or_succeed() {
+        use super::{RequestKind, ResponseKind};
+        let default_toml = softlock_core::UserConfig::default()
+            .to_toml_document()
+            .expect("default toml");
+
+        // 1. Read failure: GetConfig fails -> PutConfig must never be called.
+        let mut put_called = false;
+        let err = super::save_settings_with(
+            softlock_core::UserConfig::default(),
+            |req| match req {
+                RequestKind::GetConfig => Err("pipe closed".into()),
+                RequestKind::PutConfig { .. } => {
+                    put_called = true;
+                    Ok(ResponseKind::Applied)
+                }
+                _ => Err("unexpected".into()),
+            },
+            || false,
+        )
+        .err()
+        .expect("read failure must error");
+        assert!(!put_called, "must not write defaults on read failure");
+        assert!(err[0].contains("Service not running"));
+
+        // 2. Same-revision conflict: PutConfig returns Conflict -> must NOT silently retry.
+        let mut put_count = 0usize;
+        let err = super::save_settings_with(
+            softlock_core::UserConfig::default(),
+            |req| match req {
+                RequestKind::GetConfig => Ok(ResponseKind::Config {
+                    toml: default_toml.clone(),
+                    revision: 5,
+                }),
+                RequestKind::PutConfig { .. } => {
+                    put_count += 1;
+                    Ok(ResponseKind::Conflict)
+                }
+                _ => Err("unexpected".into()),
+            },
+            || false,
+        )
+        .err()
+        .expect("conflict must error");
+        assert_eq!(put_count, 1, "must not silently retry over external edit");
+        assert!(err[0].contains("Settings changed elsewhere"));
+
+        // 3. Post-write readback failure: PutConfig applies, second GetConfig fails -> uncertainty error.
+        let mut get_count = 0usize;
+        let err = super::save_settings_with(
+            softlock_core::UserConfig::default(),
+            |req| match req {
+                RequestKind::GetConfig => {
+                    get_count += 1;
+                    if get_count == 1 {
+                        Ok(ResponseKind::Config {
+                            toml: default_toml.clone(),
+                            revision: 5,
+                        })
+                    } else {
+                        Err("readback timeout".into())
+                    }
+                }
+                RequestKind::PutConfig { .. } => Ok(ResponseKind::Applied),
+                _ => Err("unexpected".into()),
+            },
+            || false,
+        )
+        .err()
+        .expect("failed readback must surface uncertainty");
+        assert!(err[0].contains("could not verify effective settings"));
     }
 }

@@ -361,16 +361,16 @@ test.describe("SL-01B (D-8) and SL-02 (D-13) mocked Tauri adapter outcomes", () 
     await expect(clock).toBeChecked();
     await expect(page.getByTestId("settings-saved")).toBeHidden();
 
-    // 2. Overlapping update preference off during earlier save -> preference stays false and next save sends false.
+    // 2. Overlapping update preference off during earlier save -> queued cleanly behind save, no deadlock, preference stays false and next save sends false.
     await page.reload();
     await expect(page.getByTestId("status-line")).toContainText("is off");
     await clock.uncheck();
     await save.click();
     await page.waitForFunction(() => (window as unknown as { __REPLIES__: unknown[] }).__REPLIES__.length === 1);
     await page.getByTestId("update-auto-check").uncheck();
-    await expect(page.locator("main")).toHaveAttribute("data-update-auto-check", "off");
+    // Resolve the first save -> queued set_update_auto_check runs immediately after without deadlock.
     await page.evaluate(() => (window as unknown as { __REPLIES__: Array<() => void> }).__REPLIES__[0]());
-    await page.waitForTimeout(100);
+    await expect(page.locator("main")).toHaveAttribute("data-update-auto-check", "off");
     await expect(page.getByTestId("update-auto-check")).not.toBeChecked();
     await clock.check();
     await save.click();
@@ -380,22 +380,22 @@ test.describe("SL-01B (D-8) and SL-02 (D-13) mocked Tauri adapter outcomes", () 
     );
     expect(sentAutoCheck).toBe(false);
 
-    // 3. Two overlapping saves: newer completes first, user edits clock=true, older stale reply arrives -> clock stays true.
+    // 3. Two overlapping saves are serialized in FIFO order without deadlock; newer edit while queued is preserved.
     await page.reload();
     await expect(page.getByTestId("status-line")).toContainText("is off");
     await clock.uncheck();
     await save.click();
     await page.waitForFunction(() => (window as unknown as { __REPLIES__: unknown[] }).__REPLIES__.length === 1);
     await save.click();
+    // Second save waits until first save completes (serialized queue).
+    await page.evaluate(() => (window as unknown as { __REPLIES__: Array<() => void> }).__REPLIES__[0]());
     await page.waitForFunction(() => (window as unknown as { __REPLIES__: unknown[] }).__REPLIES__.length === 2);
-    await page.evaluate(() => (window as unknown as { __REPLIES__: Array<() => void> }).__REPLIES__[1]());
-    await expect(page.getByTestId("settings-saved")).toBeVisible();
     await clock.check();
     await expect(clock).toBeChecked();
-    await expect(page.getByTestId("settings-saved")).toBeHidden();
-    await page.evaluate(() => (window as unknown as { __REPLIES__: Array<() => void> }).__REPLIES__[0]());
+    await page.evaluate(() => (window as unknown as { __REPLIES__: Array<() => void> }).__REPLIES__[1]());
     await page.waitForTimeout(100);
     await expect(clock).toBeChecked();
+    await expect(page.getByTestId("settings-saved")).toBeHidden();
   });
 
   test("D-41: rejected save echoing submitted values never mutates effective settings", async ({
