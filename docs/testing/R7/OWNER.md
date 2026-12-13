@@ -1,0 +1,6 @@
+# Visual inspection only · R7
+Use the local SoftLock-R7-Visual folder. Review.html works in Edge without native IPC. It shows the compiled UI with an offline warning. Ignore status and version values. No protection is provided.
+
+Optional native trial only in an empty disposable Windows x64 environment with WebView2 and no SoftLock service. Verify [manifest](manifest.json) hash before use. Open Open SoftLock.wsb on this machine. Confirm Windows Sandbox opens and only the read-only Payload folder maps to C:\Review. Networking and clipboard must be disabled. Run softlock-app.exe only from C:\Review inside the guest. Never run directly on the host. Stop on elevation, missing dependencies, security warnings, blank screen or any unexpected service. Do not bypass safeguards. Native launch has not been verified.
+
+Inspect navigation labels, narrow Menu, Tab and Escape, focus after resize, spacing, contrast, About readability and settings findability. Note route, width, scale and problem without personal information. No PIN, Hello, lock, hotkey, wizard, updates, startup, apply, export, installation or recovery actions. Missing service and disabled editing expected. Green status and 0.1.0 may be wrong. Close the entire Sandbox and discard its contents. Closing the app window alone may leave the tray running. For offline HTML close the tab.

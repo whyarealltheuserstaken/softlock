@@ -12,3 +12,6 @@ D7 · 13 Dec 2026 · Codex independent reviewer. Both R6 submissions need correc
 
 ## R6-C1-01 · 2026-12-13 · bounded development integration approved
 Accept #131 component ancestry on codex/r6-b03b with the integration records. Keep #130 separate until authoritative readback passes. Waiting on unrelated native qualification would delay navigation unnecessarily. Combining both now would carry a known preference overwrite. Cost is a later coordinated App.svelte merge. No policy, storage or release authority granted. Revisit after [C2](development/assignments/B-03B.md) and native review.
+
+## R7-01 · 13 Dec 2026 · scoped visual evaluation
+Allow offline compiled UI and disposable guest-only visual trial of #132. Reject direct host launch because native startup manages tray startup, file watchers and hotkeys. Both candidates require corrections before integration. UI-only review minimizes delay but lacks trustworthy status and metadata. Revisit after [C3 and B-03B.1](development/assignments/R7.md). No installer, authentication or release approval.

@@ -1,3 +1,12 @@
+# R7 current overrides · 13 Dec 2026
+[Evidence and reproduction](../testing/R7/README.md) · [Engineering](reviews/PR130-03.md) · [UI](reviews/PR132-01.md) · [Neon](assignments/R7.md). New items CONFIRMED and assigned, no verified fix yet.
+- D-13 partial. Normal paired operations pass both orders. D-50/51 block closure. D-14 remains open. D-8 and D-39–42 prior scopes retained. D-38 privilege and D-47 timing still pending.
+- D-50 P0 #130 60aed8c owner.rs. Public preference errors discarded and competing writer before readback can yield success with lost edit. C3.
+- D-51 P0 same candidate bridge.ts. External reply off while visible preference stays on. C3.
+- D-52 CI blocker same candidate owner.rs test formatting, three OS jobs. C3.
+- D-48 tested blocking alert and D-49 responsive transfer verified frontend only at #132 27c8eb6. D-43–46 prior scope retained.
+- D-1 family P0 #132 production adapter offline misstates protection. B-03B.1. D-53 P1 same candidate About metadata placeholder 0.1.0. B-03B.1.
+- Remaining rows as previously recorded. Historical rounds follow.
 # C1 superseding dispositions · [evidence](../testing/R6-C1/README.md) · [130](reviews/PR130-02.md) · [131](reviews/PR131-02.md) · [Next](assignments/B-03B.md)
 - D-8, D-40, D-41, D-42 VERIFIED at mock scope on 6514c31. Draft retention, rejection isolation and pending guards pass. Native cancellation and session changes unqualified.
 - D-13 REOPENED P0. Preference off displayed, authority returns on after full save. SL-02 C2. D-14 remains blocked.
