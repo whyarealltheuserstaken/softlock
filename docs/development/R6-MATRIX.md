@@ -1,3 +1,9 @@
+# R8 superseding rows · 13 December 2026
+[Independent evidence](../testing/R8/README.md) · [#130](reviews/PR130-04.md) · [#132](reviews/PR132-02.md) · [Neon](assignments/R8.md)
+- D-13 two ordinary orders verified. D-50 competing write corrected, public error edge cases remain. D-51 direct reply corrected, delayed event REOPENED. D-52 VERIFIED formatting. Engineering 456c745.
+- D-54 P0 DISCOVERED by source review at 456c745. owner.rs registration failure can replay old document with later revision. C4 must test compensation and uncertain readback. Unverified physically.
+- D-1 and D-53 partial at eb12b5b. Cold start passes WebView2. Stale read restores on and old identity. Controls insufficiently gated. D-48/49 frontend passes.
+- D-14 durable storage open. D-38 fixture blocked. D-47 timing remains open with unchanged threshold. Prior rows otherwise retained.
 # R7 current overrides · 13 Dec 2026
 [Evidence and reproduction](../testing/R7/README.md) · [Engineering](reviews/PR130-03.md) · [UI](reviews/PR132-01.md) · [Neon](assignments/R7.md). New items CONFIRMED and assigned, no verified fix yet.
 - D-13 partial. Normal paired operations pass both orders. D-50/51 block closure. D-14 remains open. D-8 and D-39–42 prior scopes retained. D-38 privilege and D-47 timing still pending.

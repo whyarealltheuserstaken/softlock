@@ -1,3 +1,5 @@
+> **R8 · 13 Dec 2026 · Current** — [Neon correction and integration gates](assignments/R8.md) · [Evidence](../testing/R8/README.md). #130 456c745 and #132 eb12b5b REQUIRED CHANGES despite green workflows. UI-only Windows viewer tested. No combined build or release. Prior intake historical.
+
 > **R7 · 13 Dec 2026 · Current** — [Neon C3 and B-03B.1](assignments/R7.md) · [Evidence](../testing/R7/README.md). #130 60aed8c and #132 27c8eb6 REQUIRED CHANGES. Separate UI-only visual review available. App.svelte conflict, no combined branch or release. Prior intake below historical.
 
 > **R6-C1 · 13 Dec 2026 · Current** — [Neon assignment](assignments/B-03B.md) · [matrix](R6-MATRIX.md). #131 91663cd PASS WITH CONCERNS for static mount on codex/r6-b03b. #130 6514c31 REQUIRED CHANGES on D-13. Neon owns production App.svelte exclusively for B-03B. Neon must address D-48 error duplication and D-49 resize focus in B-03B. Engineering continues separately. No combined build, physical qualification or release. Earlier snapshots below are historical.

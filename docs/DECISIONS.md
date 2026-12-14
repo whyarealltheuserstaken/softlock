@@ -15,3 +15,6 @@ Accept #131 component ancestry on codex/r6-b03b with the integration records. Ke
 
 ## R7-01 · 13 Dec 2026 · scoped visual evaluation
 Allow offline compiled UI and disposable guest-only visual trial of #132. Reject direct host launch because native startup manages tray startup, file watchers and hotkeys. Both candidates require corrections before integration. UI-only review minimizes delay but lacks trustworthy status and metadata. Revisit after [C3 and B-03B.1](development/assignments/R7.md). No installer, authentication or release approval.
+
+## R8-01 · 13 Dec 2026 · withhold combined integration
+Both heads green, independent stale-event and initial-read probes fail. Retain both histories separately until [R8 corrections](development/assignments/R8.md) pass. Avoid shipping a misleading status. Allow immediate service-free visual evaluation in the local QA WebView2 host with original dist. Trade-off is no Tauri backend coverage. No product dependency or security policy change.
