@@ -95,7 +95,8 @@
   let revealingPin = false;
   let revealPinError: string | null = null;
   let revealTimer: ReturnType<typeof setTimeout> | null = null;
-  let autostartEnabled = true;
+  let autostartEnabled: boolean | null = null;
+  let startupPending = false;
   let autostartError: string | null = null;
   let confirmDowngrade = false;
 
@@ -289,11 +290,17 @@
   }
 
   async function toggleAutostart(event: Event) {
+    if (controlsDisabled || startupPending || autostartEnabled === null) return;
     const checked = (event.currentTarget as HTMLInputElement).checked;
+    startupPending = true;
     autostartError = null;
-    const res = await bridge.setAutostart(checked);
-    autostartEnabled = res.enabled;
-    autostartError = res.error;
+    try {
+      const res = await bridge.setAutostart(checked);
+      autostartEnabled = res.enabled;
+      autostartError = res.error;
+    } finally {
+      startupPending = false;
+    }
   }
 
   async function lockFromApp() {
@@ -395,7 +402,7 @@
   $: effectiveServiceVersion =
     view.serviceRunning && view.serviceVersion ? view.serviceVersion : "Unavailable";
   $: statusUnknown = !view.serviceRunning || view.state === "Unknown";
-  $: statusConfirmedLocked = view.serviceRunning && view.state === "Locked";
+  $: statusConfirmedLocked = view.serviceRunning && view.locked && view.state === "Locked";
   $: statusTone = (
     statusConfirmedLocked ? "good" : statusUnknown ? "warn" : "accent"
   ) as UiTone;
@@ -623,7 +630,13 @@
       </dl>
 
       <div class="actions">
-        <button type="button" class="btn primary" data-testid="lock" onclick={lockFromApp}>
+        <button
+          type="button"
+          class="btn primary"
+          data-testid="lock"
+          disabled={controlsDisabled}
+          onclick={lockFromApp}
+        >
           {ui.lock}
         </button>
         <button
@@ -713,7 +726,9 @@
           <input
             type="checkbox"
             data-testid="autostart-toggle"
-            checked={autostartEnabled}
+            checked={autostartEnabled === true}
+            indeterminate={autostartEnabled === null}
+            disabled={controlsDisabled || startupPending || autostartEnabled === null}
             onchange={toggleAutostart}
           />
           <span>

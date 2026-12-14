@@ -163,7 +163,7 @@ export interface IpcBridge {
   hardLock(): Promise<OwnerView>;
   setPin(pin: string): Promise<OwnerView>;
   revealPin(): Promise<{ pin: string | null; error: string | null }>;
-  getAutostart(): Promise<boolean>;
+  getAutostart(): Promise<boolean | null>;
   setAutostart(enabled: boolean): Promise<{ enabled: boolean; error: string | null }>;
   subscribe(onChange: (view: OwnerView) => void): () => void;
   quit(): OwnerView;
@@ -1024,10 +1024,23 @@ class FakeBridge implements IpcBridge {
   }
 }
 
+const KNOWN_STATES = new Set([
+  "Unlocked",
+  "Locked",
+  "Arming",
+  "Unlocking",
+  "FailingClosed",
+  "OsLocked",
+  "Recovering",
+]);
+
 class TauriBridge implements IpcBridge {
   readonly kind = TAURI_BRIDGE;
   private view: OwnerView = tauriInitialView();
   private listeners = new Set<(view: OwnerView) => void>();
+  private seq = 0;
+  private generation = 0;
+  private ownerEventGen = 0;
 
   current(): OwnerView {
     return this.view;
@@ -1036,11 +1049,17 @@ class TauriBridge implements IpcBridge {
   subscribe(onChange: (view: OwnerView) => void): () => void {
     this.listeners.add(onChange);
     onChange(this.view);
-    void this.refresh();
-    void this.listen();
+    const gen = ++this.generation;
+    void this.startSession(gen);
     return () => {
       this.listeners.delete(onChange);
     };
+  }
+
+  private async startSession(gen: number) {
+    await this.listen(gen);
+    if (gen !== this.generation) return;
+    await this.refresh(gen);
   }
 
   async lock(source: LockSourceName): Promise<OwnerView> {
@@ -1257,12 +1276,12 @@ class TauriBridge implements IpcBridge {
     }
   }
 
-  async getAutostart(): Promise<boolean> {
+  async getAutostart(): Promise<boolean | null> {
     try {
       const { invoke } = await import("@tauri-apps/api/core");
       return await invoke<boolean>("get_autostart");
     } catch {
-      return false;
+      return null;
     }
   }
 
@@ -1367,38 +1386,68 @@ class TauriBridge implements IpcBridge {
     this.emit();
   }
 
-  private async refresh() {
+  private async refresh(gen: number) {
     try {
       const { invoke } = await import("@tauri-apps/api/core");
+      const eventGenAtStart = this.ownerEventGen;
       const dto = await invoke<ViewDto>("owner_view");
-      this.apply(dto);
+      if (gen !== this.generation) return;
+      if (this.ownerEventGen === eventGenAtStart) {
+        this.apply(dto);
+      }
       const settings = await invoke<UserSettings>("get_settings");
+      if (gen !== this.generation) return;
       this.view = { ...this.view, settings };
       this.emit();
       const upd = await invoke<UpdateDto>("update_state");
+      if (gen !== this.generation) return;
       this.applyUpdate(upd);
     } catch {
+      if (gen !== this.generation) return;
       this.view = failClosed(this.view);
       this.emit();
     }
   }
 
-  private async listen() {
+  private async listen(gen: number) {
     try {
       const { listen } = await import("@tauri-apps/api/event");
       await listen<ViewDto>("owner-view", (event) => {
+        if (gen !== this.generation) return;
+        ++this.ownerEventGen;
         this.apply(event.payload);
       });
       await listen<UpdateDto>("update-state", (event) => {
+        if (gen !== this.generation) return;
         this.applyUpdate(event.payload);
       });
     } catch {
+      if (gen !== this.generation) return;
       this.view = failClosed(this.view);
       this.emit();
     }
   }
 
   private apply(dto: ViewDto) {
+    if (this.view.quit) return;
+    if (dto?.seq !== undefined) {
+      if (!Number.isSafeInteger(dto.seq) || dto.seq < 0) {
+        this.view = failClosed(this.view);
+        this.emit();
+        return;
+      }
+      if (dto.seq < this.seq) return;
+      this.seq = dto.seq;
+    }
+    const transportOk =
+      dto.transport === undefined ? dto.service_running === true : dto.transport === "connected";
+    const connected = transportOk && dto.service_running === true;
+    const known =
+      connected &&
+      typeof dto.state === "string" &&
+      KNOWN_STATES.has(dto.state) &&
+      dto.locked === (dto.state !== "Unlocked");
+    const state = known ? dto.state : "Unknown";
     const source = dto.lock_source;
     const sources =
       source && !this.view.sources.split(",").includes(source)
@@ -1406,23 +1455,22 @@ class TauriBridge implements IpcBridge {
           ? `${this.view.sources},${source}`
           : source
         : this.view.sources;
-    const running = dto.service_running;
-    const confirmedLocked = running && dto.locked && dto.state === "Locked";
+    const configOffer = known ? (dto.config_offer ?? this.view.configOffer) : false;
     this.view = {
       ...this.view,
-      serviceRunning: running,
-      locked: dto.locked || !running,
-      state: running ? dto.state : "Unknown",
-      lockSource: running ? source : null,
+      serviceRunning: connected,
+      locked: state !== "Unlocked",
+      state,
+      lockSource: known ? source : null,
       sources,
-      serviceVersion: running ? (dto.service_version ?? null) : null,
-      lastSelfCheckUtcMs: running ? (dto.last_self_check_utc_ms ?? null) : null,
+      serviceVersion: known ? (dto.service_version ?? null) : null,
+      lastSelfCheckUtcMs: known ? (dto.last_self_check_utc_ms ?? null) : null,
       serviceStop: false,
       notice: dto.notice ?? this.view.notice,
       configErrors: dto.config_errors ?? this.view.configErrors,
-      configOffer: running ? (dto.config_offer ?? this.view.configOffer) : false,
+      configOffer,
       configHotkey: dto.config_hotkey ?? this.view.configHotkey,
-      editing: running && !dto.locked && !confirmedLocked && !(dto.config_offer ?? this.view.configOffer),
+      editing: state === "Unlocked" && !configOffer,
     };
     this.emit();
   }
@@ -1435,6 +1483,8 @@ class TauriBridge implements IpcBridge {
 }
 
 interface ViewDto {
+  seq?: number;
+  transport?: string;
   service_running: boolean;
   locked: boolean;
   state: string;

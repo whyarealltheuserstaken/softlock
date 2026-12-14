@@ -29,6 +29,8 @@ test("tray lock now and the app button record tray and app sources", async ({ pa
   await page.goto("/");
   await page.getByTestId("tray-lock").click();
   await expect(page.locator("main")).toHaveAttribute("data-lock-source", "Tray");
+  await expect(page.getByTestId("lock")).toBeDisabled();
+  await page.evaluate(() => window.__SOFTLOCK_PUSH_STATE__?.("Unlocked"));
   await page.getByTestId("lock").click();
   await expect(page.locator("main")).toHaveAttribute("data-lock-source", "App");
   await expect(page.locator("main")).toHaveAttribute("data-sources", "Tray,App");
