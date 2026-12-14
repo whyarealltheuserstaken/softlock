@@ -680,4 +680,209 @@ test.describe("SL-01B (D-8) and SL-02 (D-13) mocked Tauri adapter outcomes", () 
     await expect(page.getByTestId("update-status")).toContainText("changed concurrently");
     await expect(page.getByTestId("update-auto-check")).not.toBeChecked();
   });
+
+  test("D-51: delayed update-state event does not overwrite committed update preference or next save payload", async ({
+    page,
+  }) => {
+    await page.route("**/src/ipc/bridge.ts*", async (route) => {
+      const response = await route.fetch();
+      const body = (await response.text()).replaceAll("import.meta.env.VITE_IPC_BRIDGE", '"tauri"');
+      await route.fulfill({ response, body });
+    });
+    await page.addInitScript((settings) => {
+      let seq = 1;
+      const dto = {
+        seq,
+        transport: "connected",
+        service_running: true,
+        locked: false,
+        state: "Unlocked",
+        lock_source: null,
+        service_version: "0.1.11",
+        last_self_check_utc_ms: 1797000000000,
+        config_offer: false,
+        config_errors: "",
+        notice: "",
+        config_hotkey: settings.lock.hotkey,
+      };
+      const upd = {
+        channel: "stable",
+        auto_check: true,
+        status: "idle",
+        current_version: "0.1.11",
+        available_version: null,
+        notes: "",
+        is_downgrade: false,
+        error: null,
+      };
+      const callbacks: ((event: unknown) => void)[] = [];
+      const w = window as unknown as Record<string, unknown>;
+      w.__SENT__ = [];
+      w.__EMIT_STALE_UPDATE__ = null;
+      w.__COMMIT_PREF__ = null;
+      w.__TAURI_INTERNALS__ = {
+        transformCallback: (fn: (event: unknown) => void) => callbacks.push(fn) - 1,
+        invoke: async (cmd: string, args?: Record<string, unknown>) => {
+          switch (cmd) {
+            case "plugin:event|listen":
+              if (args?.event === "update-state") {
+                const handler = args.handler as number;
+                w.__EMIT_STALE_UPDATE__ = () =>
+                  callbacks[handler]({
+                    event: "update-state",
+                    payload: { ...upd, auto_check: true, channel: "stable", status: "up_to_date" },
+                  });
+              }
+              return 1;
+            case "platform_status":
+              return { supported: true, message: null };
+            case "owner_view":
+              return { ...dto, seq: ++seq };
+            case "get_autostart":
+              return true;
+            case "update_state":
+              return { ...upd };
+            case "get_settings":
+              return structuredClone(settings);
+            case "set_update_auto_check":
+              return new Promise((resolve) => {
+                w.__COMMIT_PREF__ = () => {
+                  upd.auto_check = false;
+                  resolve({ ...upd });
+                };
+              });
+            case "save_settings": {
+              const submitted = structuredClone(args?.settings as typeof settings);
+              (w.__SENT__ as boolean[]).push(submitted.updates.auto_check);
+              return { applied: true, settings: submitted, errors: [] };
+            }
+            default:
+              throw new Error(`unexpected cmd: ${cmd}`);
+          }
+        },
+      };
+    }, DEFAULT_SETTINGS);
+
+    await page.goto("/");
+    await expect(page.getByTestId("status-line")).toContainText("is off");
+    await expect(page.getByTestId("update-auto-check")).toBeChecked();
+
+    await page.getByTestId("update-auto-check").uncheck();
+    await page.waitForFunction(() => Boolean((window as unknown as { __COMMIT_PREF__: unknown }).__COMMIT_PREF__));
+    await page.evaluate(() => (window as unknown as { __COMMIT_PREF__: () => void }).__COMMIT_PREF__());
+    await expect(page.getByTestId("update-auto-check")).not.toBeChecked();
+
+    // Delayed update-state telemetry event carrying stale auto_check=true MUST NOT overwrite UI or next save payload.
+    await page.evaluate(() => (window as unknown as { __EMIT_STALE_UPDATE__: () => void }).__EMIT_STALE_UPDATE__());
+    await expect(page.getByTestId("update-auto-check")).not.toBeChecked();
+    await expect(page.locator("main")).toHaveAttribute("data-update-auto-check", "off");
+
+    await page.getByTestId("show-clock").uncheck();
+    await page.getByTestId("save-settings").click();
+    await expect(page.getByTestId("settings-saved")).toBeVisible();
+    const sent = await page.evaluate(() => (window as unknown as { __SENT__: boolean[] }).__SENT__);
+    expect(sent).toEqual([false]);
+  });
+
+  test("D-51/D-13: queued update preference write is invalidated across Lock->Unlock session change", async ({
+    page,
+  }) => {
+    await page.route("**/src/ipc/bridge.ts*", async (route) => {
+      const response = await route.fetch();
+      const body = (await response.text()).replaceAll("import.meta.env.VITE_IPC_BRIDGE", '"tauri"');
+      await route.fulfill({ response, body });
+    });
+    await page.addInitScript((settings) => {
+      let seq = 1;
+      const dto = {
+        seq,
+        transport: "connected",
+        service_running: true,
+        locked: false,
+        state: "Unlocked",
+        lock_source: null,
+        service_version: "0.1.11",
+        last_self_check_utc_ms: 1797000000000,
+        config_offer: false,
+        config_errors: "",
+        notice: "",
+        config_hotkey: settings.lock.hotkey,
+      };
+      const upd = {
+        channel: "stable",
+        auto_check: true,
+        status: "idle",
+        current_version: "0.1.11",
+        available_version: null,
+        notes: "",
+        is_downgrade: false,
+        error: null,
+      };
+      const callbacks: ((event: unknown) => void)[] = [];
+      const w = window as unknown as Record<string, unknown>;
+      w.__OPS__ = [];
+      w.__PUSH_OWNER__ = null;
+      w.__COMMIT_SAVE__ = null;
+      w.__TAURI_INTERNALS__ = {
+        transformCallback: (fn: (event: unknown) => void) => callbacks.push(fn) - 1,
+        invoke: async (cmd: string, args?: Record<string, unknown>) => {
+          (w.__OPS__ as string[]).push(cmd);
+          switch (cmd) {
+            case "plugin:event|listen":
+              if (args?.event === "owner-view") {
+                const handler = args.handler as number;
+                w.__PUSH_OWNER__ = (val: Record<string, unknown>) =>
+                  callbacks[handler]({ event: "owner-view", payload: { ...dto, seq: ++seq, ...val } });
+              }
+              return 1;
+            case "platform_status":
+              return { supported: true, message: null };
+            case "owner_view":
+              return { ...dto, seq: ++seq };
+            case "get_autostart":
+              return true;
+            case "update_state":
+              return { ...upd };
+            case "get_settings":
+              return structuredClone(settings);
+            case "save_settings":
+              return new Promise((resolve) => {
+                w.__COMMIT_SAVE__ = () =>
+                  resolve({ applied: true, settings: args?.settings, errors: [] });
+              });
+            case "set_update_auto_check":
+              return { ...upd, auto_check: false };
+            default:
+              throw new Error(`unexpected cmd: ${cmd}`);
+          }
+        },
+      };
+    }, DEFAULT_SETTINGS);
+
+    await page.goto("/");
+    await expect(page.getByTestId("status-line")).toContainText("is off");
+
+    await page.getByTestId("show-clock").uncheck();
+    await page.getByTestId("save-settings").click();
+    await page.waitForFunction(() => Boolean((window as unknown as { __COMMIT_SAVE__: unknown }).__COMMIT_SAVE__));
+
+    // Queue an update preference change while save_settings is in flight, then cycle Lock -> Unlock.
+    await page.getByTestId("update-auto-check").uncheck();
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        __PUSH_OWNER__: (v: Record<string, unknown>) => void;
+        __COMMIT_SAVE__: () => void;
+      };
+      w.__PUSH_OWNER__({ locked: true, state: "Locked" });
+      w.__PUSH_OWNER__({ locked: false, state: "Unlocked" });
+      w.__COMMIT_SAVE__();
+    });
+    await page.waitForTimeout(300);
+
+    const prefCalls = await page.evaluate(() =>
+      (window as unknown as { __OPS__: string[] }).__OPS__.filter((c) => c === "set_update_auto_check").length,
+    );
+    expect(prefCalls).toBe(0);
+    await expect(page.getByTestId("settings-saved")).toBeHidden();
+  });
 });

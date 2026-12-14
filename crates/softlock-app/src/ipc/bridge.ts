@@ -1286,6 +1286,7 @@ class TauriBridge implements IpcBridge {
           }
           const syncedChannel: UpdateChannelName =
             appliedSettings.updates.channel === "dev" ? "dev" : "stable";
+          ++this.updatePrefGen;
           this.view = {
             ...this.view,
             settings: appliedSettings,
@@ -1434,6 +1435,7 @@ class TauriBridge implements IpcBridge {
           }
           const syncedChannel: UpdateChannelName =
             appliedSettings.updates.channel === "dev" ? "dev" : "stable";
+          ++this.updatePrefGen;
           this.view = {
             ...this.view,
             settings: appliedSettings,
@@ -1605,7 +1607,7 @@ class TauriBridge implements IpcBridge {
       const { invoke } = await import("@tauri-apps/api/core");
       const dto = await invoke<UpdateDto>("check_updates");
       if (!valid() || updates !== this.updates) return this.view;
-      this.applyUpdate(dto);
+      this.applyUpdateTelemetry(dto);
     } catch {
       if (!valid()) return this.view;
       this.view = failClosed(this.view);
@@ -1623,7 +1625,7 @@ class TauriBridge implements IpcBridge {
         confirmDowngrade,
       });
       if (!valid() || updates !== this.updates) return this.view;
-      this.applyUpdate(dto);
+      this.applyUpdateTelemetry(dto);
     } catch {
       if (!valid()) return this.view;
       this.view = failClosed(this.view);
@@ -1641,7 +1643,7 @@ class TauriBridge implements IpcBridge {
         const { invoke } = await import("@tauri-apps/api/core");
         const dto = await invoke<UpdateDto>("set_update_channel", { channel });
         if (!valid() || updates !== this.updates) return this.view;
-        this.applyUpdate(dto);
+        this.applyUpdatePreferences(dto);
       } catch {
         if (!valid()) return this.view;
         this.view = failClosed(this.view);
@@ -1660,7 +1662,7 @@ class TauriBridge implements IpcBridge {
         const { invoke } = await import("@tauri-apps/api/core");
         const dto = await invoke<UpdateDto>("set_update_auto_check", { autoCheck });
         if (!valid() || updates !== this.updates) return this.view;
-        this.applyUpdate(dto);
+        this.applyUpdatePreferences(dto);
       } catch {
         if (!valid()) return this.view;
         this.view = failClosed(this.view);
@@ -1670,7 +1672,27 @@ class TauriBridge implements IpcBridge {
     });
   }
 
-  private applyUpdate(dto: UpdateDto) {
+  // D-51: Telemetry events and check/install responses NEVER mutate committed update preferences
+  // or supersede active preference commands.
+  private applyUpdateTelemetry(dto: UpdateDto) {
+    this.view = {
+      ...this.view,
+      update: {
+        ...this.view.update,
+        status: dto.status as UpdateView["status"],
+        currentVersion: dto.current_version || this.view.update.currentVersion,
+        availableVersion: dto.available_version,
+        notes: dto.notes,
+        publishedAt: dto.published_at ?? null,
+        lastCheckedUtcMs: dto.last_checked_utc_ms ?? null,
+        isDowngrade: dto.is_downgrade,
+        error: dto.error,
+      },
+    };
+    this.emit();
+  }
+
+  private applyUpdatePreferences(dto: UpdateDto) {
     ++this.updates;
     const isError = dto.status === "error" && Boolean(dto.error);
     if (isError) {
@@ -1748,11 +1770,23 @@ class TauriBridge implements IpcBridge {
       if (!current()) return;
       const settings = cloneSettings(await invoke<UserSettings>("get_settings"));
       if (!current()) return;
-      this.view = { ...this.view, settings, settingsLoaded: true, editing: !this.view.configOffer };
+      const syncedChannel: UpdateChannelName =
+        settings.updates.channel === "dev" ? "dev" : "stable";
+      this.view = {
+        ...this.view,
+        settings,
+        update: {
+          ...this.view.update,
+          channel: syncedChannel,
+          autoCheck: settings.updates.auto_check,
+        },
+        settingsLoaded: true,
+        editing: !this.view.configOffer,
+      };
       this.emit();
       const updates = this.updates;
       const upd = await invoke<UpdateDto>("update_state");
-      if (current() && updates === this.updates) this.applyUpdate(upd);
+      if (current() && updates === this.updates) this.applyUpdateTelemetry(upd);
     } catch {
       // Unreadable settings stay disabled. An update error cannot change protection.
     }
@@ -1767,7 +1801,7 @@ class TauriBridge implements IpcBridge {
         if (generation === this.generation) this.apply(event.payload);
       }));
       pending.push(await listen<UpdateDto>("update-state", (event) => {
-        if (generation === this.generation) this.applyUpdate(event.payload);
+        if (generation === this.generation) this.applyUpdateTelemetry(event.payload);
       }));
       if (generation !== this.generation) return;
       this.stop = pending.splice(0);

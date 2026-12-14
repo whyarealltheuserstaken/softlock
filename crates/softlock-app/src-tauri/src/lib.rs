@@ -356,26 +356,31 @@ async fn install_update(confirm_downgrade: bool) -> updater::UpdateStateDto {
 
 #[tauri::command]
 async fn set_update_channel(channel: String) -> updater::UpdateStateDto {
+    let invalid_label = channel.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let parsed = updater::parse_channel(&channel);
+        let Some(ch) = updater::parse_channel(&channel) else {
+            let mut dto = updater::current_state();
+            dto.status = "error".to_string();
+            dto.error = Some(format!("Unsupported update channel: {channel}"));
+            return dto;
+        };
         #[cfg(windows)]
         {
-            if let Some(ch) = parsed {
-                return owner::set_update_settings(Some(ch), None);
-            }
-            owner::update_state()
+            owner::set_update_settings(Some(ch), None)
         }
         #[cfg(not(windows))]
         {
-            if let Some(ch) = parsed {
-                let cur = updater::current_state();
-                return updater::set_channel_state(ch, cur.auto_check);
-            }
-            updater::current_state()
+            let cur = updater::current_state();
+            updater::set_channel_state(ch, cur.auto_check)
         }
     })
     .await
-    .unwrap_or_else(|_| updater::current_state())
+    .unwrap_or_else(|_| {
+        let mut dto = updater::current_state();
+        dto.status = "error".to_string();
+        dto.error = Some(format!("Could not save update channel: {invalid_label}"));
+        dto
+    })
 }
 
 #[tauri::command]
@@ -394,7 +399,12 @@ async fn set_update_auto_check(auto_check: bool) -> updater::UpdateStateDto {
         }
     })
     .await
-    .unwrap_or_else(|_| updater::current_state())
+    .unwrap_or_else(|_| {
+        let mut dto = updater::current_state();
+        dto.status = "error".to_string();
+        dto.error = Some("Could not save automatic update setting".to_string());
+        dto
+    })
 }
 
 #[tauri::command]

@@ -362,13 +362,12 @@ pub fn save_settings(
     if current_view().locked() {
         return Err(vec!["Settings cannot be changed while locked".to_string()]);
     }
-    let (verified, previous_hotkey, previous_toml, committed_toml) =
-        save_settings_with(next, transact, confirm_sensitive_change)?;
-    if !keep_hotkey_registered(&previous_hotkey, &committed_toml, Some(previous_toml)) {
-        return Err(vec![
-            "Could not register that hotkey; kept the previous hotkey".to_string(),
-        ]);
-    }
+    let verified = save_settings_and_register_with(
+        next,
+        transact,
+        confirm_sensitive_change,
+        replace_registered_hotkey,
+    )?;
     *CONFIG_ERRORS
         .lock()
         .unwrap_or_else(|poison| poison.into_inner()) = String::new();
@@ -377,14 +376,32 @@ pub fn save_settings(
     Ok(verified)
 }
 
+#[cfg(test)]
 fn save_settings_with<F, C>(
-    mut next: softlock_core::UserConfig,
-    mut tx: F,
-    mut confirm: C,
+    next: softlock_core::UserConfig,
+    tx: F,
+    confirm: C,
 ) -> Result<(softlock_core::UserConfig, actions::Hotkey, String, String), Vec<String>>
 where
     F: FnMut(RequestKind) -> Result<ResponseKind, String>,
     C: FnMut() -> bool,
+{
+    let verified = save_settings_and_register_with(next, tx, confirm, |_, _| true)?;
+    let toml = verified.to_toml_document().unwrap_or_default();
+    let hotkey = actions::hotkey_from_document(&toml).unwrap_or_else(actions::default_hotkey);
+    Ok((verified, hotkey, String::new(), toml))
+}
+
+fn save_settings_and_register_with<F, C, R>(
+    mut next: softlock_core::UserConfig,
+    mut tx: F,
+    mut confirm: C,
+    mut register: R,
+) -> Result<softlock_core::UserConfig, Vec<String>>
+where
+    F: FnMut(RequestKind) -> Result<ResponseKind, String>,
+    C: FnMut() -> bool,
+    R: FnMut(&actions::Hotkey, &actions::Hotkey) -> bool,
 {
     let _write_guard = CONFIG_WRITE_LOCK
         .lock()
@@ -405,6 +422,7 @@ where
     let toml = next.to_toml_document()?;
     let previous_hotkey =
         actions::hotkey_from_document(&previous_toml).unwrap_or_else(actions::default_hotkey);
+    let new_hotkey = actions::hotkey_from_document(&toml).unwrap_or_else(actions::default_hotkey);
     let put = match tx(RequestKind::PutConfig {
         toml: toml.clone(),
         base_revision: revision,
@@ -417,6 +435,29 @@ where
     };
     match put {
         Ok(ResponseKind::Applied) => {
+            let applied_revision = revision.saturating_add(1);
+            // D-54: Register the new hotkey while holding CONFIG_WRITE_LOCK and compensate ONLY
+            // against the exact applied_revision so an independent newer edit is never overwritten.
+            if !register(&previous_hotkey, &new_hotkey) {
+                *CONFIG_ERRORS
+                    .lock()
+                    .unwrap_or_else(|poison| poison.into_inner()) =
+                    "the new hotkey could not be registered".to_string();
+                return match tx(RequestKind::PutConfig {
+                    toml: previous_toml,
+                    base_revision: applied_revision,
+                }) {
+                    Ok(ResponseKind::Applied) => Err(vec![
+                        "Could not register that hotkey; kept the previous hotkey".to_string(),
+                    ]),
+                    Ok(ResponseKind::Conflict) => Err(vec![
+                        "Could not register that hotkey and settings changed concurrently; reload to reconcile".to_string(),
+                    ]),
+                    _ => Err(vec![
+                        "Could not register that hotkey and could not restore the previous settings; reload to reconcile".to_string(),
+                    ]),
+                };
+            }
             // D-50: Verify effective authority state, revision progression, and intended fields
             // via fresh readback before reporting synchronized success.
             let Ok(ResponseKind::Config {
@@ -435,17 +476,12 @@ where
                         .to_string(),
                 ]);
             };
-            if after_revision != revision.saturating_add(1) || effective.parsed() != &next {
+            if after_revision != applied_revision || effective.parsed() != &next {
                 return Err(vec![
                     "Settings changed concurrently after save; reload to verify".to_string(),
                 ]);
             }
-            Ok((
-                effective.parsed().clone(),
-                previous_hotkey,
-                previous_toml,
-                effective_toml,
-            ))
+            Ok(effective.parsed().clone())
         }
         Ok(ResponseKind::Invalid { errors }) => Err(errors),
         Ok(ResponseKind::NeedsConfirmation { fields }) => Err(vec![format!(
@@ -2968,5 +3004,96 @@ mod owner_file_tests {
         )
         .expect_err("intervening preference overwrite must fail");
         assert!(pref_err.contains("changed concurrently"));
+    }
+
+    #[test]
+    fn d54_hotkey_registration_refusal_compensates_only_at_exact_applied_revision() {
+        use super::{RequestKind, ResponseKind};
+        let initial = softlock_core::UserConfig::default();
+        let initial_toml = initial.to_toml_document().expect("initial toml");
+        let mut changed = initial.clone();
+        changed.lock.hotkey = "Ctrl+Alt+Shift+K".to_string();
+
+        // 1. Clean compensation at applied_revision = 11 (base 10 + 1).
+        let mut puts = Vec::new();
+        let err = super::save_settings_and_register_with(
+            changed.clone(),
+            |req| match req {
+                RequestKind::GetConfig => Ok(ResponseKind::Config {
+                    toml: initial_toml.clone(),
+                    revision: 10,
+                }),
+                RequestKind::PutConfig {
+                    toml,
+                    base_revision,
+                } => {
+                    puts.push((toml, base_revision));
+                    Ok(ResponseKind::Applied)
+                }
+                _ => Err("unexpected".into()),
+            },
+            || false,
+            |_, _| false,
+        )
+        .expect_err("registration failure must return error");
+        assert_eq!(puts.len(), 2);
+        assert_eq!(puts[0].1, 10);
+        assert_eq!(
+            puts[1].1, 11,
+            "compensation must target exact applied_revision"
+        );
+        assert_eq!(puts[1].0, initial_toml);
+        assert!(err[0].contains("kept the previous hotkey"));
+
+        // 2. Competing writer advanced revision before compensation -> Conflict must NOT retry or overwrite.
+        let mut conflict_puts = 0usize;
+        let conflict_err = super::save_settings_and_register_with(
+            changed.clone(),
+            |req| match req {
+                RequestKind::GetConfig => Ok(ResponseKind::Config {
+                    toml: initial_toml.clone(),
+                    revision: 10,
+                }),
+                RequestKind::PutConfig { .. } => {
+                    conflict_puts += 1;
+                    if conflict_puts == 1 {
+                        Ok(ResponseKind::Applied)
+                    } else {
+                        Ok(ResponseKind::Conflict)
+                    }
+                }
+                _ => Err("unexpected".into()),
+            },
+            || false,
+            |_, _| false,
+        )
+        .expect_err("conflicting compensation must report concurrency");
+        assert_eq!(conflict_puts, 2, "must not retry compensation on conflict");
+        assert!(conflict_err[0].contains("changed concurrently"));
+
+        // 3. Transport failure during compensation -> report unresolved rollback honestly.
+        let mut disconnect_puts = 0usize;
+        let disc_err = super::save_settings_and_register_with(
+            changed,
+            |req| match req {
+                RequestKind::GetConfig => Ok(ResponseKind::Config {
+                    toml: initial_toml.clone(),
+                    revision: 10,
+                }),
+                RequestKind::PutConfig { .. } => {
+                    disconnect_puts += 1;
+                    if disconnect_puts == 1 {
+                        Ok(ResponseKind::Applied)
+                    } else {
+                        Err("pipe closed".into())
+                    }
+                }
+                _ => Err("unexpected".into()),
+            },
+            || false,
+            |_, _| false,
+        )
+        .expect_err("failed compensation must report unresolved state");
+        assert!(disc_err[0].contains("could not restore the previous settings"));
     }
 }
