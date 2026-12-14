@@ -390,8 +390,14 @@
     const target = event.currentTarget as HTMLInputElement;
     view = await bridge.setUpdateAutoCheck(target.checked);
   }
+  $: builtAppVersion = typeof __APP_VERSION__ === "string" && __APP_VERSION__ ? __APP_VERSION__ : "";
+  $: effectiveAppVersion = view.update.currentVersion || builtAppVersion || "Unavailable";
+  $: effectiveServiceVersion =
+    view.serviceRunning && view.serviceVersion ? view.serviceVersion : "Unavailable";
+  $: statusUnknown = !view.serviceRunning || view.state === "Unknown";
+  $: statusConfirmedLocked = view.serviceRunning && view.state === "Locked";
   $: statusTone = (
-    view.locked ? "good" : view.serviceRunning ? "accent" : "warn"
+    statusConfirmedLocked ? "good" : statusUnknown ? "warn" : "accent"
   ) as UiTone;
   $: hasBlockingAlert = Boolean(
     view.lockError || view.configErrors || view.confirmError || controlsDisabled || platformMessage,
@@ -462,7 +468,9 @@
 
     {#if controlsDisabled}
       <p class="banner locked-banner" data-testid="locked-banner" role="alert">
-        {ui.lockedBanner}
+        {statusUnknown
+          ? "Service unavailable. Protection status is unknown; settings are disabled until the service reconnects."
+          : ui.lockedBanner}
       </p>
     {/if}
 
@@ -1436,7 +1444,7 @@
       <dl class="status-grid">
         <div>
           <dt>{ui.updateCurrentVersionLabel}</dt>
-          <dd data-testid="update-current-version">{view.update.currentVersion}</dd>
+          <dd data-testid="update-current-version">{effectiveAppVersion}</dd>
         </div>
         {#if view.update.lastCheckedUtcMs !== null}
           <div>
@@ -1534,12 +1542,12 @@
         <Section title={`${product.productName} for Windows`}>
           <Row label="Application version">
             <span class="sl-tabular" data-testid="about-app-version">
-              {view.update.currentVersion || ui.unknownValue}
+              {effectiveAppVersion}
             </span>
           </Row>
           <Row label="Background service version">
             <span class="sl-tabular" data-testid="about-service-version">
-              {view.serviceVersion ?? ui.unknownValue}
+              {effectiveServiceVersion}
             </span>
           </Row>
           <Row label="License">

@@ -150,4 +150,36 @@ test.describe("B-03B production AppShell mount", () => {
       }
     }
   });
+
+  test("D-1 family & D-53: real TauriBridge offline/disconnected shows unknown status (never green/on) and real app version with Unavailable service", async ({
+    page,
+  }) => {
+    await page.route("**/src/ipc/bridge.ts*", async (route) => {
+      const response = await route.fetch();
+      const body = (await response.text()).replaceAll("import.meta.env.VITE_IPC_BRIDGE", '"tauri"');
+      await route.fulfill({ response, body });
+    });
+
+    await page.setViewportSize({ width: 1050, height: 760 });
+    await page.goto("/");
+
+    // Without Tauri IPC: status MUST be unknown (never "is on"), service stopped, controls conservatively disabled.
+    await expect(page.getByTestId("status-line")).toContainText("status unknown");
+    await expect(page.getByTestId("status-line")).not.toContainText("is on");
+    await expect(page.getByTestId("service-line")).toContainText("Service not running");
+    await expect(page.getByTestId("locked-banner")).toContainText("Protection status is unknown");
+    await expect(page.getByTestId("pin")).toBeDisabled();
+
+    // About metadata MUST show real built package version (0.1.11), NEVER fictional 0.1.0, and service Unavailable.
+    await page.locator("aside").getByRole("button", { name: "About service", exact: true }).click();
+    await expect(page.getByTestId("about-app-version")).toHaveText("0.1.11");
+    await expect(page.getByTestId("about-service-version")).toHaveText("Unavailable");
+
+    if (captureDir) {
+      fs.mkdirSync(captureDir, { recursive: true });
+      await page.screenshot({ path: path.join(captureDir, "prod-offline-about-light-1050.png"), fullPage: true });
+      await page.locator("aside").getByRole("button", { name: "Status", exact: true }).click();
+      await page.screenshot({ path: path.join(captureDir, "prod-offline-status-light-1050.png"), fullPage: true });
+    }
+  });
 });

@@ -53,7 +53,9 @@ test("a pipe error does not show the unlocked state", async ({ page }) => {
   await page.goto("/");
   await page.evaluate(() => window.__SOFTLOCK_PUSH_STATE__?.("Unlocked"));
   await page.evaluate(() => window.__SOFTLOCK_FAIL_PIPE__?.());
-  await expect(page.getByTestId("status-line")).toContainText("is on");
+  await expect(page.getByTestId("status-line")).toContainText("status unknown");
+  await expect(page.getByTestId("status-line")).not.toContainText("is off");
+  await expect(page.getByTestId("status-line")).not.toContainText("is on");
   await expect(page.getByTestId("service-line")).toHaveText("Service not running");
   await expect(page.locator("main")).toHaveAttribute("data-locked", "on");
 });

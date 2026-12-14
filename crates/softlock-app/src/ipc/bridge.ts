@@ -288,8 +288,16 @@ export function fallbackNotice(atUtcMs: number, reason: string): string {
 }
 
 export function statusLine(view: OwnerView): string {
-  const word = view.locked ? ui.statusOn : ui.statusOff;
-  return `${product.productName} ${word}`;
+  if (!view.serviceRunning || view.state === "Unknown") {
+    return `${product.productName} status unknown`;
+  }
+  if (view.state === "Locked") {
+    return `${product.productName} ${ui.statusOn}`;
+  }
+  if (view.state === "Unlocked") {
+    return `${product.productName} ${ui.statusOff}`;
+  }
+  return `${product.productName} (${view.state})`;
 }
 
 export function serviceLine(view: OwnerView): string {
@@ -420,10 +428,35 @@ function failClosed(previous: OwnerView): OwnerView {
     ...previous,
     serviceRunning: false,
     locked: true,
-    state: "Locked",
+    state: "Unknown",
     editing: false,
+    serviceVersion: null,
+    lastSelfCheckUtcMs: null,
     fieldError: previous.fieldError,
     serviceStop: false,
+  };
+}
+
+function tauriInitialView(): OwnerView {
+  return {
+    ...failClosed(emptyView()),
+    serviceVersion: null,
+    lastSelfCheckUtcMs: null,
+    runningApps: [],
+    failClosedAcknowledged: false,
+    helloDetected: false,
+    update: {
+      channel: "stable",
+      autoCheck: true,
+      status: "idle",
+      currentVersion: "",
+      availableVersion: null,
+      notes: "",
+      publishedAt: null,
+      lastCheckedUtcMs: null,
+      isDowngrade: false,
+      error: null,
+    },
   };
 }
 
@@ -993,10 +1026,7 @@ class FakeBridge implements IpcBridge {
 
 class TauriBridge implements IpcBridge {
   readonly kind = TAURI_BRIDGE;
-  private view: OwnerView = {
-    ...failClosed(emptyView()),
-    lastSelfCheckUtcMs: null,
-  };
+  private view: OwnerView = tauriInitialView();
   private listeners = new Set<(view: OwnerView) => void>();
 
   current(): OwnerView {
@@ -1376,21 +1406,23 @@ class TauriBridge implements IpcBridge {
           ? `${this.view.sources},${source}`
           : source
         : this.view.sources;
+    const running = dto.service_running;
+    const confirmedLocked = running && dto.locked && dto.state === "Locked";
     this.view = {
       ...this.view,
-      serviceRunning: dto.service_running,
-      locked: dto.locked || !dto.service_running,
-      state: dto.service_running ? dto.state : "Locked",
-      lockSource: source,
+      serviceRunning: running,
+      locked: dto.locked || !running,
+      state: running ? dto.state : "Unknown",
+      lockSource: running ? source : null,
       sources,
-      serviceVersion: dto.service_version ?? this.view.serviceVersion,
-      lastSelfCheckUtcMs: dto.last_self_check_utc_ms ?? this.view.lastSelfCheckUtcMs,
+      serviceVersion: running ? (dto.service_version ?? null) : null,
+      lastSelfCheckUtcMs: running ? (dto.last_self_check_utc_ms ?? null) : null,
       serviceStop: false,
       notice: dto.notice ?? this.view.notice,
       configErrors: dto.config_errors ?? this.view.configErrors,
-      configOffer: dto.config_offer ?? this.view.configOffer,
+      configOffer: running ? (dto.config_offer ?? this.view.configOffer) : false,
       configHotkey: dto.config_hotkey ?? this.view.configHotkey,
-      editing: dto.service_running && !dto.locked && !(dto.config_offer ?? this.view.configOffer),
+      editing: running && !dto.locked && !confirmedLocked && !(dto.config_offer ?? this.view.configOffer),
     };
     this.emit();
   }
