@@ -455,4 +455,175 @@ test.describe("B-03B production AppShell mount", () => {
     await expect(page.getByTestId("lock")).toBeDisabled();
     await expect(page.getByTestId("autostart-toggle")).toBeDisabled();
   });
+
+  test("D-1 & D-53 (restart9): fences delayed lock_from_app replies/errors, rejects contradictory equal-seq duplicates, and respects publisher epochs", async ({
+    page,
+  }) => {
+    await page.route("**/src/ipc/bridge.ts*", async (route) => {
+      const response = await route.fetch();
+      const body = (await response.text()).replaceAll("import.meta.env.VITE_IPC_BRIDGE", '"tauri"');
+      await route.fulfill({ response, body });
+    });
+
+    await page.addInitScript(() => {
+      let seq = 1;
+      const dto = {
+        seq,
+        transport: "connected",
+        service_running: true,
+        locked: false,
+        state: "Unlocked",
+        lock_source: null,
+        service_version: null,
+        last_self_check_utc_ms: null,
+        config_offer: false,
+        config_errors: "",
+        notice: "",
+        config_hotkey: "Ctrl+Alt+Shift+L",
+      };
+      const upd = {
+        channel: "stable",
+        auto_check: true,
+        status: "idle",
+        current_version: "0.1.11",
+        available_version: null,
+        notes: "",
+        is_downgrade: false,
+        error: null,
+      };
+      const callbacks: ((event: unknown) => void)[] = [];
+      const w = window as unknown as Record<string, unknown>;
+      w.__PUSH_OWNER__ = null;
+      w.__LATE_LOCK__ = null;
+      w.__FAIL_LOCK__ = null;
+      let lockCalls = 0;
+      w.__TAURI_INTERNALS__ = {
+        transformCallback: (fn: (event: unknown) => void) => callbacks.push(fn) - 1,
+        invoke: async (cmd: string, args?: Record<string, unknown>) => {
+          switch (cmd) {
+            case "plugin:event|listen":
+              if (args?.event === "owner-view") {
+                const handler = args.handler as number;
+                w.__PUSH_OWNER__ = (val: Record<string, unknown>) =>
+                  callbacks[handler]({ event: "owner-view", payload: { ...dto, seq: ++seq, ...val } });
+              }
+              return 1;
+            case "platform_status":
+              return { supported: true, message: null };
+            case "owner_view":
+              return dto;
+            case "get_autostart":
+              throw new Error("fixture");
+            case "update_state":
+              return upd;
+            case "get_settings":
+              return {
+                lock: {
+                  hotkey: "Ctrl+Alt+Shift+L",
+                  display: "opaque",
+                  dim_percent: 60,
+                  show_clock: true,
+                  clock_24h: true,
+                  show_date: true,
+                  show_unlock_hint: true,
+                  background_color: "#0F1726",
+                  text_color: "#FFFFFF",
+                  text_opacity: 100,
+                  message: "",
+                },
+                unlock: { methods: ["windows_hello", "softlock_pin"], softlock_pin_enabled: true },
+                keep_awake: { keep_display_on: "auto", battery_floor_percent: 15, heat_check: "auto" },
+                pause: { enabled: false, apps: [] },
+                hardening: { power_button: "keep_as_is" },
+                takeover: { enabled: false },
+                updates: { channel: "stable", auto_check: true },
+              };
+            case "lock_from_app":
+              lockCalls++;
+              if (lockCalls === 1) {
+                return new Promise((resolve) => {
+                  w.__LATE_LOCK__ = () =>
+                    resolve({
+                      ...dto,
+                      seq: undefined,
+                      state: "Locked",
+                      locked: true,
+                      service_version: "obsolete",
+                    });
+                });
+              }
+              return new Promise((_, reject) => {
+                w.__FAIL_LOCK__ = () => reject(new Error("late transport timeout"));
+              });
+            default:
+              throw new Error(`unexpected cmd: ${cmd}`);
+          }
+        },
+      };
+    });
+
+    await page.goto("/");
+    await expect(page.getByTestId("status-line")).toContainText("is off");
+
+    const push = async (patch: Record<string, unknown>) => {
+      await page.evaluate((val) => {
+        const w = window as unknown as { __PUSH_OWNER__: (v: Record<string, unknown>) => void };
+        w.__PUSH_OWNER__(val);
+      }, patch);
+    };
+
+    // 1. Delayed unsequenced lock_from_app reply after disconnect MUST NOT resurrect Locked or obsolete version.
+    await page.getByTestId("lock").click();
+    await page.waitForFunction(() => Boolean((window as unknown as { __LATE_LOCK__: unknown }).__LATE_LOCK__));
+    await push({ seq: undefined, locked: true, service_running: false, state: "Unknown" });
+    await expect(page.getByTestId("status-line")).toContainText("status unknown");
+    await page.evaluate(() => (window as unknown as { __LATE_LOCK__: () => void }).__LATE_LOCK__());
+    await page.waitForTimeout(150);
+    await expect(page.getByTestId("status-line")).toContainText("status unknown");
+    await expect(page.getByTestId("service-version")).toHaveText("Unavailable");
+    await expect(page.getByTestId("lock")).toBeDisabled();
+
+    // 2. Monotonic sequence across disconnect: lower seq=1 without new publisher epoch MUST stay suppressed.
+    await push({ seq: 50, state: "Locked", locked: true, service_version: "prior" });
+    await expect(page.getByTestId("status-line")).toContainText("is on");
+    await push({ seq: 51, state: "Unknown", locked: true, service_running: false });
+    await expect(page.getByTestId("status-line")).toContainText("status unknown");
+    await push({ seq: 1, service_version: "restarted" });
+    await expect(page.getByTestId("status-line")).toContainText("status unknown");
+    await expect(page.getByTestId("service-version")).toHaveText("Unavailable");
+
+    // 3. Advancing seq=52 recovers, contradictory seq=53 fails closed, seq=54 recovers.
+    await push({ seq: 52, service_version: "next" });
+    await expect(page.getByTestId("status-line")).toContainText("is off");
+    await expect(page.getByTestId("service-version")).toHaveText("next");
+    await push({ seq: 53, state: "Locked", locked: false });
+    await expect(page.getByTestId("status-line")).toContainText("status unknown");
+    await push({ seq: 54, service_version: "recovered" });
+    await expect(page.getByTestId("status-line")).toContainText("is off");
+    await expect(page.getByTestId("service-version")).toHaveText("recovered");
+
+    // 4. Contradictory duplicate at same seq=54 MUST fail closed instead of adopting duplicate Locked state.
+    await push({ seq: 54, service_version: "duplicate", state: "Locked", locked: true });
+    await expect(page.getByTestId("status-line")).toContainText("status unknown");
+    await expect(page.getByTestId("service-version")).toHaveText("Unavailable");
+    await expect(page.getByTestId("lock")).toBeDisabled();
+
+    // 5. Trusted new publisher epoch accepts low seq=1, rejects old publisher, and fences stale command failure.
+    await push({ publisher_id: "pub-A", seq: 60, service_version: "A-1" });
+    await expect(page.getByTestId("service-version")).toHaveText("A-1");
+    await page.getByTestId("lock").click();
+    await page.waitForFunction(() => Boolean((window as unknown as { __FAIL_LOCK__: unknown }).__FAIL_LOCK__));
+    await push({ publisher_id: "pub-B", seq: 1, service_version: "B-1" });
+    await expect(page.getByTestId("status-line")).toContainText("is off");
+    await expect(page.getByTestId("service-version")).toHaveText("B-1");
+    // Late failure from pub-A lock_from_app MUST NOT fail-close pub-B!
+    await page.evaluate(() => (window as unknown as { __FAIL_LOCK__: () => void }).__FAIL_LOCK__());
+    await page.waitForTimeout(150);
+    await expect(page.getByTestId("status-line")).toContainText("is off");
+    await expect(page.getByTestId("service-version")).toHaveText("B-1");
+    // Old pub-A event after epoch switch MUST be ignored.
+    await push({ publisher_id: "pub-A", seq: 99, state: "Locked", locked: true, service_version: "A-99" });
+    await expect(page.getByTestId("status-line")).toContainText("is off");
+    await expect(page.getByTestId("service-version")).toHaveText("B-1");
+  });
 });

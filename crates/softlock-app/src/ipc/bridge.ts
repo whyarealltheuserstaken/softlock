@@ -1039,8 +1039,19 @@ class TauriBridge implements IpcBridge {
   private view: OwnerView = tauriInitialView();
   private listeners = new Set<(view: OwnerView) => void>();
   private seq = 0;
+  private lastSeqDtoKey: string | null = null;
+  private publisherId: string | null = null;
+  private supersededPublishers = new Set<string>();
   private generation = 0;
   private ownerEventGen = 0;
+
+  private captureFence(): { gen: number; ownerEventGen: number } {
+    return { gen: this.generation, ownerEventGen: this.ownerEventGen };
+  }
+
+  private isFenceCurrent(fence: { gen: number; ownerEventGen: number }): boolean {
+    return fence.gen === this.generation && fence.ownerEventGen === this.ownerEventGen;
+  }
 
   current(): OwnerView {
     return this.view;
@@ -1050,6 +1061,10 @@ class TauriBridge implements IpcBridge {
     this.listeners.add(onChange);
     onChange(this.view);
     const gen = ++this.generation;
+    this.seq = 0;
+    this.lastSeqDtoKey = null;
+    this.publisherId = null;
+    this.supersededPublishers.clear();
     void this.startSession(gen);
     return () => {
       this.listeners.delete(onChange);
@@ -1066,11 +1081,14 @@ class TauriBridge implements IpcBridge {
     if (source !== "App") {
       return this.view;
     }
+    const fence = this.captureFence();
     try {
       const { invoke } = await import("@tauri-apps/api/core");
       const dto = await invoke<ViewDto>("lock_from_app");
+      if (!this.isFenceCurrent(fence)) return this.view;
       this.apply(dto);
     } catch {
+      if (!this.isFenceCurrent(fence)) return this.view;
       this.view = failClosed(this.view);
       this.emit();
     }
@@ -1078,12 +1096,15 @@ class TauriBridge implements IpcBridge {
   }
 
   async hardLock(): Promise<OwnerView> {
+    const fence = this.captureFence();
     try {
       const { invoke } = await import("@tauri-apps/api/core");
       const dto = await invoke<ViewDto>("lock_for_real");
+      if (!this.isFenceCurrent(fence)) return this.view;
       this.apply(dto);
       this.view = { ...this.view, hardLockCount: this.view.hardLockCount + 1 };
     } catch {
+      if (!this.isFenceCurrent(fence)) return this.view;
       this.view = failClosed(this.view);
       this.emit();
     }
@@ -1222,29 +1243,37 @@ class TauriBridge implements IpcBridge {
   }
 
   private async acceptOnService() {
+    const fence = this.captureFence();
     try {
       const { invoke } = await import("@tauri-apps/api/core");
       const dto = await invoke<ViewDto>("accept_config");
+      if (!this.isFenceCurrent(fence)) return;
       this.apply(dto);
+      const afterApplyFence = this.captureFence();
       const settings = await invoke<UserSettings>("get_settings");
+      if (!this.isFenceCurrent(afterApplyFence)) return;
       if (!this.view.locked && !this.view.configOffer) {
         this.view = { ...this.view, settings, configResult: "Applied" };
         this.emit();
       }
     } catch {
+      if (!this.isFenceCurrent(fence)) return;
       this.view = failClosed(this.view);
       this.emit();
     }
   }
 
   private async declineOnService() {
+    const fence = this.captureFence();
     try {
       const { invoke } = await import("@tauri-apps/api/core");
       const dto = await invoke<ViewDto>("decline_config");
+      if (!this.isFenceCurrent(fence)) return;
       this.apply(dto);
       this.view = { ...this.view, configResult: "Kept" };
       this.emit();
     } catch {
+      if (!this.isFenceCurrent(fence)) return;
       this.view = failClosed(this.view);
       this.emit();
     }
@@ -1387,23 +1416,24 @@ class TauriBridge implements IpcBridge {
   }
 
   private async refresh(gen: number) {
+    const fence = { gen, ownerEventGen: this.ownerEventGen };
     try {
       const { invoke } = await import("@tauri-apps/api/core");
-      const eventGenAtStart = this.ownerEventGen;
       const dto = await invoke<ViewDto>("owner_view");
       if (gen !== this.generation) return;
-      if (this.ownerEventGen === eventGenAtStart) {
+      if (this.isFenceCurrent(fence)) {
         this.apply(dto);
       }
+      const childFence = this.captureFence();
       const settings = await invoke<UserSettings>("get_settings");
-      if (gen !== this.generation) return;
+      if (!this.isFenceCurrent(childFence)) return;
       this.view = { ...this.view, settings };
       this.emit();
       const upd = await invoke<UpdateDto>("update_state");
-      if (gen !== this.generation) return;
+      if (!this.isFenceCurrent(childFence)) return;
       this.applyUpdate(upd);
     } catch {
-      if (gen !== this.generation) return;
+      if (!this.isFenceCurrent(fence)) return;
       this.view = failClosed(this.view);
       this.emit();
     }
@@ -1430,14 +1460,39 @@ class TauriBridge implements IpcBridge {
 
   private apply(dto: ViewDto) {
     if (this.view.quit) return;
+    if (typeof dto?.publisher_id === "string" && dto.publisher_id.length > 0) {
+      if (this.supersededPublishers.has(dto.publisher_id)) return;
+      if (this.publisherId !== null && this.publisherId !== dto.publisher_id) {
+        this.supersededPublishers.add(this.publisherId);
+        this.seq = 0;
+        this.lastSeqDtoKey = null;
+      }
+      this.publisherId = dto.publisher_id;
+    }
     if (dto?.seq !== undefined) {
       if (!Number.isSafeInteger(dto.seq) || dto.seq < 0) {
         this.view = failClosed(this.view);
         this.emit();
         return;
       }
+      const dtoKey = JSON.stringify({
+        transport: dto.transport ?? null,
+        service_running: dto.service_running,
+        locked: dto.locked,
+        state: dto.state,
+        service_version: dto.service_version ?? null,
+        lock_source: dto.lock_source ?? null,
+      });
       if (dto.seq < this.seq) return;
+      if (dto.seq === this.seq && this.lastSeqDtoKey !== null) {
+        if (dtoKey === this.lastSeqDtoKey) return;
+        // Contradictory duplicate sequence: fail closed instead of overwriting with unverified state.
+        this.view = failClosed(this.view);
+        this.emit();
+        return;
+      }
       this.seq = dto.seq;
+      this.lastSeqDtoKey = dtoKey;
     }
     const transportOk =
       dto.transport === undefined ? dto.service_running === true : dto.transport === "connected";
@@ -1484,6 +1539,7 @@ class TauriBridge implements IpcBridge {
 
 interface ViewDto {
   seq?: number;
+  publisher_id?: string;
   transport?: string;
   service_running: boolean;
   locked: boolean;
