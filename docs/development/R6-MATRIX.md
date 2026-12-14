@@ -1,3 +1,23 @@
+# R9 superseding dispositions · 13 December 2026
+[Tests](../testing/R9/README.md) · [#130](reviews/PR130-05.md) · [#132](reviews/PR132-03.md) · [Corrections](assignments/R9.md)
+- D-50 failure mapping verified by source, actual task panic not induced. D-51 partial. Late telemetry event passes. External offer leaves stale checkbox and concurrent update check swallows successful preference receipt. D-54 partial. Exact ordinary compensation conflict passes. Old registration claim fails under double refusal. Watcher and offer still use old helper. C5 assigned at 4c6e823.
+- D-1 and D-53 partial at a5196b9. Delayed startup and ordered reconnect pass. Late unsequenced action, contradictory duplicate and publisher lifetime gates remain. B-03B.3 assigned.
+- D-14 durable persistence open. D-38 privilege blocked. D-47 timing unqualified. MSI Windows 2025 cancelled. D-13 ordinary orders, D-39 through D-49 prior verified scopes and D-52 retained. Other dispositions unchanged.
+# R8 superseding rows · 13 December 2026
+[Independent evidence](../testing/R8/README.md) · [#130](reviews/PR130-04.md) · [#132](reviews/PR132-02.md) · [Neon](assignments/R8.md)
+- D-13 two ordinary orders verified. D-50 competing write corrected, public error edge cases remain. D-51 direct reply corrected, delayed event REOPENED. D-52 VERIFIED formatting. Engineering 456c745.
+- D-54 P0 DISCOVERED by source review at 456c745. owner.rs registration failure can replay old document with later revision. C4 must test compensation and uncertain readback. Unverified physically.
+- D-1 and D-53 partial at eb12b5b. Cold start passes WebView2. Stale read restores on and old identity. Controls insufficiently gated. D-48/49 frontend passes.
+- D-14 durable storage open. D-38 fixture blocked. D-47 timing remains open with unchanged threshold. Prior rows otherwise retained.
+# R7 current overrides · 13 Dec 2026
+[Evidence and reproduction](../testing/R7/README.md) · [Engineering](reviews/PR130-03.md) · [UI](reviews/PR132-01.md) · [Neon](assignments/R7.md). New items CONFIRMED and assigned, no verified fix yet.
+- D-13 partial. Normal paired operations pass both orders. D-50/51 block closure. D-14 remains open. D-8 and D-39–42 prior scopes retained. D-38 privilege and D-47 timing still pending.
+- D-50 P0 #130 60aed8c owner.rs. Public preference errors discarded and competing writer before readback can yield success with lost edit. C3.
+- D-51 P0 same candidate bridge.ts. External reply off while visible preference stays on. C3.
+- D-52 CI blocker same candidate owner.rs test formatting, three OS jobs. C3.
+- D-48 tested blocking alert and D-49 responsive transfer verified frontend only at #132 27c8eb6. D-43–46 prior scope retained.
+- D-1 family P0 #132 production adapter offline misstates protection. B-03B.1. D-53 P1 same candidate About metadata placeholder 0.1.0. B-03B.1.
+- Remaining rows as previously recorded. Historical rounds follow.
 # C1 superseding dispositions · [evidence](../testing/R6-C1/README.md) · [130](reviews/PR130-02.md) · [131](reviews/PR131-02.md) · [Next](assignments/B-03B.md)
 - D-8, D-40, D-41, D-42 VERIFIED at mock scope on 6514c31. Draft retention, rejection isolation and pending guards pass. Native cancellation and session changes unqualified.
 - D-13 REOPENED P0. Preference off displayed, authority returns on after full save. SL-02 C2. D-14 remains blocked.

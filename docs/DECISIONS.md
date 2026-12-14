@@ -12,3 +12,12 @@ D7 · 13 Dec 2026 · Codex independent reviewer. Both R6 submissions need correc
 
 ## R6-C1-01 · 2026-12-13 · bounded development integration approved
 Accept #131 component ancestry on codex/r6-b03b with the integration records. Keep #130 separate until authoritative readback passes. Waiting on unrelated native qualification would delay navigation unnecessarily. Combining both now would carry a known preference overwrite. Cost is a later coordinated App.svelte merge. No policy, storage or release authority granted. Revisit after [C2](development/assignments/B-03B.md) and native review.
+
+## R7-01 · 13 Dec 2026 · scoped visual evaluation
+Allow offline compiled UI and disposable guest-only visual trial of #132. Reject direct host launch because native startup manages tray startup, file watchers and hotkeys. Both candidates require corrections before integration. UI-only review minimizes delay but lacks trustworthy status and metadata. Revisit after [C3 and B-03B.1](development/assignments/R7.md). No installer, authentication or release approval.
+
+## R8-01 · 13 Dec 2026 · withhold combined integration
+Both heads green, independent stale-event and initial-read probes fail. Retain both histories separately until [R8 corrections](development/assignments/R8.md) pass. Avoid shipping a misleading status. Allow immediate service-free visual evaluation in the local QA WebView2 host with original dist. Trade-off is no Tauri backend coverage. No product dependency or security policy change.
+
+## R9-01 · 13 Dec 2026 · page implementation approved separately
+Hold combined acceptance for reproduced receipt, registration and stale protection defects. Avoid coupling visual progress to the Windows installer or storage track. Authorize [production B-03C](development/assignments/B-03C.md) on the UI lineage with serial App.svelte ownership and independent gates. No change to authentication, system policy or release authorization. Reconsider combined merge after [corrections](development/assignments/R9.md).
