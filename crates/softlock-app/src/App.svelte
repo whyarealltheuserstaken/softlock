@@ -410,12 +410,14 @@
     confirmDowngrade = false;
     await bridge.setUpdateChannel(channel);
     view = bridge.current();
+    target.value = view.update.channel;
   }
 
   async function changeAutoCheck(event: Event) {
     const target = event.currentTarget as HTMLInputElement;
     await bridge.setUpdateAutoCheck(target.checked);
     view = bridge.current();
+    target.checked = view.update.autoCheck;
   }
 </script>
 

@@ -417,10 +417,11 @@ where
     };
     match put {
         Ok(ResponseKind::Applied) => {
-            // Verify effective authority state via fresh readback before reporting synchronized success.
+            // D-50: Verify effective authority state, revision progression, and intended fields
+            // via fresh readback before reporting synchronized success.
             let Ok(ResponseKind::Config {
                 toml: effective_toml,
-                ..
+                revision: after_revision,
             }) = tx(RequestKind::GetConfig)
             else {
                 return Err(vec![
@@ -434,6 +435,11 @@ where
                         .to_string(),
                 ]);
             };
+            if after_revision != revision.saturating_add(1) || effective.parsed() != &next {
+                return Err(vec![
+                    "Settings changed concurrently after save; reload to verify".to_string(),
+                ]);
+            }
             Ok((
                 effective.parsed().clone(),
                 previous_hotkey,
@@ -516,10 +522,22 @@ pub fn set_update_settings(
     auto_check: Option<bool>,
 ) -> crate::updater::UpdateStateDto {
     if current_view().locked() {
-        return update_state();
+        let mut dto = crate::updater::current_state();
+        dto.status = "error".to_string();
+        dto.error = Some("Settings cannot be changed while locked".to_string());
+        return dto;
     }
-    let _ = set_update_settings_with(channel, auto_check, transact);
-    update_state()
+    match set_update_settings_with(channel, auto_check, transact) {
+        Ok(verified) => {
+            crate::updater::set_channel_state(verified.updates.channel, verified.updates.auto_check)
+        }
+        Err(reason) => {
+            let mut dto = crate::updater::current_state();
+            dto.status = "error".to_string();
+            dto.error = Some(reason);
+            dto
+        }
+    }
 }
 
 fn set_update_settings_with<F>(
@@ -544,14 +562,20 @@ where
         Ok(ResponseKind::Applied) => {
             let Ok(ResponseKind::Config {
                 toml: effective_toml,
-                ..
+                revision: after_revision,
             }) = tx(RequestKind::GetConfig)
             else {
                 return Err("Could not verify updated preferences".to_string());
             };
-            softlock_core::Config::parse(&effective_toml)
-                .map(|c| c.parsed().clone())
-                .map_err(|_| "Could not parse verified preferences".to_string())
+            let effective = softlock_core::Config::parse(&effective_toml)
+                .map_err(|_| "Could not parse verified preferences".to_string())?;
+            let parsed = effective.parsed();
+            let channel_ok = channel.is_none_or(|ch| parsed.updates.channel == ch);
+            let auto_ok = auto_check.is_none_or(|ac| parsed.updates.auto_check == ac);
+            if after_revision != revision.saturating_add(1) || !channel_ok || !auto_ok {
+                return Err("Update preferences changed concurrently; reload to verify".to_string());
+            }
+            Ok(parsed.clone())
         }
         Ok(ResponseKind::Conflict) => Err("Conflict".to_string()),
         Ok(ResponseKind::Locked) => Err("Locked".to_string()),
@@ -2714,12 +2738,18 @@ mod owner_file_tests {
         );
         let after_pref = softlock_core::Config::parse(&pref_updated).expect("pref parsed");
         assert!(!after_pref.parsed().updates.auto_check);
-        assert_eq!(after_pref.parsed().updates.channel, softlock_core::UpdateChannel::Dev);
+        assert_eq!(
+            after_pref.parsed().updates.channel,
+            softlock_core::UpdateChannel::Dev
+        );
 
         // If a raw writer submits stale_full against the new revision without preserving authoritative updates:
         let overwritten = softlock_core::Config::parse(&stale_full).expect("overwritten");
         assert!(overwritten.parsed().updates.auto_check);
-        assert_eq!(overwritten.parsed().updates.channel, softlock_core::UpdateChannel::Stable);
+        assert_eq!(
+            overwritten.parsed().updates.channel,
+            softlock_core::UpdateChannel::Stable
+        );
     }
 
     #[test]
@@ -2747,7 +2777,10 @@ mod owner_file_tests {
                         toml: a.toml.clone(),
                         revision: a.revision,
                     }),
-                    RequestKind::PutConfig { toml, base_revision } => {
+                    RequestKind::PutConfig {
+                        toml,
+                        base_revision,
+                    } => {
                         if base_revision != a.revision {
                             return Ok(ResponseKind::Conflict);
                         }
@@ -2768,7 +2801,10 @@ mod owner_file_tests {
         )
         .expect("pref commit");
         assert!(!after_pref.updates.auto_check);
-        assert_eq!(after_pref.updates.channel, softlock_core::UpdateChannel::Dev);
+        assert_eq!(
+            after_pref.updates.channel,
+            softlock_core::UpdateChannel::Dev
+        );
 
         // Now a stale full-settings caller submits Stable + auto_check=true + show_clock=false.
         let mut stale_full = softlock_core::UserConfig::default();
@@ -2778,8 +2814,14 @@ mod owner_file_tests {
 
         let (verified, _, _, _) =
             super::save_settings_with(stale_full, tx.clone(), || false).expect("save verified");
-        assert!(!verified.lock.show_clock, "unrelated clock edit must persist");
-        assert!(!verified.updates.auto_check, "authoritative auto_check=false must survive");
+        assert!(
+            !verified.lock.show_clock,
+            "unrelated clock edit must persist"
+        );
+        assert!(
+            !verified.updates.auto_check,
+            "authoritative auto_check=false must survive"
+        );
         assert_eq!(
             verified.updates.channel,
             softlock_core::UpdateChannel::Dev,
@@ -2791,7 +2833,10 @@ mod owner_file_tests {
         let final_cfg = softlock_core::Config::parse(&final_doc).expect("final parse");
         assert!(!final_cfg.parsed().lock.show_clock);
         assert!(!final_cfg.parsed().updates.auto_check);
-        assert_eq!(final_cfg.parsed().updates.channel, softlock_core::UpdateChannel::Dev);
+        assert_eq!(
+            final_cfg.parsed().updates.channel,
+            softlock_core::UpdateChannel::Dev
+        );
     }
 
     #[test]
@@ -2866,5 +2911,62 @@ mod owner_file_tests {
         .err()
         .expect("failed readback must surface uncertainty");
         assert!(err[0].contains("could not verify effective settings"));
+    }
+
+    #[test]
+    fn d50_intervening_write_between_applied_and_readback_returns_conflict() {
+        use super::{RequestKind, ResponseKind};
+        let initial = softlock_core::UserConfig::default();
+        let initial_toml = initial.to_toml_document().expect("initial toml");
+
+        // Intervening writer reverts show_clock back to true and bumps revision to 3 before readback.
+        let mut requested = initial.clone();
+        requested.lock.show_clock = false;
+        let mut get_calls = 0usize;
+        let err = super::save_settings_with(
+            requested,
+            |req| match req {
+                RequestKind::GetConfig => {
+                    get_calls += 1;
+                    if get_calls == 1 {
+                        Ok(ResponseKind::Config {
+                            toml: initial_toml.clone(),
+                            revision: 1,
+                        })
+                    } else {
+                        Ok(ResponseKind::Config {
+                            toml: initial_toml.clone(),
+                            revision: 3,
+                        })
+                    }
+                }
+                RequestKind::PutConfig { .. } => Ok(ResponseKind::Applied),
+                _ => Err("unexpected".into()),
+            },
+            || false,
+        )
+        .err()
+        .expect("intervening write must never report synchronized success");
+        assert!(err[0].contains("changed concurrently"));
+
+        // Same guard on set_update_settings_with when an intervening writer reverts auto_check.
+        let mut pref_gets = 0usize;
+        let pref_err = super::set_update_settings_with(
+            Some(softlock_core::UpdateChannel::Dev),
+            Some(false),
+            |req| match req {
+                RequestKind::GetConfig => {
+                    pref_gets += 1;
+                    Ok(ResponseKind::Config {
+                        toml: initial_toml.clone(),
+                        revision: if pref_gets == 1 { 1 } else { 3 },
+                    })
+                }
+                RequestKind::PutConfig { .. } => Ok(ResponseKind::Applied),
+                _ => Err("unexpected".into()),
+            },
+        )
+        .expect_err("intervening preference overwrite must fail");
+        assert!(pref_err.contains("changed concurrently"));
     }
 }

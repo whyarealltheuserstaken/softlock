@@ -579,4 +579,105 @@ test.describe("SL-01B (D-8) and SL-02 (D-13) mocked Tauri adapter outcomes", () 
     await page.evaluate(() => (window as unknown as { __FINISH_SAVE__: () => void }).__FINISH_SAVE__());
     await expect(page.getByTestId("setup-wizard")).toHaveCount(0);
   });
+
+  test("D-51: external update preference returned in verified save syncs displayed checkbox and next payload", async ({
+    page,
+  }) => {
+    await page.route("**/src/ipc/bridge.ts*", async (route) => {
+      const response = await route.fetch();
+      const body = (await response.text()).replaceAll("import.meta.env.VITE_IPC_BRIDGE", '"tauri"');
+      await route.fulfill({ response, body });
+    });
+    await page.addInitScript((settings) => {
+      let seq = 1;
+      const dto = {
+        seq,
+        transport: "connected",
+        service_running: true,
+        locked: false,
+        state: "Unlocked",
+        lock_source: null,
+        service_version: "0.1.11",
+        last_self_check_utc_ms: 1797000000000,
+        config_offer: false,
+        config_errors: "",
+        notice: "",
+        config_hotkey: settings.lock.hotkey,
+      };
+      const upd = {
+        channel: "stable",
+        auto_check: true,
+        status: "idle",
+        current_version: "0.1.11",
+        available_version: null,
+        notes: "",
+        is_downgrade: false,
+        error: null,
+      };
+      const w = window as unknown as Record<string, unknown>;
+      w.__SENT__ = [];
+      let saveCall = 0;
+      w.__TAURI_INTERNALS__ = {
+        transformCallback: () => 0,
+        invoke: async (cmd: string, args?: Record<string, unknown>) => {
+          switch (cmd) {
+            case "plugin:event|listen":
+              return 1;
+            case "platform_status":
+              return { supported: true, message: null };
+            case "owner_view":
+              return { ...dto, seq: ++seq };
+            case "get_autostart":
+              return true;
+            case "update_state":
+              return { ...upd };
+            case "get_settings":
+              return structuredClone(settings);
+            case "save_settings": {
+              saveCall++;
+              const submitted = structuredClone(args?.settings as typeof settings);
+              (w.__SENT__ as boolean[]).push(submitted.updates.auto_check);
+              if (saveCall === 1) {
+                // External authority already changed auto_check to false; verified readback returns false.
+                submitted.updates.auto_check = false;
+                upd.auto_check = false;
+              }
+              return { applied: true, settings: submitted, errors: [] };
+            }
+            case "set_update_auto_check":
+              return {
+                ...upd,
+                status: "error",
+                error: "Update preferences changed concurrently; reload to verify",
+              };
+            default:
+              throw new Error(`unexpected cmd: ${cmd}`);
+          }
+        },
+      };
+    }, DEFAULT_SETTINGS);
+
+    await page.goto("/");
+    await expect(page.getByTestId("status-line")).toContainText("is off");
+    await expect(page.getByTestId("update-auto-check")).toBeChecked();
+
+    // First save returns verified readback with auto_check=false -> displayed checkbox MUST sync to false!
+    await page.getByTestId("show-clock").uncheck();
+    await page.getByTestId("save-settings").click();
+    await expect(page.getByTestId("settings-saved")).toBeVisible();
+    await expect(page.getByTestId("update-auto-check")).not.toBeChecked();
+    await expect(page.locator("main")).toHaveAttribute("data-update-auto-check", "off");
+
+    // Next unrelated save MUST submit auto_check=false too.
+    await page.getByTestId("show-clock").check();
+    await page.getByTestId("save-settings").click();
+    await expect(page.getByTestId("settings-saved")).toBeVisible();
+    const sent = await page.evaluate(() => (window as unknown as { __SENT__: boolean[] }).__SENT__);
+    expect(sent).toEqual([true, false]);
+
+    // Preference write returning explicit error MUST surface error without corrupting auto_check=false.
+    await page.getByTestId("update-auto-check").check();
+    await expect(page.getByTestId("update-status")).toContainText("changed concurrently");
+    await expect(page.getByTestId("update-auto-check")).not.toBeChecked();
+  });
 });

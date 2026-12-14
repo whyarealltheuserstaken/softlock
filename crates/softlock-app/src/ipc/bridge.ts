@@ -1238,7 +1238,19 @@ class TauriBridge implements IpcBridge {
   async saveSettings(settings: UserSettings): Promise<OwnerView> {
     const opId = ++this.nextOpId;
     this.latestSaveOpId = opId;
+    const valid = this.guard();
     return this.enqueueWrite(async () => {
+      if (!valid() || this.latestSaveOpId !== opId) {
+        return {
+          ...this.view,
+          settingsSaved: false,
+          lastSaveOp: {
+            opId,
+            kind: "stale",
+            message: "Save result superseded or session changed.",
+          },
+        };
+      }
       if (!this.view.editing) {
         this.view = {
           ...this.view,
@@ -1248,7 +1260,6 @@ class TauriBridge implements IpcBridge {
         this.emit();
         return this.view;
       }
-      const valid = this.guard();
       const startUpdatePrefGen = this.updatePrefGen;
       // Merge the latest confirmed update preferences right before sending on the serialized boundary.
       const payload = cloneSettings(settings);
@@ -1273,9 +1284,16 @@ class TauriBridge implements IpcBridge {
           if (this.updatePrefGen !== startUpdatePrefGen) {
             appliedSettings.updates = { ...this.view.settings.updates };
           }
+          const syncedChannel: UpdateChannelName =
+            appliedSettings.updates.channel === "dev" ? "dev" : "stable";
           this.view = {
             ...this.view,
             settings: appliedSettings,
+            update: {
+              ...this.view.update,
+              channel: syncedChannel,
+              autoCheck: appliedSettings.updates.auto_check,
+            },
             configHotkey: appliedSettings.lock.hotkey,
             configErrors: errText,
             configResult: "Applied",
@@ -1365,7 +1383,19 @@ class TauriBridge implements IpcBridge {
   async confirmSensitiveChange(approved = true): Promise<OwnerView> {
     const opId = ++this.nextOpId;
     this.latestSaveOpId = opId;
+    const valid = this.guard();
     return this.enqueueWrite(async () => {
+      if (!valid() || this.latestSaveOpId !== opId) {
+        return {
+          ...this.view,
+          settingsSaved: false,
+          lastSaveOp: {
+            opId,
+            kind: "stale",
+            message: "Confirmation result superseded or session changed.",
+          },
+        };
+      }
       const pending = this.view.pendingConfirmation;
       if (!pending || !approved) {
         return this.cancelSensitiveConfirmation();
@@ -1377,7 +1407,6 @@ class TauriBridge implements IpcBridge {
           lastSaveOp: { opId, kind: "unavailable", message: ui.lockedBanner },
         };
       }
-      const valid = this.guard();
       const startUpdatePrefGen = this.updatePrefGen;
       const payload = cloneSettings(pending.settings);
       payload.updates = { ...this.view.settings.updates };
@@ -1403,9 +1432,16 @@ class TauriBridge implements IpcBridge {
           if (this.updatePrefGen !== startUpdatePrefGen) {
             appliedSettings.updates = { ...this.view.settings.updates };
           }
+          const syncedChannel: UpdateChannelName =
+            appliedSettings.updates.channel === "dev" ? "dev" : "stable";
           this.view = {
             ...this.view,
             settings: appliedSettings,
+            update: {
+              ...this.view.update,
+              channel: syncedChannel,
+              autoCheck: appliedSettings.updates.auto_check,
+            },
             configHotkey: appliedSettings.lock.hotkey,
             pendingConfirmation: null,
             confirmError: null,
@@ -1597,8 +1633,9 @@ class TauriBridge implements IpcBridge {
   }
 
   async setUpdateChannel(channel: UpdateChannelName): Promise<OwnerView> {
+    const valid = this.guard();
     return this.enqueueWrite(async () => {
-      const valid = this.guard();
+      if (!valid() || !this.view.editing) return this.view;
       const updates = ++this.updates;
       try {
         const { invoke } = await import("@tauri-apps/api/core");
@@ -1615,8 +1652,9 @@ class TauriBridge implements IpcBridge {
   }
 
   async setUpdateAutoCheck(autoCheck: boolean): Promise<OwnerView> {
+    const valid = this.guard();
     return this.enqueueWrite(async () => {
-      const valid = this.guard();
+      if (!valid() || !this.view.editing) return this.view;
       const updates = ++this.updates;
       try {
         const { invoke } = await import("@tauri-apps/api/core");
@@ -1634,6 +1672,19 @@ class TauriBridge implements IpcBridge {
 
   private applyUpdate(dto: UpdateDto) {
     ++this.updates;
+    const isError = dto.status === "error" && Boolean(dto.error);
+    if (isError) {
+      this.view = {
+        ...this.view,
+        update: {
+          ...this.view.update,
+          status: "error",
+          error: dto.error,
+        },
+      };
+      this.emit();
+      return;
+    }
     ++this.updatePrefGen;
     const channel: UpdateChannelName = dto.channel === "dev" ? "dev" : "stable";
     this.view = {
