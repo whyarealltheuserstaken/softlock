@@ -455,4 +455,35 @@ test.describe("B-03B production AppShell mount", () => {
     await expect(page.getByTestId("lock")).toBeDisabled();
     await expect(page.getByTestId("autostart-toggle")).toBeDisabled();
   });
+
+  test("B-03C: context-sensitive Lock screen disclosure, live preview accuracy, and paired Home cards", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1150, height: 780 });
+    await page.goto("/");
+
+    // C1 Home: paired At the desk / Compatible software cards visible without fictional values
+    await expect(page.getByRole("heading", { name: "At the desk" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Compatible software" })).toBeVisible();
+
+    // C3 & C4 Lock screen: dim-percent hidden under Opaque, shown under Dimmed, value preserved
+    await page.locator("aside").getByRole("button", { name: "Lock screen", exact: true }).click();
+    await expect(page.getByTestId("dim-percent")).toHaveCount(0);
+    await expect(page.getByTestId("preview-contrast")).toBeVisible();
+    await expect(page.getByTestId("preview-date")).not.toHaveText("Saturday, December 12");
+
+    await page.getByTestId("display-dimmed").check();
+    await expect(page.getByTestId("dim-percent")).toBeVisible();
+    await page.getByTestId("dim-percent").fill("45");
+    await page.getByTestId("dim-percent").dispatchEvent("input");
+    await expect(page.getByTestId("dim-percent-value")).toHaveText("45%");
+
+    // Switching to See-through hides bg-color and dim-percent; returning to Dimmed preserves 45%
+    await page.getByTestId("display-transparent").check();
+    await expect(page.getByTestId("dim-percent")).toHaveCount(0);
+    await expect(page.getByTestId("bg-color")).toHaveCount(0);
+
+    await page.getByTestId("display-dimmed").check();
+    await expect(page.getByTestId("dim-percent-value")).toHaveText("45%");
+  });
 });
