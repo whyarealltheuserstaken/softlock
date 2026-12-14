@@ -223,20 +223,14 @@ pub fn accept_config() -> bool {
     if pending.is_empty() {
         return false;
     }
-    let previous = current_config();
-    let previous_hotkey = registered_hotkey();
-    let Some(revision) = config_revision() else {
-        return false;
-    };
-    match transact(RequestKind::PutConfig {
-        toml: pending.clone(),
-        base_revision: revision,
-    }) {
-        Ok(ResponseKind::Applied) => {
-            if !keep_hotkey_registered(&previous_hotkey, &pending, previous) {
-                publish_current();
-                return false;
-            }
+    match apply_document_and_register_with(
+        pending,
+        false,
+        transact,
+        || false,
+        replace_registered_hotkey,
+    ) {
+        Ok(_) => {
             CONFIG_OFFER.store(false, Ordering::Release);
             *PENDING_CONFIG
                 .lock()
@@ -248,13 +242,13 @@ pub fn accept_config() -> bool {
             publish_current();
             true
         }
-        Ok(ResponseKind::Invalid { errors }) => {
+        Err(errors) => {
             *CONFIG_ERRORS
                 .lock()
                 .unwrap_or_else(|poison| poison.into_inner()) = errors.join("\n");
+            publish_current();
             false
         }
-        _ => false,
     }
 }
 
@@ -386,14 +380,60 @@ where
     F: FnMut(RequestKind) -> Result<ResponseKind, String>,
     C: FnMut() -> bool,
 {
-    let verified = save_settings_and_register_with(next, tx, confirm, |_, _| true)?;
+    let verified = save_settings_and_register_with(next, tx, confirm, |_, _| {
+        HotkeyRegistrationOutcome::NewRegistered
+    })?;
     let toml = verified.to_toml_document().unwrap_or_default();
     let hotkey = actions::hotkey_from_document(&toml).unwrap_or_else(actions::default_hotkey);
     Ok((verified, hotkey, String::new(), toml))
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HotkeyRegistrationOutcome {
+    NewRegistered,
+    PreviousRestored,
+    NeitherRegistered,
+    Unknown,
+}
+
+impl HotkeyRegistrationOutcome {
+    fn to_lresult(self) -> isize {
+        match self {
+            Self::Unknown => 0,
+            Self::NewRegistered => 1,
+            Self::PreviousRestored => 2,
+            Self::NeitherRegistered => 3,
+        }
+    }
+
+    fn from_lresult(raw: isize) -> Self {
+        match raw {
+            1 => Self::NewRegistered,
+            2 => Self::PreviousRestored,
+            3 => Self::NeitherRegistered,
+            _ => Self::Unknown,
+        }
+    }
+}
+
 fn save_settings_and_register_with<F, C, R>(
-    mut next: softlock_core::UserConfig,
+    next: softlock_core::UserConfig,
+    tx: F,
+    confirm: C,
+    register: R,
+) -> Result<softlock_core::UserConfig, Vec<String>>
+where
+    F: FnMut(RequestKind) -> Result<ResponseKind, String>,
+    C: FnMut() -> bool,
+    R: FnMut(&actions::Hotkey, &actions::Hotkey) -> HotkeyRegistrationOutcome,
+{
+    let toml = next.to_toml_document()?;
+    apply_document_and_register_with(toml, true, tx, confirm, register)
+}
+
+fn apply_document_and_register_with<F, C, R>(
+    document: String,
+    preserve_authoritative_updates: bool,
     mut tx: F,
     mut confirm: C,
     mut register: R,
@@ -401,7 +441,7 @@ fn save_settings_and_register_with<F, C, R>(
 where
     F: FnMut(RequestKind) -> Result<ResponseKind, String>,
     C: FnMut() -> bool,
-    R: FnMut(&actions::Hotkey, &actions::Hotkey) -> bool,
+    R: FnMut(&actions::Hotkey, &actions::Hotkey) -> HotkeyRegistrationOutcome,
 {
     let _write_guard = CONFIG_WRITE_LOCK
         .lock()
@@ -416,10 +456,24 @@ where
     let Ok(previous_parsed) = softlock_core::Config::parse(&previous_toml) else {
         return Err(vec!["Could not read current settings".to_string()]);
     };
-    // D-13: Ordinary full-settings saves must retain authoritative update preferences
-    // from the same fresh document whose revision is being written.
-    next.updates = previous_parsed.parsed().updates.clone();
-    let toml = next.to_toml_document()?;
+    let (toml, expected_parsed) = if preserve_authoritative_updates {
+        // D-13: Ordinary full-settings saves must retain authoritative update preferences
+        // from the same fresh document whose revision is being written.
+        let Ok(mut parsed) = softlock_core::Config::parse(&document) else {
+            return Err(vec!["Invalid settings document".to_string()]);
+        };
+        let mut next = parsed.parsed().clone();
+        next.updates = previous_parsed.parsed().updates.clone();
+        let merged = next.to_toml_document()?;
+        parsed = softlock_core::Config::parse(&merged)
+            .map_err(|_| vec!["Invalid settings document".to_string()])?;
+        (merged, Some(parsed.parsed().clone()))
+    } else {
+        let parsed = softlock_core::Config::parse(&document)
+            .ok()
+            .map(|c| c.parsed().clone());
+        (document, parsed)
+    };
     let previous_hotkey =
         actions::hotkey_from_document(&previous_toml).unwrap_or_else(actions::default_hotkey);
     let new_hotkey = actions::hotkey_from_document(&toml).unwrap_or_else(actions::default_hotkey);
@@ -438,25 +492,49 @@ where
             let applied_revision = revision.saturating_add(1);
             // D-54: Register the new hotkey while holding CONFIG_WRITE_LOCK and compensate ONLY
             // against the exact applied_revision so an independent newer edit is never overwritten.
-            if !register(&previous_hotkey, &new_hotkey) {
-                *CONFIG_ERRORS
-                    .lock()
-                    .unwrap_or_else(|poison| poison.into_inner()) =
-                    "the new hotkey could not be registered".to_string();
-                return match tx(RequestKind::PutConfig {
-                    toml: previous_toml,
+            let reg = register(&previous_hotkey, &new_hotkey);
+            if reg != HotkeyRegistrationOutcome::NewRegistered {
+                let rollback_msg = match tx(RequestKind::PutConfig {
+                    toml: previous_toml.clone(),
                     base_revision: applied_revision,
                 }) {
-                    Ok(ResponseKind::Applied) => Err(vec![
-                        "Could not register that hotkey; kept the previous hotkey".to_string(),
-                    ]),
-                    Ok(ResponseKind::Conflict) => Err(vec![
-                        "Could not register that hotkey and settings changed concurrently; reload to reconcile".to_string(),
-                    ]),
-                    _ => Err(vec![
-                        "Could not register that hotkey and could not restore the previous settings; reload to reconcile".to_string(),
-                    ]),
+                    Ok(ResponseKind::Applied) => {
+                        let restored_rev = applied_revision.saturating_add(1);
+                        let verified_rollback = matches!(
+                            tx(RequestKind::GetConfig),
+                            Ok(ResponseKind::Config {
+                                toml: ref after_toml,
+                                revision: after_rev,
+                            }) if after_rev == restored_rev && after_toml == &previous_toml
+                        );
+                        if !verified_rollback {
+                            "Could not register that hotkey and could not verify restored settings; reload to reconcile"
+                        } else {
+                            match reg {
+                                HotkeyRegistrationOutcome::PreviousRestored => {
+                                    "Could not register that hotkey; kept the previous hotkey"
+                                }
+                                HotkeyRegistrationOutcome::NeitherRegistered => {
+                                    "Could not register that hotkey and the previous hotkey could not be restored; previous settings were restored"
+                                }
+                                HotkeyRegistrationOutcome::Unknown => {
+                                    "Hotkey registration status is unknown; previous settings were restored"
+                                }
+                                HotkeyRegistrationOutcome::NewRegistered => unreachable!(),
+                            }
+                        }
+                    }
+                    Ok(ResponseKind::Conflict) => {
+                        "Could not register that hotkey and settings changed concurrently; reload to reconcile"
+                    }
+                    _ => {
+                        "Could not register that hotkey and could not restore the previous settings; reload to reconcile"
+                    }
                 };
+                *CONFIG_ERRORS
+                    .lock()
+                    .unwrap_or_else(|poison| poison.into_inner()) = rollback_msg.to_string();
+                return Err(vec![rollback_msg.to_string()]);
             }
             // D-50: Verify effective authority state, revision progression, and intended fields
             // via fresh readback before reporting synchronized success.
@@ -476,7 +554,11 @@ where
                         .to_string(),
                 ]);
             };
-            if after_revision != applied_revision || effective.parsed() != &next {
+            if after_revision != applied_revision
+                || expected_parsed
+                    .as_ref()
+                    .is_some_and(|exp| effective.parsed() != exp)
+            {
                 return Err(vec![
                     "Settings changed concurrently after save; reload to verify".to_string(),
                 ]);
@@ -1013,44 +1095,21 @@ fn refresh_hotkey() {
         .unwrap_or_else(|poison| poison.into_inner()) = label;
 }
 
-/// After `PutConfig` returns Applied, register the new chord. A failure puts
-/// the previous document back and leaves the old chord registered.
-fn keep_hotkey_registered(
-    previous_hotkey: &actions::Hotkey,
-    applied: &str,
-    previous_document: Option<String>,
-) -> bool {
-    let new_hotkey = actions::hotkey_from_document(applied).unwrap_or_else(actions::default_hotkey);
-    if replace_registered_hotkey(previous_hotkey, &new_hotkey) {
-        return true;
-    }
-    if let Some(document) = previous_document
-        && let Some(revision) = config_revision()
-    {
-        let _ = transact(RequestKind::PutConfig {
-            toml: document,
-            base_revision: revision,
-        });
-    }
-    *CONFIG_ERRORS
-        .lock()
-        .unwrap_or_else(|poison| poison.into_inner()) =
-        "the new hotkey could not be registered".to_string();
-    false
-}
-
 struct HotkeySwap<'a> {
     previous: &'a actions::Hotkey,
     next: &'a actions::Hotkey,
 }
 
-fn replace_registered_hotkey(previous: &actions::Hotkey, next: &actions::Hotkey) -> bool {
+fn replace_registered_hotkey(
+    previous: &actions::Hotkey,
+    next: &actions::Hotkey,
+) -> HotkeyRegistrationOutcome {
     if same_hotkey(previous, next) {
-        return true;
+        return HotkeyRegistrationOutcome::NewRegistered;
     }
     let raw = WINDOW.load(Ordering::Acquire);
     if raw == 0 {
-        return true;
+        return HotkeyRegistrationOutcome::NewRegistered;
     }
     let hwnd = HWND(raw as *mut core::ffi::c_void);
     let owner_tid = unsafe { GetWindowThreadProcessId(hwnd, None) };
@@ -1061,36 +1120,33 @@ fn replace_registered_hotkey(previous: &actions::Hotkey, next: &actions::Hotkey)
     let swap = HotkeySwap { previous, next };
     let ptr = (&raw const swap) as isize;
     let res = unsafe { SendMessageW(hwnd, WM_REPLACE_HOTKEY, Some(WPARAM(0)), Some(LPARAM(ptr))) };
-    res.0 != 0
+    HotkeyRegistrationOutcome::from_lresult(res.0)
 }
 
 fn replace_registered_hotkey_on_window_thread(
     hwnd: HWND,
     previous: &actions::Hotkey,
     next: &actions::Hotkey,
-) -> bool {
+) -> HotkeyRegistrationOutcome {
     unsafe {
         let _ = windows::Win32::System::RemoteDesktop::WTSUnRegisterSessionNotification(hwnd);
         let _ = UnregisterHotKey(Some(hwnd), 1);
     }
     if register_hotkey(hwnd, next) {
         HOTKEY_STATE.store(HOTKEY_REGISTERED, Ordering::Release);
-        return true;
+        return HotkeyRegistrationOutcome::NewRegistered;
     }
     *CONFIG_ERRORS
         .lock()
         .unwrap_or_else(|poison| poison.into_inner()) =
         "the new hotkey could not be registered".to_string();
-    let restored = register_hotkey(hwnd, previous);
-    HOTKEY_STATE.store(
-        if restored || register_hotkey(hwnd, previous) {
-            HOTKEY_REGISTERED
-        } else {
-            HOTKEY_FAILED
-        },
-        Ordering::Release,
-    );
-    false
+    if register_hotkey(hwnd, previous) {
+        HOTKEY_STATE.store(HOTKEY_REGISTERED, Ordering::Release);
+        HotkeyRegistrationOutcome::PreviousRestored
+    } else {
+        HOTKEY_STATE.store(HOTKEY_FAILED, Ordering::Release);
+        HotkeyRegistrationOutcome::NeitherRegistered
+    }
 }
 
 fn register_hotkey(hwnd: HWND, hotkey: &actions::Hotkey) -> bool {
@@ -1201,28 +1257,26 @@ fn observe_config(seen: &mut String) {
         *seen = disk.clone();
         match action {
             actions::ConfigDisk::Save => {
-                let previous_hotkey = registered_hotkey();
-                if let Some(revision) = config_revision() {
-                    match transact(RequestKind::PutConfig {
-                        toml: disk,
-                        base_revision: revision,
-                    }) {
-                        Ok(ResponseKind::Invalid { errors }) => {
-                            *CONFIG_ERRORS
-                                .lock()
-                                .unwrap_or_else(|poison| poison.into_inner()) = errors.join("\n");
-                            publish_current();
-                        }
-                        Ok(ResponseKind::Applied) => {
-                            if keep_hotkey_registered(&previous_hotkey, seen, Some(effective)) {
-                                *CONFIG_ERRORS
-                                    .lock()
-                                    .unwrap_or_else(|poison| poison.into_inner()) = String::new();
-                            }
-                            refresh_hotkey();
-                            publish_current();
-                        }
-                        _ => {}
+                match apply_document_and_register_with(
+                    disk,
+                    false,
+                    transact,
+                    || false,
+                    replace_registered_hotkey,
+                ) {
+                    Ok(_) => {
+                        *CONFIG_ERRORS
+                            .lock()
+                            .unwrap_or_else(|poison| poison.into_inner()) = String::new();
+                        refresh_hotkey();
+                        publish_current();
+                    }
+                    Err(errors) => {
+                        *CONFIG_ERRORS
+                            .lock()
+                            .unwrap_or_else(|poison| poison.into_inner()) = errors.join("\n");
+                        refresh_hotkey();
+                        publish_current();
                     }
                 }
             }
@@ -1931,8 +1985,9 @@ unsafe extern "system" fn wndproc(
                 return LRESULT(0);
             }
             let swap = unsafe { &*(lparam.0 as *const HotkeySwap<'_>) };
-            let ok = replace_registered_hotkey_on_window_thread(hwnd, swap.previous, swap.next);
-            LRESULT(isize::from(ok))
+            let outcome =
+                replace_registered_hotkey_on_window_thread(hwnd, swap.previous, swap.next);
+            LRESULT(outcome.to_lresult())
         }
         WM_DESTROY => {
             remove_tray(hwnd);
@@ -2611,7 +2666,10 @@ mod owner_file_tests {
         *CONFIG_ERRORS
             .lock()
             .unwrap_or_else(|poison| poison.into_inner()) = String::new();
-        assert!(!replace_registered_hotkey(&old, &new));
+        assert_eq!(
+            replace_registered_hotkey(&old, &new),
+            super::HotkeyRegistrationOutcome::PreviousRestored
+        );
         unsafe {
             let _ = UnregisterHotKey(Some(blocker), 2);
         }
@@ -2753,8 +2811,9 @@ mod owner_file_tests {
             let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
         }
         let _ = ui.join();
-        assert!(
+        assert_eq!(
             replaced,
+            super::HotkeyRegistrationOutcome::NewRegistered,
             "cross-thread hotkey replacement failed with err={}",
             super::HOTKEY_ERROR.load(Ordering::Acquire)
         );
@@ -3008,21 +3067,26 @@ mod owner_file_tests {
 
     #[test]
     fn d54_hotkey_registration_refusal_compensates_only_at_exact_applied_revision() {
-        use super::{RequestKind, ResponseKind};
+        use super::{HotkeyRegistrationOutcome, RequestKind, ResponseKind};
         let initial = softlock_core::UserConfig::default();
         let initial_toml = initial.to_toml_document().expect("initial toml");
         let mut changed = initial.clone();
         changed.lock.hotkey = "Ctrl+Alt+Shift+K".to_string();
+        let changed_toml = changed.to_toml_document().expect("changed toml");
 
-        // 1. Clean compensation at applied_revision = 11 (base 10 + 1).
+        // 1. Clean compensation with PreviousRestored + verified rollback readback -> may report kept previous hotkey.
         let mut puts = Vec::new();
+        let mut gets = 0usize;
         let err = super::save_settings_and_register_with(
             changed.clone(),
             |req| match req {
-                RequestKind::GetConfig => Ok(ResponseKind::Config {
-                    toml: initial_toml.clone(),
-                    revision: 10,
-                }),
+                RequestKind::GetConfig => {
+                    gets += 1;
+                    Ok(ResponseKind::Config {
+                        toml: initial_toml.clone(),
+                        revision: if gets == 1 { 10 } else { 12 },
+                    })
+                }
                 RequestKind::PutConfig {
                     toml,
                     base_revision,
@@ -3033,7 +3097,7 @@ mod owner_file_tests {
                 _ => Err("unexpected".into()),
             },
             || false,
-            |_, _| false,
+            |_, _| HotkeyRegistrationOutcome::PreviousRestored,
         )
         .expect_err("registration failure must return error");
         assert_eq!(puts.len(), 2);
@@ -3045,7 +3109,77 @@ mod owner_file_tests {
         assert_eq!(puts[1].0, initial_toml);
         assert!(err[0].contains("kept the previous hotkey"));
 
-        // 2. Competing writer advanced revision before compensation -> Conflict must NOT retry or overwrite.
+        // 2. NeitherRegistered -> MUST NEVER claim previous hotkey was kept even if config rollback succeeded.
+        let mut nr_gets = 0usize;
+        let nr_err = super::save_settings_and_register_with(
+            changed.clone(),
+            |req| match req {
+                RequestKind::GetConfig => {
+                    nr_gets += 1;
+                    Ok(ResponseKind::Config {
+                        toml: initial_toml.clone(),
+                        revision: if nr_gets == 1 { 10 } else { 12 },
+                    })
+                }
+                RequestKind::PutConfig { .. } => Ok(ResponseKind::Applied),
+                _ => Err("unexpected".into()),
+            },
+            || false,
+            |_, _| HotkeyRegistrationOutcome::NeitherRegistered,
+        )
+        .expect_err("lost registration must return error");
+        assert!(!nr_err[0].contains("kept the previous hotkey"));
+        assert!(nr_err[0].contains("previous hotkey could not be restored"));
+
+        // 3. Unknown registration outcome -> MUST NEVER claim previous hotkey was kept.
+        let mut unk_gets = 0usize;
+        let unk_err = super::save_settings_and_register_with(
+            changed.clone(),
+            |req| match req {
+                RequestKind::GetConfig => {
+                    unk_gets += 1;
+                    Ok(ResponseKind::Config {
+                        toml: initial_toml.clone(),
+                        revision: if unk_gets == 1 { 10 } else { 12 },
+                    })
+                }
+                RequestKind::PutConfig { .. } => Ok(ResponseKind::Applied),
+                _ => Err("unexpected".into()),
+            },
+            || false,
+            |_, _| HotkeyRegistrationOutcome::Unknown,
+        )
+        .expect_err("unknown registration must return error");
+        assert!(!unk_err[0].contains("kept the previous hotkey"));
+        assert!(unk_err[0].contains("registration status is unknown"));
+
+        // 4. Rollback Applied but post-rollback readback diverges -> report reconciliation needed.
+        let mut div_gets = 0usize;
+        let div_err = super::save_settings_and_register_with(
+            changed.clone(),
+            |req| match req {
+                RequestKind::GetConfig => {
+                    div_gets += 1;
+                    Ok(ResponseKind::Config {
+                        toml: if div_gets == 1 {
+                            initial_toml.clone()
+                        } else {
+                            changed_toml.clone()
+                        },
+                        revision: if div_gets == 1 { 10 } else { 13 },
+                    })
+                }
+                RequestKind::PutConfig { .. } => Ok(ResponseKind::Applied),
+                _ => Err("unexpected".into()),
+            },
+            || false,
+            |_, _| HotkeyRegistrationOutcome::PreviousRestored,
+        )
+        .expect_err("diverged rollback readback must fail");
+        assert!(!div_err[0].contains("kept the previous hotkey"));
+        assert!(div_err[0].contains("could not verify restored settings"));
+
+        // 5. Competing writer advanced revision before compensation -> Conflict must NOT retry or overwrite.
         let mut conflict_puts = 0usize;
         let conflict_err = super::save_settings_and_register_with(
             changed.clone(),
@@ -3065,13 +3199,13 @@ mod owner_file_tests {
                 _ => Err("unexpected".into()),
             },
             || false,
-            |_, _| false,
+            |_, _| HotkeyRegistrationOutcome::PreviousRestored,
         )
         .expect_err("conflicting compensation must report concurrency");
         assert_eq!(conflict_puts, 2, "must not retry compensation on conflict");
         assert!(conflict_err[0].contains("changed concurrently"));
 
-        // 3. Transport failure during compensation -> report unresolved rollback honestly.
+        // 6. Transport failure during compensation -> report unresolved rollback honestly.
         let mut disconnect_puts = 0usize;
         let disc_err = super::save_settings_and_register_with(
             changed,
@@ -3091,9 +3225,41 @@ mod owner_file_tests {
                 _ => Err("unexpected".into()),
             },
             || false,
-            |_, _| false,
+            |_, _| HotkeyRegistrationOutcome::PreviousRestored,
         )
         .expect_err("failed compensation must report unresolved state");
         assert!(disc_err[0].contains("could not restore the previous settings"));
+
+        // 7. Offer / disk-watcher path uses the same exact-revision bounded compensation (no retry on conflict).
+        let mut offer_puts = Vec::new();
+        let offer_err = super::apply_document_and_register_with(
+            changed_toml,
+            false,
+            |req| match req {
+                RequestKind::GetConfig => Ok(ResponseKind::Config {
+                    toml: initial_toml.clone(),
+                    revision: 20,
+                }),
+                RequestKind::PutConfig {
+                    toml,
+                    base_revision,
+                } => {
+                    offer_puts.push((toml, base_revision));
+                    if offer_puts.len() == 1 {
+                        Ok(ResponseKind::Applied)
+                    } else {
+                        Ok(ResponseKind::Conflict)
+                    }
+                }
+                _ => Err("unexpected".into()),
+            },
+            || false,
+            |_, _| HotkeyRegistrationOutcome::NeitherRegistered,
+        )
+        .expect_err("offer path conflict must preserve newer revision");
+        assert_eq!(offer_puts.len(), 2);
+        assert_eq!(offer_puts[0].1, 20);
+        assert_eq!(offer_puts[1].1, 21);
+        assert!(offer_err[0].contains("changed concurrently"));
     }
 }

@@ -1081,7 +1081,8 @@ class TauriBridge implements IpcBridge {
   private view = emptyView();
   private generation = 0;
   private seq = -1;
-  private updates = 0;
+  private telemetryGen = 0;
+  private prefCmdGen = 0;
   private stop: Array<() => void> = [];
   private checking = false;
   private validity = 0;
@@ -1284,23 +1285,12 @@ class TauriBridge implements IpcBridge {
           if (this.updatePrefGen !== startUpdatePrefGen) {
             appliedSettings.updates = { ...this.view.settings.updates };
           }
-          const syncedChannel: UpdateChannelName =
-            appliedSettings.updates.channel === "dev" ? "dev" : "stable";
-          ++this.updatePrefGen;
-          this.view = {
-            ...this.view,
-            settings: appliedSettings,
-            update: {
-              ...this.view.update,
-              channel: syncedChannel,
-              autoCheck: appliedSettings.updates.auto_check,
-            },
-            configHotkey: appliedSettings.lock.hotkey,
+          this.adoptAuthoritativeSettings(appliedSettings, {
             configErrors: errText,
             configResult: "Applied",
             settingsSaved: true,
             lastSaveOp: { opId, kind: "succeeded", message: null },
-          };
+          });
         } else {
           // D-41: Rejected save must never replace effective settings or hotkey.
           this.view = {
@@ -1433,24 +1423,13 @@ class TauriBridge implements IpcBridge {
           if (this.updatePrefGen !== startUpdatePrefGen) {
             appliedSettings.updates = { ...this.view.settings.updates };
           }
-          const syncedChannel: UpdateChannelName =
-            appliedSettings.updates.channel === "dev" ? "dev" : "stable";
-          ++this.updatePrefGen;
-          this.view = {
-            ...this.view,
-            settings: appliedSettings,
-            update: {
-              ...this.view.update,
-              channel: syncedChannel,
-              autoCheck: appliedSettings.updates.auto_check,
-            },
-            configHotkey: appliedSettings.lock.hotkey,
+          this.adoptAuthoritativeSettings(appliedSettings, {
             pendingConfirmation: null,
             confirmError: null,
             configErrors: "",
             settingsSaved: true,
             lastSaveOp: { opId, kind: "succeeded", message: null },
-          };
+          });
         } else {
           this.view = {
             ...this.view,
@@ -1505,9 +1484,16 @@ class TauriBridge implements IpcBridge {
       const dto = await invoke<ViewDto>("accept_config");
       if (!valid() || dto.seq < this.seq) return;
       this.apply(dto);
+      const startPrefGen = this.updatePrefGen;
       const settings = await invoke<UserSettings>("get_settings");
-      if (valid() && this.seq === dto.seq && !this.view.locked && !this.view.configOffer) {
-        this.view = { ...this.view, settings, configResult: "Applied" };
+      if (
+        valid() &&
+        this.seq === dto.seq &&
+        this.updatePrefGen === startPrefGen &&
+        !this.view.locked &&
+        !this.view.configOffer
+      ) {
+        this.adoptAuthoritativeSettings(settings, { configResult: "Applied" });
         this.emit();
       }
     } catch {
@@ -1602,11 +1588,11 @@ class TauriBridge implements IpcBridge {
     };
     this.emit();
     const valid = this.guard();
-    const updates = ++this.updates;
+    const telemetryId = ++this.telemetryGen;
     try {
       const { invoke } = await import("@tauri-apps/api/core");
       const dto = await invoke<UpdateDto>("check_updates");
-      if (!valid() || updates !== this.updates) return this.view;
+      if (!valid() || telemetryId !== this.telemetryGen) return this.view;
       this.applyUpdateTelemetry(dto);
     } catch {
       if (!valid()) return this.view;
@@ -1618,13 +1604,13 @@ class TauriBridge implements IpcBridge {
 
   async installUpdate(confirmDowngrade: boolean): Promise<OwnerView> {
     const valid = this.guard();
-    const updates = ++this.updates;
+    const telemetryId = ++this.telemetryGen;
     try {
       const { invoke } = await import("@tauri-apps/api/core");
       const dto = await invoke<UpdateDto>("install_update", {
         confirmDowngrade,
       });
-      if (!valid() || updates !== this.updates) return this.view;
+      if (!valid() || telemetryId !== this.telemetryGen) return this.view;
       this.applyUpdateTelemetry(dto);
     } catch {
       if (!valid()) return this.view;
@@ -1638,11 +1624,11 @@ class TauriBridge implements IpcBridge {
     const valid = this.guard();
     return this.enqueueWrite(async () => {
       if (!valid() || !this.view.editing) return this.view;
-      const updates = ++this.updates;
+      const prefId = ++this.prefCmdGen;
       try {
         const { invoke } = await import("@tauri-apps/api/core");
         const dto = await invoke<UpdateDto>("set_update_channel", { channel });
-        if (!valid() || updates !== this.updates) return this.view;
+        if (!valid() || prefId !== this.prefCmdGen) return this.view;
         this.applyUpdatePreferences(dto);
       } catch {
         if (!valid()) return this.view;
@@ -1657,11 +1643,11 @@ class TauriBridge implements IpcBridge {
     const valid = this.guard();
     return this.enqueueWrite(async () => {
       if (!valid() || !this.view.editing) return this.view;
-      const updates = ++this.updates;
+      const prefId = ++this.prefCmdGen;
       try {
         const { invoke } = await import("@tauri-apps/api/core");
         const dto = await invoke<UpdateDto>("set_update_auto_check", { autoCheck });
-        if (!valid() || updates !== this.updates) return this.view;
+        if (!valid() || prefId !== this.prefCmdGen) return this.view;
         this.applyUpdatePreferences(dto);
       } catch {
         if (!valid()) return this.view;
@@ -1670,6 +1656,26 @@ class TauriBridge implements IpcBridge {
       }
       return this.view;
     });
+  }
+
+  // D-51: Centralize authoritative settings adoption so initial load, accepted external offers,
+  // reconnects, and verified saves always project channel/auto_check atomically into both models.
+  private adoptAuthoritativeSettings(settings: UserSettings, extra: Partial<OwnerView> = {}) {
+    const cloned = cloneSettings(settings);
+    const syncedChannel: UpdateChannelName =
+      cloned.updates.channel === "dev" ? "dev" : "stable";
+    ++this.updatePrefGen;
+    this.view = {
+      ...this.view,
+      ...extra,
+      settings: cloned,
+      configHotkey: cloned.lock.hotkey,
+      update: {
+        ...this.view.update,
+        channel: syncedChannel,
+        autoCheck: cloned.updates.auto_check,
+      },
+    };
   }
 
   // D-51: Telemetry events and check/install responses NEVER mutate committed update preferences
@@ -1693,7 +1699,6 @@ class TauriBridge implements IpcBridge {
   }
 
   private applyUpdatePreferences(dto: UpdateDto) {
-    ++this.updates;
     const isError = dto.status === "error" && Boolean(dto.error);
     if (isError) {
       this.view = {
@@ -1719,10 +1724,11 @@ class TauriBridge implements IpcBridge {
         },
       },
       update: {
+        ...this.view.update,
         channel,
         autoCheck: dto.auto_check,
         status: dto.status as UpdateView["status"],
-        currentVersion: dto.current_version,
+        currentVersion: dto.current_version || this.view.update.currentVersion,
         availableVersion: dto.available_version,
         notes: dto.notes,
         publishedAt: dto.published_at ?? null,
@@ -1768,25 +1774,17 @@ class TauriBridge implements IpcBridge {
     try {
       const { invoke } = await import("@tauri-apps/api/core");
       if (!current()) return;
+      const startPrefGen = this.updatePrefGen;
       const settings = cloneSettings(await invoke<UserSettings>("get_settings"));
-      if (!current()) return;
-      const syncedChannel: UpdateChannelName =
-        settings.updates.channel === "dev" ? "dev" : "stable";
-      this.view = {
-        ...this.view,
-        settings,
-        update: {
-          ...this.view.update,
-          channel: syncedChannel,
-          autoCheck: settings.updates.auto_check,
-        },
+      if (!current() || this.updatePrefGen !== startPrefGen) return;
+      this.adoptAuthoritativeSettings(settings, {
         settingsLoaded: true,
         editing: !this.view.configOffer,
-      };
+      });
       this.emit();
-      const updates = this.updates;
+      const telemetryId = this.telemetryGen;
       const upd = await invoke<UpdateDto>("update_state");
-      if (current() && updates === this.updates) this.applyUpdateTelemetry(upd);
+      if (current() && telemetryId === this.telemetryGen) this.applyUpdateTelemetry(upd);
     } catch {
       // Unreadable settings stay disabled. An update error cannot change protection.
     }
