@@ -18,3 +18,6 @@ Allow offline compiled UI and disposable guest-only visual trial of #132. Reject
 
 ## R8-01 · 13 Dec 2026 · withhold combined integration
 Both heads green, independent stale-event and initial-read probes fail. Retain both histories separately until [R8 corrections](development/assignments/R8.md) pass. Avoid shipping a misleading status. Allow immediate service-free visual evaluation in the local QA WebView2 host with original dist. Trade-off is no Tauri backend coverage. No product dependency or security policy change.
+
+## R9-01 · 13 Dec 2026 · page implementation approved separately
+Hold combined acceptance for reproduced receipt, registration and stale protection defects. Avoid coupling visual progress to the Windows installer or storage track. Authorize [production B-03C](development/assignments/B-03C.md) on the UI lineage with serial App.svelte ownership and independent gates. No change to authentication, system policy or release authorization. Reconsider combined merge after [corrections](development/assignments/R9.md).

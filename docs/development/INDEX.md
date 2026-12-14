@@ -1,3 +1,5 @@
+> **R9 · 13 Dec 2026 · Current** — [Neon corrections](assignments/R9.md) and [B-03C authorized](assignments/B-03C.md) · [Evidence](../testing/R9/README.md). #130 4c6e823 and #132 a5196b9 REQUIRED CHANGES. Combined merge held. UI-only viewer tested. No physical or release approval. Earlier intake historical.
+
 > **R8 · 13 Dec 2026 · Current** — [Neon correction and integration gates](assignments/R8.md) · [Evidence](../testing/R8/README.md). #130 456c745 and #132 eb12b5b REQUIRED CHANGES despite green workflows. UI-only Windows viewer tested. No combined build or release. Prior intake historical.
 
 > **R7 · 13 Dec 2026 · Current** — [Neon C3 and B-03B.1](assignments/R7.md) · [Evidence](../testing/R7/README.md). #130 60aed8c and #132 27c8eb6 REQUIRED CHANGES. Separate UI-only visual review available. App.svelte conflict, no combined branch or release. Prior intake below historical.

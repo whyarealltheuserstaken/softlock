@@ -1,3 +1,8 @@
+# R9 superseding dispositions · 13 December 2026
+[Tests](../testing/R9/README.md) · [#130](reviews/PR130-05.md) · [#132](reviews/PR132-03.md) · [Corrections](assignments/R9.md)
+- D-50 failure mapping verified by source, actual task panic not induced. D-51 partial. Late telemetry event passes. External offer leaves stale checkbox and concurrent update check swallows successful preference receipt. D-54 partial. Exact ordinary compensation conflict passes. Old registration claim fails under double refusal. Watcher and offer still use old helper. C5 assigned at 4c6e823.
+- D-1 and D-53 partial at a5196b9. Delayed startup and ordered reconnect pass. Late unsequenced action, contradictory duplicate and publisher lifetime gates remain. B-03B.3 assigned.
+- D-14 durable persistence open. D-38 privilege blocked. D-47 timing unqualified. MSI Windows 2025 cancelled. D-13 ordinary orders, D-39 through D-49 prior verified scopes and D-52 retained. Other dispositions unchanged.
 # R8 superseding rows · 13 December 2026
 [Independent evidence](../testing/R8/README.md) · [#130](reviews/PR130-04.md) · [#132](reviews/PR132-02.md) · [Neon](assignments/R8.md)
 - D-13 two ordinary orders verified. D-50 competing write corrected, public error edge cases remain. D-51 direct reply corrected, delayed event REOPENED. D-52 VERIFIED formatting. Engineering 456c745.
