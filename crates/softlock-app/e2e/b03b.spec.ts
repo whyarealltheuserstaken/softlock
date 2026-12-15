@@ -625,5 +625,19 @@ test.describe("B-03B production AppShell mount", () => {
     await push({ publisher_id: "pub-A", seq: 99, state: "Locked", locked: true, service_version: "A-99" });
     await expect(page.getByTestId("status-line")).toContainText("is off");
     await expect(page.getByTestId("service-version")).toHaveText("B-1");
+
+    // 6. D-56 (epoch10): malformed replacement publisher C (seq=-1) MUST NOT retire valid pub-B,
+    // valid pub-B seq=2 MUST recover, and untagged event MUST NOT hijack the ordered channel.
+    await push({ publisher_id: "pub-C", seq: -1, service_version: "malformed" });
+    await expect(page.getByTestId("status-line")).toContainText("status unknown");
+    await expect(page.getByTestId("lock")).toBeDisabled();
+    await push({ publisher_id: "pub-B", seq: 2, service_version: "B-2" });
+    await expect(page.getByTestId("status-line")).toContainText("is off");
+    await expect(page.getByTestId("service-version")).toHaveText("B-2");
+    await expect(page.getByTestId("lock")).toBeEnabled();
+    await push({ seq: 1, service_version: "untagged", state: "Locked", locked: true });
+    await expect(page.getByTestId("status-line")).toContainText("is off");
+    await expect(page.getByTestId("service-version")).toHaveText("B-2");
+    await expect(page.getByTestId("lock")).toBeEnabled();
   });
 });

@@ -1460,21 +1460,43 @@ class TauriBridge implements IpcBridge {
 
   private apply(dto: ViewDto) {
     if (this.view.quit) return;
-    if (typeof dto?.publisher_id === "string" && dto.publisher_id.length > 0) {
-      if (this.supersededPublishers.has(dto.publisher_id)) return;
-      if (this.publisherId !== null && this.publisherId !== dto.publisher_id) {
+    // D-56: Validate sequence and transport BEFORE retiring any established publisher epoch,
+    // and reject untagged downgrades once an ordered publisher is established.
+    if (dto?.seq !== undefined && (!Number.isSafeInteger(dto.seq) || dto.seq < 0)) {
+      this.view = failClosed(this.view);
+      this.emit();
+      return;
+    }
+    const hasPublisher = typeof dto?.publisher_id === "string" && dto.publisher_id.length > 0;
+    if (this.publisherId !== null && !hasPublisher) {
+      return;
+    }
+    const transportOk =
+      dto.transport === undefined ? dto.service_running === true : dto.transport === "connected";
+    const connected = transportOk && dto.service_running === true;
+    const known =
+      connected &&
+      typeof dto.state === "string" &&
+      KNOWN_STATES.has(dto.state) &&
+      dto.locked === (dto.state !== "Unlocked");
+    if (hasPublisher) {
+      const nextPub = dto.publisher_id!;
+      if (this.supersededPublishers.has(nextPub)) return;
+      if (this.publisherId !== null && this.publisherId !== nextPub) {
+        // Require a valid non-negative integer sequence and valid connected/known payload
+        // before retiring the active publisher epoch.
+        if (dto?.seq === undefined || !known) {
+          this.view = failClosed(this.view);
+          this.emit();
+          return;
+        }
         this.supersededPublishers.add(this.publisherId);
         this.seq = 0;
         this.lastSeqDtoKey = null;
       }
-      this.publisherId = dto.publisher_id;
+      this.publisherId = nextPub;
     }
     if (dto?.seq !== undefined) {
-      if (!Number.isSafeInteger(dto.seq) || dto.seq < 0) {
-        this.view = failClosed(this.view);
-        this.emit();
-        return;
-      }
       const dtoKey = JSON.stringify({
         transport: dto.transport ?? null,
         service_running: dto.service_running,
@@ -1494,14 +1516,6 @@ class TauriBridge implements IpcBridge {
       this.seq = dto.seq;
       this.lastSeqDtoKey = dtoKey;
     }
-    const transportOk =
-      dto.transport === undefined ? dto.service_running === true : dto.transport === "connected";
-    const connected = transportOk && dto.service_running === true;
-    const known =
-      connected &&
-      typeof dto.state === "string" &&
-      KNOWN_STATES.has(dto.state) &&
-      dto.locked === (dto.state !== "Unlocked");
     const state = known ? dto.state : "Unknown";
     const source = dto.lock_source;
     const sources =
