@@ -21,3 +21,6 @@ Both heads green, independent stale-event and initial-read probes fail. Retain b
 
 ## R9-01 · 13 Dec 2026 · page implementation approved separately
 Hold combined acceptance for reproduced receipt, registration and stale protection defects. Avoid coupling visual progress to the Windows installer or storage track. Authorize [production B-03C](development/assignments/B-03C.md) on the UI lineage with serial App.svelte ownership and independent gates. No change to authentication, system policy or release authorization. Reconsider combined merge after [corrections](development/assignments/R9.md).
+
+## R10-01 · 14 Dec 2026 · personal use withheld
+Prefer separate service-free #133 visual evaluation until [R10 gates](testing/R10/ALPHA.md) pass. Combined merge and installer blocked by source defects and failed CI. A passing individual MSI job cannot qualify a merged client. Permit preparation of isolated lab fixtures and tests now. Revisit on exact corrected heads and physical evidence. No main changes or release.

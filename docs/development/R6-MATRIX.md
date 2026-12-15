@@ -1,3 +1,9 @@
+# R10 superseding dispositions · 14 December 2026
+[Evidence](../testing/R10/README.md) · [Assignments](assignments/R10.md) · [Qualification](../testing/R10/ALPHA.md). D-55–59 recorded by independent review today, open with no verified fix.
+- [#130](reviews/PR130-06.md) 276a7c8. D-51 VERIFIED mock. D-54 compensation VERIFIED controlled registrar only. D-55 CI blocker CONFIRMED unused config_revision. D-59 P0 DISCOVERED potential session notification loss on hotkey swap and unsupported registration success. Native test required.
+- [#132](reviews/PR132-04.md) eb9b961. D-1/53 delayed action and conflicting duplicates pass. D-56 P0 CONFIRMED mock epoch retirement before validation, stale untagged acceptance. Native lifetime qualification pending.
+- [#133](reviews/PR133-01.md) 053cdba. D-57 P0 CONFIRMED five transitions show Ready. D-58 P0 CONFIRMED draft visibility and shortcut presented as effective. UI head lacks #132. Draft preservation and sampled accessibility pass.
+- D-14 durable config, D-38 symlink fixture and D-47 timing remain open. Current branch MSI checks green including Windows 2025. No combined proof. Earlier dispositions otherwise retained.
 # R9 superseding dispositions · 13 December 2026
 [Tests](../testing/R9/README.md) · [#130](reviews/PR130-05.md) · [#132](reviews/PR132-03.md) · [Corrections](assignments/R9.md)
 - D-50 failure mapping verified by source, actual task panic not induced. D-51 partial. Late telemetry event passes. External offer leaves stale checkbox and concurrent update check swallows successful preference receipt. D-54 partial. Exact ordinary compensation conflict passes. Old registration claim fails under double refusal. Watcher and offer still use old helper. C5 assigned at 4c6e823.

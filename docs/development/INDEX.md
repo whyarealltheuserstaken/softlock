@@ -1,3 +1,5 @@
+> **R10 · 14 Dec 2026 · Current** — [Neon corrections](assignments/R10.md) · [Qualification](../testing/R10/ALPHA.md) · [Evidence](../testing/R10/README.md). #130 276a7c8, #132 eb9b961 and #133 053cdba REQUIRED CHANGES. Service-free visual review only. No combined candidate, private alpha or release. Prior intake historical.
+
 > **R9 · 13 Dec 2026 · Current** — [Neon corrections](assignments/R9.md) and [B-03C authorized](assignments/B-03C.md) · [Evidence](../testing/R9/README.md). #130 4c6e823 and #132 a5196b9 REQUIRED CHANGES. Combined merge held. UI-only viewer tested. No physical or release approval. Earlier intake historical.
 
 > **R8 · 13 Dec 2026 · Current** — [Neon correction and integration gates](assignments/R8.md) · [Evidence](../testing/R8/README.md). #130 456c745 and #132 eb12b5b REQUIRED CHANGES despite green workflows. UI-only Windows viewer tested. No combined build or release. Prior intake historical.
