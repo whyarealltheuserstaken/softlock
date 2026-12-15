@@ -1,0 +1,159 @@
+/*
+ * Production UI design tokens (B-03A).
+ * Informed by Apple HIG (accessibility, color, dark-mode, layout, typography, motion)
+ * translated for native Windows desktop (Segoe UI Variable, Windows forced-colors,
+ * opaque surfaces, sentence case).
+ *
+ * Palette contrast verified >= 4.5:1 for all text roles and >= 3:1 for --edge
+ * across --bg-cell, --bg-grouped, and --selected in both light and dark modes.
+ */
+
+:root,
+[data-theme="light"] {
+  /* palette */
+  color-scheme: light;
+  --bg-cell: #ffffff;
+  --bg-grouped: #f3f6f8;
+  --selected: #e1eeff;
+  --label: #142339;
+  --label-2: #465970;
+  --accent: #164fa1;
+  --good: #096346;
+  --warn: #874000;
+  --bad: #ad2531;
+  --edge: #64768a;
+  --line: #d9e1ea;
+  --on: #ffffff;
+
+  /* surface & elevation */
+  --shadow-dialog: 0 12px 32px rgba(0, 0, 0, 0.12);
+  --backdrop: rgba(6, 20, 39, 0.44);
+  --scene-bg: #101d31;
+  --scene-fg: #ffffff;
+  --workspace-bg: #c5dcfa;
+
+  /* typography */
+  --font-ui: "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "Cascadia Mono", Consolas, ui-monospace, monospace;
+  --text-title: 1.5rem;
+  --text-section: 1.125rem;
+  --text-body: 0.9375rem;
+  --text-meta: 0.84375rem;
+
+  /* spacing & radii */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-9: 36px;
+  --radius-control: 5px;
+  --radius-display: 6px;
+  --radius-dialog: 8px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    /* palette */
+    color-scheme: dark;
+    --bg-cell: #171e28;
+    --bg-grouped: #101620;
+    --selected: #233957;
+    --label: #f1f5fb;
+    --label-2: #b8c6d8;
+    --accent: #94c4ff;
+    --good: #7ee1bc;
+    --warn: #ffca80;
+    --bad: #ffabb3;
+    --edge: #94a9bf;
+    --line: #364555;
+    --on: #101620;
+    --shadow-dialog: 0 12px 32px rgba(0, 0, 0, 0.42);
+    --backdrop: rgba(4, 10, 18, 0.62);
+  }
+}
+
+[data-theme="dark"] {
+  /* palette */
+  color-scheme: dark;
+  --bg-cell: #171e28;
+  --bg-grouped: #101620;
+  --selected: #233957;
+  --label: #f1f5fb;
+  --label-2: #b8c6d8;
+  --accent: #94c4ff;
+  --good: #7ee1bc;
+  --warn: #ffca80;
+  --bad: #ffabb3;
+  --edge: #94a9bf;
+  --line: #364555;
+  --on: #101620;
+  --shadow-dialog: 0 12px 32px rgba(0, 0, 0, 0.42);
+  --backdrop: rgba(4, 10, 18, 0.62);
+}
+
+/* Base reset scoped cleanly for product UI surfaces */
+.sl-ui,
+.sl-ui *,
+.sl-ui *::before,
+.sl-ui *::after {
+  box-sizing: border-box;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.sl-ui {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  font-family: var(--font-ui);
+  font-size: var(--text-body);
+  line-height: 1.47;
+  color: var(--label);
+  background: var(--bg-cell);
+}
+
+.sl-ui :focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.sl-ui .sl-tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.sl-ui .sl-kbd {
+  font-family: var(--font-mono);
+  font-size: var(--text-meta);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sl-ui,
+  .sl-ui *,
+  .sl-ui *::before,
+  .sl-ui *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+@media (prefers-contrast: more) {
+  :root,
+  [data-theme="light"] {
+    --edge: #3d4f63;
+    --line: #8f9fb2;
+  }
+  [data-theme="dark"] {
+    --edge: #c2d1e2;
+    --line: #6b7d91;
+  }
+}
+
+@media (forced-colors: active) {
+  .sl-ui :focus-visible {
+    outline-color: Highlight;
+  }
+}
