@@ -412,7 +412,14 @@
   $: statusUnknown = !view.serviceRunning || view.state === "Unknown";
   $: statusConfirmedLocked = view.serviceRunning && view.locked && view.state === "Locked";
   $: statusTone = (
-    statusConfirmedLocked ? "good" : statusUnknown ? "warn" : "accent"
+    statusConfirmedLocked
+      ? "good"
+      : statusUnknown ||
+          view.state === "FailingClosed" ||
+          view.state === "OsLocked" ||
+          view.state === "Recovering"
+        ? "warn"
+        : "accent"
   ) as UiTone;
   $: hasBlockingAlert = Boolean(
     view.lockError || view.configErrors || view.confirmError || controlsDisabled || platformMessage,
@@ -623,11 +630,9 @@
     <section id="status-section" class="route-view" aria-labelledby="status-heading" hidden={currentRoute !== ui.navStatus}>
       <StatusHomeView
         {view}
-        {draft}
+        {draftDirty}
         {controlsDisabled}
         {statusUnknown}
-        {statusConfirmedLocked}
-        {statusTone}
         bind:pin
         {pinSavedMessage}
         {revealedPin}

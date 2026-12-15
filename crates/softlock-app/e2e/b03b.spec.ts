@@ -486,4 +486,155 @@ test.describe("B-03B production AppShell mount", () => {
     await page.getByTestId("display-dimmed").check();
     await expect(page.getByTestId("dim-percent-value")).toHaveText("45%");
   });
+
+  test("D-57 (states10): exhaustive phase mapping never labels transitional or unknown states as Ready", async ({
+    page,
+  }) => {
+    await page.route("**/src/ipc/bridge.ts*", async (route) => {
+      const response = await route.fetch();
+      const body = (await response.text()).replaceAll("import.meta.env.VITE_IPC_BRIDGE", '"tauri"');
+      await route.fulfill({ response, body });
+    });
+
+    await page.addInitScript(() => {
+      let seq = 1;
+      const dto = {
+        seq,
+        transport: "connected",
+        service_running: true,
+        locked: false,
+        state: "Unlocked",
+        lock_source: null,
+        service_version: "0.1.11",
+        last_self_check_utc_ms: null,
+        config_offer: false,
+        config_errors: "",
+        notice: "",
+        config_hotkey: "Ctrl+Alt+Shift+L",
+      };
+      const upd = {
+        channel: "stable",
+        auto_check: true,
+        status: "idle",
+        current_version: "0.1.11",
+        available_version: null,
+        notes: "",
+        is_downgrade: false,
+        error: null,
+      };
+      const callbacks: ((event: unknown) => void)[] = [];
+      const w = window as unknown as Record<string, unknown>;
+      w.__PUSH_OWNER__ = null;
+      w.__TAURI_INTERNALS__ = {
+        transformCallback: (fn: (event: unknown) => void) => callbacks.push(fn) - 1,
+        invoke: async (cmd: string, args?: Record<string, unknown>) => {
+          switch (cmd) {
+            case "plugin:event|listen":
+              if (args?.event === "owner-view") {
+                const handler = args.handler as number;
+                w.__PUSH_OWNER__ = (val: Record<string, unknown>) =>
+                  callbacks[handler]({ event: "owner-view", payload: { ...dto, seq: ++seq, ...val } });
+              }
+              return 1;
+            case "platform_status":
+              return { supported: true, message: null };
+            case "owner_view":
+              return dto;
+            case "get_autostart":
+              return true;
+            case "update_state":
+              return upd;
+            case "get_settings":
+              return {
+                lock: {
+                  hotkey: "Ctrl+Alt+Shift+L",
+                  display: "opaque",
+                  dim_percent: 60,
+                  show_clock: true,
+                  clock_24h: true,
+                  show_date: true,
+                  show_unlock_hint: true,
+                  background_color: "#0F1726",
+                  text_color: "#FFFFFF",
+                  text_opacity: 100,
+                  message: "",
+                },
+                unlock: { methods: ["windows_hello", "softlock_pin"], softlock_pin_enabled: true },
+                keep_awake: { keep_display_on: "auto", battery_floor_percent: 15, heat_check: "auto" },
+                pause: { enabled: false, apps: [] },
+                hardening: { power_button: "keep_as_is" },
+                takeover: { enabled: false },
+                updates: { channel: "stable", auto_check: true },
+              };
+            default:
+              throw new Error(`unexpected cmd: ${cmd}`);
+          }
+        },
+      };
+    });
+
+    await page.goto("/");
+    await expect(page.locator(".sl-home-title-row")).toContainText("Ready");
+    await expect(page.getByTestId("lock")).toBeEnabled();
+
+    const cases: Array<[string, string, boolean]> = [
+      ["Arming", "Arming", false],
+      ["Locked", "Lock reported", false],
+      ["Unlocking", "Unlocking", false],
+      ["FailingClosed", "Switching to Windows lock", false],
+      ["OsLocked", "Windows lock active", false],
+      ["Recovering", "Recovering", false],
+      ["Unknown", "Status unknown", false],
+      ["Unlocked", "Ready", true],
+    ];
+    let s = 2;
+    for (const [state, expectedBadge, lockEnabled] of cases) {
+      await page.evaluate(
+        ([seq, st]) => {
+          const w = window as unknown as { __PUSH_OWNER__: (v: Record<string, unknown>) => void };
+          w.__PUSH_OWNER__({ seq, service_running: st !== "Unknown", locked: st !== "Unlocked", state: st });
+        },
+        [s++, state] as const,
+      );
+      await expect(page.locator(".sl-home-title-row")).toContainText(expectedBadge);
+      if (state !== "Unlocked") {
+        await expect(page.locator(".sl-home-title-row")).not.toContainText("Ready");
+      }
+      if (lockEnabled) {
+        await expect(page.getByTestId("lock")).toBeEnabled();
+      } else {
+        await expect(page.getByTestId("lock")).toBeDisabled();
+      }
+    }
+  });
+
+  test("D-58 (dirty10): Home displays authoritative effective settings and disables Lock while unsaved drafts exist", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1150, height: 800 });
+    await page.goto("/");
+
+    // Initial effective state: Opaque, Ctrl+Alt+Shift+L, Lock enabled
+    await expect(page.locator(".sl-scene-plate")).toHaveText("Opaque");
+    await expect(page.locator(".sl-home-sentence")).toContainText("Ctrl+Alt+Shift+L");
+    await expect(page.getByTestId("lock")).toBeEnabled();
+
+    // Edit display to See-through and hotkey to Ctrl+Alt+Shift+K WITHOUT saving
+    await page.locator("aside").getByRole("button", { name: "Lock screen", exact: true }).click();
+    await page.getByTestId("display-transparent").check();
+    await page.getByTestId("lock-hotkey").fill("Ctrl+Alt+Shift+K");
+
+    // Return to Status: Home MUST still show effective Opaque & Ctrl+Alt+Shift+L, explicit unsaved notice, and Lock disabled!
+    await page.locator("aside").getByRole("button", { name: "Status", exact: true }).click();
+    await expect(page.locator(".sl-scene-plate")).toHaveText("Opaque");
+    await expect(page.locator(".sl-home-sentence")).toContainText("Ctrl+Alt+Shift+L");
+    await expect(page.locator(".sl-home-sentence")).not.toContainText("Ctrl+Alt+Shift+K");
+    await expect(page.locator(".sl-home-title-row")).toContainText("Unsaved changes");
+    await expect(page.getByTestId("lock")).toBeDisabled();
+
+    // Discarding restores Ready & enables Lock
+    await page.getByRole("button", { name: "Discard" }).click();
+    await expect(page.locator(".sl-home-title-row")).toContainText("Ready");
+    await expect(page.getByTestId("lock")).toBeEnabled();
+  });
 });

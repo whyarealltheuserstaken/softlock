@@ -1,7 +1,7 @@
 <script lang="ts">
   import product from "../../strings/product-name.json";
   import ui from "../../strings/ui.json";
-  import { formatLocalClock, pinErrorText, type OwnerView, type UserSettings } from "../../ipc/bridge";
+  import { formatLocalClock, pinErrorText, type OwnerView } from "../../ipc/bridge";
   import Button from "../Button.svelte";
   import Row from "../Row.svelte";
   import Section from "../Section.svelte";
@@ -10,11 +10,9 @@
 
   let {
     view,
-    draft,
+    draftDirty,
     controlsDisabled,
     statusUnknown,
-    statusConfirmedLocked,
-    statusTone,
     pin = $bindable(""),
     pinSavedMessage,
     revealedPin,
@@ -31,11 +29,9 @@
     onToggleAutostart,
   }: {
     view: OwnerView;
-    draft: UserSettings;
+    draftDirty: boolean;
     controlsDisabled: boolean;
     statusUnknown: boolean;
-    statusConfirmedLocked: boolean;
-    statusTone: UiTone;
     pin: string;
     pinSavedMessage: boolean;
     revealedPin: string | null;
@@ -52,21 +48,92 @@
     onToggleAutostart: (event: Event) => void;
   } = $props();
 
+  // D-58: Always project authoritative effective settings (view.settings.lock), NEVER unsaved draft!
+  let effectiveLock = $derived(view.settings.lock);
+
   let displayModeLabel = $derived(
-    draft.lock.display === "opaque"
-      ? ui.displayOpaque
-      : draft.lock.display === "dimmed"
-        ? ui.displayDimmed
-        : ui.displayTransparent,
+    !view.serviceRunning || statusUnknown
+      ? ui.unknownValue
+      : effectiveLock.display === "opaque"
+        ? ui.displayOpaque
+        : effectiveLock.display === "dimmed"
+          ? ui.displayDimmed
+          : ui.displayTransparent,
   );
 
-  let readinessSentence = $derived(
-    statusUnknown
-      ? "Background service status is unavailable. Start or reconnect the service before locking."
-      : statusConfirmedLocked
-        ? `${product.productName} is currently blocking physical walk-up input while your signed-in desktop remains active.`
-        : `Ready to block walk-up input with ${draft.lock.hotkey} while compatible background software continues running.`,
-  );
+  // D-57: Exhaustive authoritative phase mapping — NEVER label transitional states as Ready
+  // and NEVER claim physical coverage from service state alone.
+  let phaseMeta = $derived.by((): { label: string; tone: UiTone; sentence: string } => {
+    if (!view.serviceRunning || view.state === "Unknown") {
+      return {
+        label: "Status unknown",
+        tone: "warn",
+        sentence:
+          "Background service status is unavailable. Start or reconnect the service before locking.",
+      };
+    }
+    switch (view.state) {
+      case "Unlocked":
+        if (draftDirty) {
+          return {
+            label: "Unsaved changes",
+            tone: "warn",
+            sentence: `You have unsaved settings changes. Apply or discard them before locking. Currently effective: ${displayModeLabel} cover with shortcut ${effectiveLock.hotkey}.`,
+          };
+        }
+        return {
+          label: "Ready",
+          tone: "accent",
+          sentence: `Ready with shortcut ${effectiveLock.hotkey} (${displayModeLabel} cover) while compatible background software continues running.`,
+        };
+      case "Locked":
+        return {
+          label: "Lock reported",
+          tone: "good",
+          sentence: `The service reports ${product.productName} is active while your signed-in desktop remains running.`,
+        };
+      case "Arming":
+        return {
+          label: "Arming",
+          tone: "accent",
+          sentence: `Starting ${product.productName}. Controls are paused until activation completes.`,
+        };
+      case "Unlocking":
+        return {
+          label: "Unlocking",
+          tone: "accent",
+          sentence: "Verifying return credentials. Controls are paused until unlock completes.",
+        };
+      case "FailingClosed":
+        return {
+          label: "Switching to Windows lock",
+          tone: "warn",
+          sentence: `${product.productName} is falling back to the standard Windows lock screen.`,
+        };
+      case "OsLocked":
+        return {
+          label: "Windows lock active",
+          tone: "warn",
+          sentence: "The standard Windows lock screen is active.",
+        };
+      case "Recovering":
+        return {
+          label: "Recovering",
+          tone: "warn",
+          sentence:
+            "Restoring desktop state after a protection transition. Controls are paused until recovery completes.",
+        };
+      default:
+        return {
+          label: "Status unknown",
+          tone: "warn",
+          sentence:
+            "Protection state is not recognized. Controls are paused until a verified idle state is reported.",
+        };
+    }
+  });
+
+  let lockDisabled = $derived(controlsDisabled || draftDirty || view.state !== "Unlocked");
 </script>
 
 <div class="sl-home-view">
@@ -74,17 +141,13 @@
     <div class="sl-home-lead">
       <div class="sl-home-title-row">
         <h2 id="status-heading">{ui.statusHeading}</h2>
-        <Status
-          live={false}
-          label={statusUnknown ? "Status unknown" : statusConfirmedLocked ? "Protected" : "Ready"}
-          tone={statusTone}
-        />
+        <Status live={false} label={phaseMeta.label} tone={phaseMeta.tone} />
       </div>
-      <p class="sl-home-sentence">{readinessSentence}</p>
+      <p class="sl-home-sentence">{phaseMeta.sentence}</p>
     </div>
 
     <div class="sl-home-actions">
-      <Button primary disabled={controlsDisabled} testId="lock" onclick={onLock}>
+      <Button primary disabled={lockDisabled} testId="lock" onclick={onLock}>
         {ui.lock}
       </Button>
       <Button testId="open-wizard" onclick={onOpenWizard}>
@@ -107,16 +170,22 @@
       <h3>At the desk</h3>
       <div
         class="sl-scene"
-        style:background={draft.lock.display === "opaque"
-          ? draft.lock.background_color
+        style:background={view.serviceRunning &&
+        !statusUnknown &&
+        effectiveLock.display === "opaque"
+          ? effectiveLock.background_color
           : "var(--scene-bg)"}
       >
         <strong class="sl-scene-plate">{displayModeLabel}</strong>
       </div>
       <p>
-        {draft.lock.display === "opaque"
-          ? "Desktop hidden behind an opaque cover while physical input is blocked."
-          : "Desktop content may remain visible to people nearby while physical input is blocked."}
+        {#if !view.serviceRunning || statusUnknown}
+          Effective lock-screen cover settings are unavailable while the service is disconnected.
+        {:else if effectiveLock.display === "opaque"}
+          Effective cover is opaque; desktop windows are hidden behind the cover when active.
+        {:else}
+          Effective cover lets people nearby see desktop content when active.
+        {/if}
       </p>
     </section>
 
