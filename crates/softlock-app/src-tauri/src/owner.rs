@@ -1079,13 +1079,6 @@ fn current_config() -> Option<String> {
     }
 }
 
-fn config_revision() -> Option<u64> {
-    match transact(RequestKind::GetConfig) {
-        Ok(ResponseKind::Config { revision, .. }) => Some(revision),
-        _ => None,
-    }
-}
-
 fn refresh_hotkey() {
     let label = current_config()
         .map(|document| actions::hotkey_label(&document))
@@ -1104,11 +1097,11 @@ fn replace_registered_hotkey(
     previous: &actions::Hotkey,
     next: &actions::Hotkey,
 ) -> HotkeyRegistrationOutcome {
-    if same_hotkey(previous, next) {
-        return HotkeyRegistrationOutcome::NewRegistered;
-    }
     let raw = WINDOW.load(Ordering::Acquire);
     if raw == 0 {
+        return HotkeyRegistrationOutcome::Unknown;
+    }
+    if same_hotkey(previous, next) && HOTKEY_STATE.load(Ordering::Acquire) == HOTKEY_REGISTERED {
         return HotkeyRegistrationOutcome::NewRegistered;
     }
     let hwnd = HWND(raw as *mut core::ffi::c_void);
@@ -1128,8 +1121,9 @@ fn replace_registered_hotkey_on_window_thread(
     previous: &actions::Hotkey,
     next: &actions::Hotkey,
 ) -> HotkeyRegistrationOutcome {
+    // D-59: Keep WTS session notification registration alive for the full owner window lifetime;
+    // only unregister the hotkey itself during a chord swap.
     unsafe {
-        let _ = windows::Win32::System::RemoteDesktop::WTSUnRegisterSessionNotification(hwnd);
         let _ = UnregisterHotKey(Some(hwnd), 1);
     }
     if register_hotkey(hwnd, next) {
@@ -3261,5 +3255,73 @@ mod owner_file_tests {
         assert_eq!(offer_puts[0].1, 20);
         assert_eq!(offer_puts[1].1, 21);
         assert!(offer_err[0].contains("changed concurrently"));
+    }
+
+    #[test]
+    fn d59_hotkey_swap_preserves_session_notification_and_missing_hwnd_returns_unknown() {
+        static TEST_WINDOW_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _guard = TEST_WINDOW_LOCK
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        let old = super::actions::hotkey_from_document("[lock]\nhotkey = \"Ctrl+Alt+Shift+Q\"")
+            .expect("old");
+        let new = super::actions::hotkey_from_document("[lock]\nhotkey = \"Ctrl+Alt+Shift+W\"")
+            .expect("new");
+
+        // 1. Missing owner HWND must NEVER claim NewRegistered, even for an unchanged chord.
+        WINDOW.store(0, Ordering::Release);
+        super::HOTKEY_STATE.store(super::HOTKEY_REGISTERED, Ordering::Release);
+        assert_eq!(
+            replace_registered_hotkey(&old, &old),
+            super::HotkeyRegistrationOutcome::Unknown
+        );
+        assert_eq!(
+            replace_registered_hotkey(&old, &new),
+            super::HotkeyRegistrationOutcome::Unknown
+        );
+
+        // 2. With a live window subscribed to WTS session notifications, a hotkey swap must NOT
+        // unregister WTS session notifications.
+        let hwnd = unsafe {
+            CreateWindowExW(
+                Default::default(),
+                windows::core::w!("STATIC"),
+                windows::core::w!("SoftLockD59"),
+                Default::default(),
+                0,
+                0,
+                0,
+                0,
+                Some(HWND_MESSAGE),
+                None,
+                None,
+                None,
+            )
+            .expect("message window")
+        };
+        let wts_ok = unsafe {
+            windows::Win32::System::RemoteDesktop::WTSRegisterSessionNotification(
+                hwnd,
+                windows::Win32::System::RemoteDesktop::NOTIFY_FOR_THIS_SESSION,
+            )
+            .is_ok()
+        };
+        WINDOW.store(hwnd.0 as isize, Ordering::Release);
+        let outcome = replace_registered_hotkey(&old, &new);
+        assert_eq!(outcome, super::HotkeyRegistrationOutcome::NewRegistered);
+        if wts_ok {
+            let unreg = unsafe {
+                windows::Win32::System::RemoteDesktop::WTSUnRegisterSessionNotification(hwnd)
+            };
+            assert!(
+                unreg.is_ok(),
+                "WTS session notification was unexpectedly unregistered during hotkey swap"
+            );
+        }
+        unsafe {
+            let _ = UnregisterHotKey(Some(hwnd), 1);
+            let _ = windows::Win32::UI::WindowsAndMessaging::DestroyWindow(hwnd);
+        }
+        WINDOW.store(0, Ordering::Release);
     }
 }
