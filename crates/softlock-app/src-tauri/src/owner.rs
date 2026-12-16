@@ -1107,13 +1107,23 @@ fn replace_registered_hotkey(
         HOTKEY_STATE.store(HOTKEY_UNKNOWN, Ordering::Release);
         return HotkeyRegistrationOutcome::NoOwnerWindow;
     }
+    let hwnd = HWND(raw as *mut core::ffi::c_void);
+    if !unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(hwnd)).as_bool() } {
+        WINDOW.store(0, Ordering::Release);
+        HOTKEY_STATE.store(HOTKEY_UNKNOWN, Ordering::Release);
+        return HotkeyRegistrationOutcome::Unknown;
+    }
     if same_hotkey(previous, next) && HOTKEY_STATE.load(Ordering::Acquire) == HOTKEY_REGISTERED {
         return HotkeyRegistrationOutcome::NewRegistered;
     }
-    let hwnd = HWND(raw as *mut core::ffi::c_void);
     let owner_tid = unsafe { GetWindowThreadProcessId(hwnd, None) };
     let current_tid = unsafe { GetCurrentThreadId() };
-    if owner_tid == 0 || owner_tid == current_tid {
+    if owner_tid == 0 {
+        WINDOW.store(0, Ordering::Release);
+        HOTKEY_STATE.store(HOTKEY_UNKNOWN, Ordering::Release);
+        return HotkeyRegistrationOutcome::Unknown;
+    }
+    if owner_tid == current_tid {
         return replace_registered_hotkey_on_window_thread(hwnd, previous, next);
     }
     let swap = HotkeySwap { previous, next };
@@ -1918,6 +1928,7 @@ fn window_loop() -> i32 {
     }
     remove_tray(hwnd);
     WINDOW.store(0, Ordering::Release);
+    HOTKEY_STATE.store(HOTKEY_UNKNOWN, Ordering::Release);
     0
 }
 
@@ -1991,6 +2002,8 @@ unsafe extern "system" fn wndproc(
         }
         WM_DESTROY => {
             remove_tray(hwnd);
+            WINDOW.store(0, Ordering::Release);
+            HOTKEY_STATE.store(HOTKEY_UNKNOWN, Ordering::Release);
             unsafe { PostQuitMessage(0) };
             LRESULT(0)
         }
@@ -2588,8 +2601,26 @@ mod owner_file_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    static OWNER_WINDOW_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    struct GlobalWindowResetGuard;
+
+    impl Drop for GlobalWindowResetGuard {
+        fn drop(&mut self) {
+            WINDOW.store(0, Ordering::Release);
+            super::HOTKEY_STATE.store(super::HOTKEY_UNKNOWN, Ordering::Release);
+            *CONFIG_ERRORS
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner()) = String::new();
+        }
+    }
+
     #[test]
     fn a_failed_hotkey_registration_keeps_the_old_hotkey() {
+        let _lock = OWNER_WINDOW_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        let _reset = GlobalWindowResetGuard;
         let class_name = super::wide(&format!("sl-hk-{}", std::process::id()));
         let instance = unsafe { windows::Win32::System::LibraryLoader::GetModuleHandleW(None) }
             .expect("module");
@@ -2699,6 +2730,10 @@ mod owner_file_tests {
 
     #[test]
     fn hotkey_state_is_unknown_until_registration_finishes() {
+        let _lock = OWNER_WINDOW_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        let _reset = GlobalWindowResetGuard;
         use super::{
             HOTKEY_FAILED, HOTKEY_REGISTERED, HOTKEY_STATE, HOTKEY_UNKNOWN, hotkey_status_label,
             notice_text,
@@ -2726,6 +2761,10 @@ mod owner_file_tests {
 
     #[test]
     fn replace_registered_hotkey_succeeds_from_another_thread() {
+        let _lock = OWNER_WINDOW_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        let _reset = GlobalWindowResetGuard;
         use std::sync::mpsc;
         use windows::Win32::UI::WindowsAndMessaging::{
             DestroyWindow, DispatchMessageW, GetMessageW, MSG, PostMessageW, TranslateMessage,
@@ -3265,14 +3304,16 @@ mod owner_file_tests {
 
     #[test]
     fn d59_hotkey_swap_preserves_session_notification_and_missing_hwnd_returns_unknown() {
-        static TEST_WINDOW_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        let _guard = TEST_WINDOW_LOCK
+        let _lock = OWNER_WINDOW_TEST_LOCK
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
+        let _reset = GlobalWindowResetGuard;
         let old = super::actions::hotkey_from_document("[lock]\nhotkey = \"Ctrl+Alt+Shift+Q\"")
             .expect("old");
         let new = super::actions::hotkey_from_document("[lock]\nhotkey = \"Ctrl+Alt+Shift+W\"")
             .expect("new");
+        let blocked = super::actions::hotkey_from_document("[lock]\nhotkey = \"Ctrl+Alt+Shift+E\"")
+            .expect("blocked");
 
         // 1. Missing owner HWND must NEVER claim NewRegistered or leave HOTKEY_REGISTERED,
         // even for an unchanged chord.
@@ -3323,8 +3364,8 @@ mod owner_file_tests {
         .expect("headless config acceptance must succeed when no owner window exists");
         assert_eq!(accepted.lock.hotkey, "Ctrl+Alt+Shift+K");
 
-        // 2. With a live window subscribed to WTS session notifications, a hotkey swap must NOT
-        // unregister WTS session notifications.
+        // 2. With a live window subscribed to WTS session notifications, BOTH a successful swap
+        // AND a refused swap (target held by another window) must preserve WTS subscription.
         let hwnd = unsafe {
             CreateWindowExW(
                 Default::default(),
@@ -3342,29 +3383,79 @@ mod owner_file_tests {
             )
             .expect("message window")
         };
-        let wts_ok = unsafe {
+        let blocker = unsafe {
+            CreateWindowExW(
+                Default::default(),
+                windows::core::w!("STATIC"),
+                windows::core::w!("sl-d59-blk"),
+                Default::default(),
+                0,
+                0,
+                0,
+                0,
+                Some(HWND_MESSAGE),
+                None,
+                None,
+                None,
+            )
+            .expect("blocker window")
+        };
+        let wts_res = unsafe {
             windows::Win32::System::RemoteDesktop::WTSRegisterSessionNotification(
                 hwnd,
                 windows::Win32::System::RemoteDesktop::NOTIFY_FOR_THIS_SESSION,
             )
+        };
+        assert!(
+            wts_res.is_ok(),
+            "WTSRegisterSessionNotification failed on test window: {wts_res:?}"
+        );
+        WINDOW.store(hwnd.0 as isize, Ordering::Release);
+        assert_eq!(
+            replace_registered_hotkey(&old, &new),
+            super::HotkeyRegistrationOutcome::NewRegistered
+        );
+        // Block `blocked` chord on another window -> refusal must restore `new` and keep WTS alive.
+        let block_ok = unsafe {
+            RegisterHotKey(
+                Some(blocker),
+                2,
+                MOD_CONTROL | MOD_ALT | MOD_SHIFT,
+                u32::from(blocked.virtual_key),
+            )
             .is_ok()
         };
-        WINDOW.store(hwnd.0 as isize, Ordering::Release);
-        let outcome = replace_registered_hotkey(&old, &new);
-        assert_eq!(outcome, super::HotkeyRegistrationOutcome::NewRegistered);
-        if wts_ok {
-            let unreg = unsafe {
-                windows::Win32::System::RemoteDesktop::WTSUnRegisterSessionNotification(hwnd)
-            };
-            assert!(
-                unreg.is_ok(),
-                "WTS session notification was unexpectedly unregistered during hotkey swap"
-            );
-        }
+        assert!(block_ok, "blocker could not register chord");
+        assert_eq!(
+            replace_registered_hotkey(&new, &blocked),
+            super::HotkeyRegistrationOutcome::PreviousRestored
+        );
+        let unreg = unsafe {
+            windows::Win32::System::RemoteDesktop::WTSUnRegisterSessionNotification(hwnd)
+        };
+        assert!(
+            unreg.is_ok(),
+            "WTS session notification was unexpectedly unregistered during hotkey swap/refusal"
+        );
         unsafe {
+            let _ = UnregisterHotKey(Some(blocker), 2);
             let _ = UnregisterHotKey(Some(hwnd), 1);
+            let _ = windows::Win32::UI::WindowsAndMessaging::DestroyWindow(blocker);
             let _ = windows::Win32::UI::WindowsAndMessaging::DestroyWindow(hwnd);
         }
-        WINDOW.store(0, Ordering::Release);
+
+        // 3. Unexpected live owner window loss: stale HWND in WINDOW with HOTKEY_REGISTERED
+        // must be detected via IsWindow and return Unknown (never NewRegistered) even on same chord.
+        WINDOW.store(hwnd.0 as isize, Ordering::Release);
+        super::HOTKEY_STATE.store(super::HOTKEY_REGISTERED, Ordering::Release);
+        assert_eq!(
+            replace_registered_hotkey(&new, &new),
+            super::HotkeyRegistrationOutcome::Unknown
+        );
+        assert_eq!(
+            super::HOTKEY_STATE.load(Ordering::Acquire),
+            super::HOTKEY_UNKNOWN
+        );
+        assert_eq!(WINDOW.load(Ordering::Acquire), 0);
     }
 }
