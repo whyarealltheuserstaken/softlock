@@ -50,19 +50,24 @@
 
   // D-58: Always project authoritative effective settings (view.settings.lock), NEVER unsaved draft!
   let effectiveLock = $derived(view.settings.lock);
+  let effectiveSettingsReady = $derived(
+    view.serviceRunning && !statusUnknown && view.settingsLoaded,
+  );
 
   let displayModeLabel = $derived(
     !view.serviceRunning || statusUnknown
       ? ui.unknownValue
-      : effectiveLock.display === "opaque"
-        ? ui.displayOpaque
-        : effectiveLock.display === "dimmed"
-          ? ui.displayDimmed
-          : ui.displayTransparent,
+      : !view.settingsLoaded
+        ? "Loading"
+        : effectiveLock.display === "opaque"
+          ? ui.displayOpaque
+          : effectiveLock.display === "dimmed"
+            ? ui.displayDimmed
+            : ui.displayTransparent,
   );
 
-  // D-57: Exhaustive authoritative phase mapping — NEVER label transitional states as Ready
-  // and NEVER claim physical coverage from service state alone.
+  // D-57: Exhaustive authoritative phase mapping — NEVER label transitional, unknown,
+  // or pending-settings states as Ready, and NEVER claim physical coverage from service state alone.
   let phaseMeta = $derived.by((): { label: string; tone: UiTone; sentence: string } => {
     if (!view.serviceRunning || view.state === "Unknown") {
       return {
@@ -74,6 +79,22 @@
     }
     switch (view.state) {
       case "Unlocked":
+        if (!view.settingsLoaded) {
+          return {
+            label: "Loading settings",
+            tone: "accent",
+            sentence:
+              "Loading current effective settings from the service. Activation is paused until settings are verified.",
+          };
+        }
+        if (view.configOffer) {
+          return {
+            label: "Pending config offer",
+            tone: "warn",
+            sentence:
+              "Review and apply or keep the pending configuration change before starting protection.",
+          };
+        }
         if (draftDirty) {
           return {
             label: "Unsaved changes",
@@ -133,7 +154,13 @@
     }
   });
 
-  let lockDisabled = $derived(controlsDisabled || draftDirty || view.state !== "Unlocked");
+  let lockDisabled = $derived(
+    controlsDisabled ||
+      draftDirty ||
+      view.state !== "Unlocked" ||
+      !view.settingsLoaded ||
+      view.configOffer,
+  );
 </script>
 
 <div class="sl-home-view">
@@ -170,9 +197,7 @@
       <h3>At the desk</h3>
       <div
         class="sl-scene"
-        style:background={view.serviceRunning &&
-        !statusUnknown &&
-        effectiveLock.display === "opaque"
+        style:background={effectiveSettingsReady && effectiveLock.display === "opaque"
           ? effectiveLock.background_color
           : "var(--scene-bg)"}
       >
@@ -181,6 +206,8 @@
       <p>
         {#if !view.serviceRunning || statusUnknown}
           Effective lock-screen cover settings are unavailable while the service is disconnected.
+        {:else if !view.settingsLoaded}
+          Loading effective lock-screen cover settings from the service.
         {:else if effectiveLock.display === "opaque"}
           Effective cover is opaque; desktop windows are hidden behind the cover when active.
         {:else}

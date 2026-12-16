@@ -637,4 +637,107 @@ test.describe("B-03B production AppShell mount", () => {
     await expect(page.locator(".sl-home-title-row")).toContainText("Ready");
     await expect(page.getByTestId("lock")).toBeEnabled();
   });
+
+  test("D-57 (pending11): pending get_settings blocks Ready, default cover claims, and Lock until effective settings load", async ({
+    page,
+  }) => {
+    await page.route("**/src/ipc/bridge.ts*", async (route) => {
+      const response = await route.fetch();
+      const body = (await response.text()).replaceAll("import.meta.env.VITE_IPC_BRIDGE", '"tauri"');
+      await route.fulfill({ response, body });
+    });
+
+    await page.addInitScript(() => {
+      const dto = {
+        seq: 1,
+        transport: "connected",
+        service_running: true,
+        locked: false,
+        state: "Unlocked",
+        lock_source: null,
+        service_version: "0.1.11",
+        last_self_check_utc_ms: null,
+        config_offer: false,
+        config_errors: "",
+        notice: "",
+        config_hotkey: "Ctrl+Alt+Shift+L",
+      };
+      const upd = {
+        channel: "stable",
+        auto_check: true,
+        status: "idle",
+        current_version: "0.1.11",
+        available_version: null,
+        notes: "",
+        is_downgrade: false,
+        error: null,
+      };
+      const w = window as unknown as Record<string, unknown>;
+      w.__RESOLVE_SETTINGS__ = null;
+      w.__TAURI_INTERNALS__ = {
+        transformCallback: () => 0,
+        invoke: async (cmd: string) => {
+          switch (cmd) {
+            case "plugin:event|listen":
+              return 1;
+            case "platform_status":
+              return { supported: true, message: null };
+            case "owner_view":
+              return dto;
+            case "get_autostart":
+              return true;
+            case "update_state":
+              return upd;
+            case "get_settings":
+              return new Promise((resolve) => {
+                w.__RESOLVE_SETTINGS__ = () =>
+                  resolve({
+                    lock: {
+                      hotkey: "Ctrl+Alt+Shift+Q",
+                      display: "dimmed",
+                      dim_percent: 55,
+                      show_clock: true,
+                      clock_24h: true,
+                      show_date: true,
+                      show_unlock_hint: true,
+                      background_color: "#0F1726",
+                      text_color: "#FFFFFF",
+                      text_opacity: 100,
+                      message: "",
+                    },
+                    unlock: { methods: ["windows_hello", "softlock_pin"], softlock_pin_enabled: true },
+                    keep_awake: { keep_display_on: "auto", battery_floor_percent: 15, heat_check: "auto" },
+                    pause: { enabled: false, apps: [] },
+                    hardening: { power_button: "keep_as_is" },
+                    takeover: { enabled: false },
+                    updates: { channel: "stable", auto_check: true },
+                  });
+              });
+            default:
+              throw new Error(`unexpected cmd: ${cmd}`);
+          }
+        },
+      };
+    });
+
+    await page.goto("/");
+    await page.waitForFunction(() =>
+      Boolean((window as unknown as { __RESOLVE_SETTINGS__: unknown }).__RESOLVE_SETTINGS__),
+    );
+
+    // While get_settings is pending: MUST NOT show Ready, MUST NOT show default Opaque cover, Lock MUST be disabled!
+    await expect(page.locator(".sl-home-title-row")).toContainText("Loading settings");
+    await expect(page.locator(".sl-home-title-row")).not.toContainText("Ready");
+    await expect(page.locator(".sl-scene-plate")).toHaveText("Loading");
+    await expect(page.getByTestId("lock")).toBeDisabled();
+
+    // Once get_settings resolves: shows actual loaded Dimmed + Ctrl+Alt+Shift+Q and enables Lock!
+    await page.evaluate(() =>
+      (window as unknown as { __RESOLVE_SETTINGS__: () => void }).__RESOLVE_SETTINGS__(),
+    );
+    await expect(page.locator(".sl-home-title-row")).toContainText("Ready");
+    await expect(page.locator(".sl-scene-plate")).toHaveText("Dimmed");
+    await expect(page.locator(".sl-home-sentence")).toContainText("Ctrl+Alt+Shift+Q");
+    await expect(page.getByTestId("lock")).toBeEnabled();
+  });
 });
