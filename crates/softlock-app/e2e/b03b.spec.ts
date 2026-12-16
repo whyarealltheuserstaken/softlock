@@ -639,5 +639,18 @@ test.describe("B-03B production AppShell mount", () => {
     await expect(page.getByTestId("status-line")).toContainText("is off");
     await expect(page.getByTestId("service-version")).toHaveText("B-2");
     await expect(page.getByTestId("lock")).toBeEnabled();
+
+    // 7. D-56 (epoch11): whitespace/blank publisher_id MUST NOT displace active Locked publisher
+    // or fence subsequent real Locked events from the active publisher.
+    await push({ publisher_id: "pub-B", seq: 3, state: "Locked", locked: true, service_version: "current" });
+    await expect(page.getByTestId("status-line")).toContainText("is on");
+    await expect(page.getByTestId("lock")).toBeDisabled();
+    await push({ publisher_id: " ", seq: 1, service_version: "blank" });
+    await expect(page.getByTestId("status-line")).toContainText("is on");
+    await expect(page.getByTestId("lock")).toBeDisabled();
+    await push({ publisher_id: "pub-B", seq: 4, state: "Locked", locked: true, service_version: "real" });
+    await expect(page.getByTestId("status-line")).toContainText("is on");
+    await expect(page.getByTestId("service-version")).toHaveText("real");
+    await expect(page.getByTestId("lock")).toBeDisabled();
   });
 });

@@ -1034,6 +1034,20 @@ const KNOWN_STATES = new Set([
   "Recovering",
 ]);
 
+function canonicalPublisherId(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (
+    trimmed.length === 0 ||
+    trimmed !== raw ||
+    /\s/.test(raw) ||
+    /[\u0000-\u001f\u007f]/.test(raw)
+  ) {
+    return null;
+  }
+  return trimmed;
+}
+
 class TauriBridge implements IpcBridge {
   readonly kind = TAURI_BRIDGE;
   private view: OwnerView = tauriInitialView();
@@ -1460,15 +1474,20 @@ class TauriBridge implements IpcBridge {
 
   private apply(dto: ViewDto) {
     if (this.view.quit) return;
-    // D-56: Validate sequence and transport BEFORE retiring any established publisher epoch,
-    // and reject untagged downgrades once an ordered publisher is established.
+    // D-56: Validate canonical publisher identity, sequence, and transport BEFORE
+    // mutating active publisher state, and reject blank/malformed/untagged downgrades.
+    const rawPubProvided = dto?.publisher_id !== undefined;
+    const validPub = rawPubProvided ? canonicalPublisherId(dto.publisher_id) : null;
+    if (rawPubProvided && validPub === null) {
+      // Malformed / whitespace / blank publisher_id MUST NOT retire or displace active publisher.
+      return;
+    }
     if (dto?.seq !== undefined && (!Number.isSafeInteger(dto.seq) || dto.seq < 0)) {
       this.view = failClosed(this.view);
       this.emit();
       return;
     }
-    const hasPublisher = typeof dto?.publisher_id === "string" && dto.publisher_id.length > 0;
-    if (this.publisherId !== null && !hasPublisher) {
+    if (this.publisherId !== null && validPub === null) {
       return;
     }
     const transportOk =
@@ -1479,10 +1498,9 @@ class TauriBridge implements IpcBridge {
       typeof dto.state === "string" &&
       KNOWN_STATES.has(dto.state) &&
       dto.locked === (dto.state !== "Unlocked");
-    if (hasPublisher) {
-      const nextPub = dto.publisher_id!;
-      if (this.supersededPublishers.has(nextPub)) return;
-      if (this.publisherId !== null && this.publisherId !== nextPub) {
+    if (validPub !== null) {
+      if (this.supersededPublishers.has(validPub)) return;
+      if (this.publisherId !== null && this.publisherId !== validPub) {
         // Require a valid non-negative integer sequence and valid connected/known payload
         // before retiring the active publisher epoch.
         if (dto?.seq === undefined || !known) {
@@ -1494,7 +1512,7 @@ class TauriBridge implements IpcBridge {
         this.seq = 0;
         this.lastSeqDtoKey = null;
       }
-      this.publisherId = nextPub;
+      this.publisherId = validPub;
     }
     if (dto?.seq !== undefined) {
       const dtoKey = JSON.stringify({
