@@ -676,7 +676,7 @@ test.describe("SL-01B (D-8) and SL-02 (D-13) mocked Tauri adapter outcomes", () 
     expect(sent).toEqual([true, false]);
 
     // Preference write returning explicit error MUST surface error without corrupting auto_check=false.
-    await page.getByTestId("update-auto-check").check();
+    await page.getByTestId("update-auto-check").click();
     await expect(page.getByTestId("update-status")).toContainText("changed concurrently");
     await expect(page.getByTestId("update-auto-check")).not.toBeChecked();
   });
