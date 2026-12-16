@@ -1,3 +1,5 @@
+> R11 · 16 Dec 2026 · Feature freeze. #130 d30303c D-59 partial, #132 7031066 D-56 reopened, #133 886c31f D-57 reopened. All REQUIRED CHANGES. D-55 verified, D-58 loaded draft verified. D-14 reproduced and bounded storage approved. Neon assigned R11-C1. No combined SHA, MSI, personal use or release. Older summaries historical. [Assignment](assignments/R11.md) · [Log and reviews](logs/R11-01.md)
+
 > **R10 · 14 Dec 2026 · Current** — [Neon corrections](assignments/R10.md) · [Qualification](../testing/R10/ALPHA.md) · [Evidence](../testing/R10/README.md). #130 276a7c8, #132 eb9b961 and #133 053cdba REQUIRED CHANGES. Service-free visual review only. No combined candidate, private alpha or release. Prior intake historical.
 
 > **R9 · 13 Dec 2026 · Current** — [Neon corrections](assignments/R9.md) and [B-03C authorized](assignments/B-03C.md) · [Evidence](../testing/R9/README.md). #130 4c6e823 and #132 a5196b9 REQUIRED CHANGES. Combined merge held. UI-only viewer tested. No physical or release approval. Earlier intake historical.

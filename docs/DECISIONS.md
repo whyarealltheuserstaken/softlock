@@ -24,3 +24,5 @@ Hold combined acceptance for reproduced receipt, registration and stale protecti
 
 ## R10-01 · 14 Dec 2026 · personal use withheld
 Prefer separate service-free #133 visual evaluation until [R10 gates](testing/R10/ALPHA.md) pass. Combined merge and installer blocked by source defects and failed CI. A passing individual MSI job cannot qualify a merged client. Permit preparation of isolated lab fixtures and tests now. Revisit on exact corrected heads and physical evidence. No main changes or release.
+
+D-R11 · 2026-12-16 · Owner approved D-14 only under D4. Select service-controlled atomic non-secret settings and revision over volatile state to prevent acknowledged edits disappearing after restart. Preserve original file, permissions and rollback. No credential migration. Revisit if compatibility requires broader changes. [Implementation gate](development/assignments/R11.md).

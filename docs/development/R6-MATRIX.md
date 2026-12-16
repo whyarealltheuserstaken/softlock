@@ -1,3 +1,5 @@
+> R11 · 16 Dec 2026 · Feature freeze. #130 d30303c D-59 partial, #132 7031066 D-56 reopened, #133 886c31f D-57 reopened. All REQUIRED CHANGES. D-55 verified, D-58 loaded draft verified. D-14 reproduced and bounded storage approved. Neon assigned R11-C1. No combined SHA, MSI, personal use or release. Older summaries historical. [Assignment](assignments/R11.md) · [Log and reviews](logs/R11-01.md)
+
 # R10 superseding dispositions · 14 December 2026
 [Evidence](../testing/R10/README.md) · [Assignments](assignments/R10.md) · [Qualification](../testing/R10/ALPHA.md). D-55–59 recorded by independent review today, open with no verified fix.
 - [#130](reviews/PR130-06.md) 276a7c8. D-51 VERIFIED mock. D-54 compensation VERIFIED controlled registrar only. D-55 CI blocker CONFIRMED unused config_revision. D-59 P0 DISCOVERED potential session notification loss on hotkey swap and unsupported registration success. Native test required.
