@@ -391,6 +391,7 @@ where
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum HotkeyRegistrationOutcome {
     NewRegistered,
+    NoOwnerWindow,
     PreviousRestored,
     NeitherRegistered,
     Unknown,
@@ -399,7 +400,7 @@ enum HotkeyRegistrationOutcome {
 impl HotkeyRegistrationOutcome {
     fn to_lresult(self) -> isize {
         match self {
-            Self::Unknown => 0,
+            Self::Unknown | Self::NoOwnerWindow => 0,
             Self::NewRegistered => 1,
             Self::PreviousRestored => 2,
             Self::NeitherRegistered => 3,
@@ -493,7 +494,10 @@ where
             // D-54: Register the new hotkey while holding CONFIG_WRITE_LOCK and compensate ONLY
             // against the exact applied_revision so an independent newer edit is never overwritten.
             let reg = register(&previous_hotkey, &new_hotkey);
-            if reg != HotkeyRegistrationOutcome::NewRegistered {
+            if !matches!(
+                reg,
+                HotkeyRegistrationOutcome::NewRegistered | HotkeyRegistrationOutcome::NoOwnerWindow
+            ) {
                 let rollback_msg = match tx(RequestKind::PutConfig {
                     toml: previous_toml.clone(),
                     base_revision: applied_revision,
@@ -520,7 +524,8 @@ where
                                 HotkeyRegistrationOutcome::Unknown => {
                                     "Hotkey registration status is unknown; previous settings were restored"
                                 }
-                                HotkeyRegistrationOutcome::NewRegistered => unreachable!(),
+                                HotkeyRegistrationOutcome::NewRegistered
+                                | HotkeyRegistrationOutcome::NoOwnerWindow => unreachable!(),
                             }
                         }
                     }
@@ -1099,7 +1104,8 @@ fn replace_registered_hotkey(
 ) -> HotkeyRegistrationOutcome {
     let raw = WINDOW.load(Ordering::Acquire);
     if raw == 0 {
-        return HotkeyRegistrationOutcome::Unknown;
+        HOTKEY_STATE.store(HOTKEY_UNKNOWN, Ordering::Release);
+        return HotkeyRegistrationOutcome::NoOwnerWindow;
     }
     if same_hotkey(previous, next) && HOTKEY_STATE.load(Ordering::Acquire) == HOTKEY_REGISTERED {
         return HotkeyRegistrationOutcome::NewRegistered;
@@ -3268,17 +3274,54 @@ mod owner_file_tests {
         let new = super::actions::hotkey_from_document("[lock]\nhotkey = \"Ctrl+Alt+Shift+W\"")
             .expect("new");
 
-        // 1. Missing owner HWND must NEVER claim NewRegistered, even for an unchanged chord.
+        // 1. Missing owner HWND must NEVER claim NewRegistered or leave HOTKEY_REGISTERED,
+        // even for an unchanged chord.
         WINDOW.store(0, Ordering::Release);
         super::HOTKEY_STATE.store(super::HOTKEY_REGISTERED, Ordering::Release);
         assert_eq!(
             replace_registered_hotkey(&old, &old),
-            super::HotkeyRegistrationOutcome::Unknown
+            super::HotkeyRegistrationOutcome::NoOwnerWindow
+        );
+        assert_eq!(
+            super::HOTKEY_STATE.load(Ordering::Acquire),
+            super::HOTKEY_UNKNOWN
         );
         assert_eq!(
             replace_registered_hotkey(&old, &new),
-            super::HotkeyRegistrationOutcome::Unknown
+            super::HotkeyRegistrationOutcome::NoOwnerWindow
         );
+
+        // 1b. Headless accept path (WINDOW == 0 -> NoOwnerWindow) applies and verifies readback
+        // without falsely rolling back a valid service config write.
+        let initial = softlock_core::UserConfig::default();
+        let initial_toml = initial.to_toml_document().expect("initial toml");
+        let mut changed = initial.clone();
+        changed.lock.hotkey = "Ctrl+Alt+Shift+K".to_string();
+        let changed_toml = changed.to_toml_document().expect("changed toml");
+        let mut headless_gets = 0usize;
+        let accepted = super::apply_document_and_register_with(
+            changed_toml.clone(),
+            false,
+            |req| match req {
+                super::RequestKind::GetConfig => {
+                    headless_gets += 1;
+                    Ok(super::ResponseKind::Config {
+                        toml: if headless_gets == 1 {
+                            initial_toml.clone()
+                        } else {
+                            changed_toml.clone()
+                        },
+                        revision: if headless_gets == 1 { 4 } else { 5 },
+                    })
+                }
+                super::RequestKind::PutConfig { .. } => Ok(super::ResponseKind::Applied),
+                _ => Err("unexpected".into()),
+            },
+            || false,
+            replace_registered_hotkey,
+        )
+        .expect("headless config acceptance must succeed when no owner window exists");
+        assert_eq!(accepted.lock.hotkey, "Ctrl+Alt+Shift+K");
 
         // 2. With a live window subscribed to WTS session notifications, a hotkey swap must NOT
         // unregister WTS session notifications.
@@ -3286,7 +3329,7 @@ mod owner_file_tests {
             CreateWindowExW(
                 Default::default(),
                 windows::core::w!("STATIC"),
-                windows::core::w!("SoftLockD59"),
+                windows::core::w!("sl-d59-msg"),
                 Default::default(),
                 0,
                 0,
