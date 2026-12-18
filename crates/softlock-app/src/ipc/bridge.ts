@@ -1044,6 +1044,7 @@ class TauriBridge implements IpcBridge {
   private seq = 0;
   private generation = 0;
   private ownerEventGen = 0;
+  private settingsReadId = 0;
 
   current(): OwnerView {
     return this.view;
@@ -1053,6 +1054,7 @@ class TauriBridge implements IpcBridge {
     this.listeners.add(onChange);
     onChange(this.view);
     const gen = ++this.generation;
+    ++this.settingsReadId;
     void this.startSession(gen);
     return () => {
       this.listeners.delete(onChange);
@@ -1123,15 +1125,18 @@ class TauriBridge implements IpcBridge {
     try {
       const { invoke } = await import("@tauri-apps/api/core");
       const outcome = await invoke<SettingsSaveDto>("save_settings", { settings });
+      ++this.settingsReadId;
       this.view = {
         ...this.view,
         settings: outcome.settings,
+        settingsLoaded: true,
         configHotkey: outcome.settings.lock.hotkey,
         configErrors: outcome.errors.join("\n"),
         configResult: outcome.applied ? "Applied" : "",
         settingsSaved: outcome.applied,
       };
     } catch {
+      ++this.settingsReadId;
       this.view = failClosed(this.view);
     }
     this.emit();
@@ -1225,16 +1230,30 @@ class TauriBridge implements IpcBridge {
   }
 
   private async acceptOnService() {
+    const gen = this.generation;
+    const eventGen = this.ownerEventGen;
     try {
       const { invoke } = await import("@tauri-apps/api/core");
       const dto = await invoke<ViewDto>("accept_config");
+      if (gen !== this.generation || eventGen !== this.ownerEventGen) return;
       this.apply(dto);
-      const settings = await invoke<UserSettings>("get_settings");
+      const readId = ++this.settingsReadId;
+      const afterEventGen = this.ownerEventGen;
+      const settings = cloneSettings(await invoke<UserSettings>("get_settings"));
+      if (
+        readId !== this.settingsReadId ||
+        gen !== this.generation ||
+        afterEventGen !== this.ownerEventGen
+      ) {
+        return;
+      }
       if (!this.view.locked && !this.view.configOffer) {
-        this.view = { ...this.view, settings, configResult: "Applied" };
+        this.view = { ...this.view, settings, settingsLoaded: true, configResult: "Applied" };
         this.emit();
       }
     } catch {
+      if (gen !== this.generation || eventGen !== this.ownerEventGen) return;
+      ++this.settingsReadId;
       this.view = failClosed(this.view);
       this.emit();
     }
@@ -1398,19 +1417,21 @@ class TauriBridge implements IpcBridge {
       if (this.ownerEventGen === eventGenAtStart) {
         this.apply(dto);
       }
-      if (!this.view.settingsLoaded && this.view.state === "Unlocked") {
-        await this.loadSettings(gen, this.ownerEventGen);
-      }
     } catch {
       if (gen !== this.generation) return;
+      ++this.settingsReadId;
       this.view = failClosed(this.view);
       this.emit();
     }
   }
 
   private async loadSettings(gen: number, eventGen: number) {
+    const readId = ++this.settingsReadId;
     const current = () =>
-      gen === this.generation && eventGen === this.ownerEventGen && this.view.state === "Unlocked";
+      readId === this.settingsReadId &&
+      gen === this.generation &&
+      eventGen === this.ownerEventGen &&
+      this.view.state === "Unlocked";
     try {
       const { invoke } = await import("@tauri-apps/api/core");
       if (!current()) return;
@@ -1427,7 +1448,7 @@ class TauriBridge implements IpcBridge {
       if (!current()) return;
       this.applyUpdate(upd);
     } catch {
-      if (gen !== this.generation || eventGen !== this.ownerEventGen) return;
+      if (!current()) return;
       this.view = failClosed(this.view);
       this.emit();
     }
@@ -1499,7 +1520,9 @@ class TauriBridge implements IpcBridge {
       editing: loaded && !configOffer,
     };
     this.emit();
-    if (!loaded && state === "Unlocked") {
+    if (state !== "Unlocked") {
+      ++this.settingsReadId;
+    } else if (!loaded) {
       void this.loadSettings(this.generation, this.ownerEventGen);
     }
   }
