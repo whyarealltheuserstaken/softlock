@@ -168,13 +168,12 @@ impl Authority {
     }
 
     /// Loads a file that already exists when the service starts. If a valid
-    /// service-controlled atomic state record exists in `config_dir` matching the
-    /// persisted document, both the document and its revision are restored.
-    /// Otherwise falls back cleanly to `text` (preserving upgrade/rollback compatibility).
+    /// service-controlled atomic state record (or its backup mirror) exists in
+    /// `config_dir`, both the authoritative document and its revision are restored
+    /// and reconciled with `config.toml`. Otherwise falls back cleanly to `text`.
     pub fn load_existing_config(&mut self, text: &str) {
         if let Some(dir) = &self.config_dir
             && let Some(record) = read_persisted_config_record(dir)
-            && record.toml == text
             && self
                 .controller
                 .install_startup_config_with_revision(&record.toml, record.revision)
@@ -347,6 +346,20 @@ impl Authority {
                 toml,
                 base_revision,
             } => {
+                static DURABLE_CONFIG_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+                let _durable_guard = DURABLE_CONFIG_LOCK
+                    .lock()
+                    .unwrap_or_else(|poison| poison.into_inner());
+                // D-14: Re-check authoritative durable revision on disk before committing so
+                // an independent authority instance cannot overwrite newer committed settings.
+                if let Some(dir) = &self.config_dir
+                    && let Some(durable) = read_persisted_config_record(dir)
+                    && durable.revision != base_revision
+                {
+                    let response = ResponseKind::Conflict;
+                    self.record_config_result(&response);
+                    return response;
+                }
                 let prev_toml = self.controller.config_toml().to_owned();
                 let prev_revision = self.controller.config_revision();
                 let mut response = if role == Role::App && self.confirmed_sensitive {
@@ -367,7 +380,9 @@ impl Authority {
                 {
                     let new_toml = self.controller.config_toml().to_owned();
                     let new_revision = self.controller.config_revision();
-                    if let Err(err) = persist_config_record(dir, new_revision, &new_toml) {
+                    if let Err(err) =
+                        persist_config_record(dir, new_revision, &new_toml, &prev_toml)
+                    {
                         self.controller
                             .restore_config_state(&prev_toml, prev_revision);
                         response = ResponseKind::Invalid {
@@ -437,6 +452,8 @@ fn current_utc_ms() -> u64 {
 }
 
 const CONFIG_STATE_NAME: &str = "config.state.json";
+const CONFIG_STATE_BACKUP_NAME: &str = "config.state.bak.json";
+const CONFIG_ORIG_BACKUP_NAME: &str = "config.toml.orig";
 const CONFIG_FILE_NAME: &str = "config.toml";
 
 struct PersistedConfigRecord {
@@ -448,18 +465,17 @@ fn is_reparse_or_symlink(path: &Path) -> bool {
     let Ok(meta) = std::fs::symlink_metadata(path) else {
         return false;
     };
-    if meta.file_type().is_symlink() {
-        return true;
-    }
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
         const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
-        if (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
-            return true;
-        }
+        meta.file_type().is_symlink()
+            || (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0
     }
-    false
+    #[cfg(not(windows))]
+    {
+        meta.file_type().is_symlink()
+    }
 }
 
 fn atomic_write_file(target: &Path, bytes: &[u8]) -> Result<(), String> {
@@ -497,7 +513,26 @@ fn atomic_write_file(target: &Path, bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-fn persist_config_record(dir: &Path, revision: u64, toml: &str) -> Result<(), String> {
+fn parse_record_file(path: &Path) -> Option<PersistedConfigRecord> {
+    if is_reparse_or_symlink(path) {
+        return None;
+    }
+    let bytes = std::fs::read(path).ok()?;
+    let value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    let revision = value.get("revision")?.as_u64()?;
+    let toml = value.get("toml")?.as_str()?.to_owned();
+    if revision == 0 || softlock_core::Config::parse(&toml).is_err() {
+        return None;
+    }
+    Some(PersistedConfigRecord { revision, toml })
+}
+
+fn persist_config_record(
+    dir: &Path,
+    revision: u64,
+    toml: &str,
+    prev_toml: &str,
+) -> Result<(), String> {
     if !dir.is_dir() || is_reparse_or_symlink(dir) {
         return Err("config directory unavailable".to_string());
     }
@@ -507,9 +542,29 @@ fn persist_config_record(dir: &Path, revision: u64, toml: &str) -> Result<(), St
     }))
     .map_err(|e| format!("serialize config record: {e}"))?;
     let state_path = dir.join(CONFIG_STATE_NAME);
+    let backup_path = dir.join(CONFIG_STATE_BACKUP_NAME);
+    let orig_path = dir.join(CONFIG_ORIG_BACKUP_NAME);
     let config_path = dir.join(CONFIG_FILE_NAME);
-    atomic_write_file(&state_path, &state_bytes)?;
+
+    // Preserve the original pre-migration config.toml once for rollback compatibility.
+    if !orig_path.exists() && config_path.is_file() && !is_reparse_or_symlink(&config_path) {
+        let _ = std::fs::copy(&config_path, &orig_path);
+    }
+
+    // Write config.toml FIRST before advancing the authoritative commit point (config.state.json).
+    // If config.toml is locked/unwritable, config.state.json remains untouched at the prior revision!
     atomic_write_file(&config_path, toml.as_bytes())?;
+
+    // Commit the single authoritative (revision, toml) record atomically; if this fails,
+    // roll back config.toml to prev_toml so disk stays consistent with in-memory rollback.
+    if let Err(err) = atomic_write_file(&state_path, &state_bytes) {
+        let _ = atomic_write_file(&config_path, prev_toml.as_bytes());
+        return Err(err);
+    }
+
+    // Update recoverable backup mirror so missing/truncated primary state records recover
+    // deterministically without resetting revision to 1.
+    let _ = atomic_write_file(&backup_path, &state_bytes);
     Ok(())
 }
 
@@ -518,17 +573,21 @@ fn read_persisted_config_record(dir: &Path) -> Option<PersistedConfigRecord> {
         return None;
     }
     let state_path = dir.join(CONFIG_STATE_NAME);
-    if is_reparse_or_symlink(&state_path) {
-        return None;
+    let backup_path = dir.join(CONFIG_STATE_BACKUP_NAME);
+    if let Some(primary) = parse_record_file(&state_path) {
+        return Some(primary);
     }
-    let bytes = std::fs::read(&state_path).ok()?;
-    let value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
-    let revision = value.get("revision")?.as_u64()?;
-    let toml = value.get("toml")?.as_str()?.to_owned();
-    if revision == 0 || softlock_core::Config::parse(&toml).is_err() {
-        return None;
+    if let Some(backup) = parse_record_file(&backup_path) {
+        // Self-repair missing or truncated primary state record from the committed mirror.
+        if let Ok(bytes) = serde_json::to_vec(&serde_json::json!({
+            "revision": backup.revision,
+            "toml": &backup.toml,
+        })) {
+            let _ = atomic_write_file(&state_path, &bytes);
+        }
+        return Some(backup);
     }
-    Some(PersistedConfigRecord { revision, toml })
+    None
 }
 
 fn write_errors(path: &Path, errors: &[String]) -> std::io::Result<()> {

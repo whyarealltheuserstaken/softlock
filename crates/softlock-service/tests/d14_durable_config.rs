@@ -176,3 +176,139 @@ fn d14_corrupt_state_record_falls_back_cleanly_to_original_config_file() {
     assert!(toml.contains("Ctrl+Alt+Shift+J"));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[cfg(windows)]
+#[test]
+fn d14_boundary_locked_toml_leaves_committed_state_and_revision_intact() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let dir = unique_temp_dir("boundary");
+    let path = dir.join("config.toml");
+    let mut cfg = UserConfig::default();
+    std::fs::write(&path, cfg.to_toml_document().unwrap()).unwrap();
+    let start = || {
+        let mut a = Authority::new(ServicePlatform::new(OsLock::Fails), true);
+        a.set_config_dir(dir.clone());
+        a.load_existing_config(&std::fs::read_to_string(&path).unwrap());
+        a
+    };
+    let get = |a: &mut Authority| {
+        let ResponseKind::Config { toml, revision } =
+            a.handle_public(Role::App, RequestKind::GetConfig)
+        else {
+            panic!()
+        };
+        (toml, revision)
+    };
+
+    let mut a = start();
+    let (_, base_revision) = get(&mut a);
+    cfg.lock.hotkey = "Ctrl+Alt+Shift+K".into();
+    assert_eq!(
+        a.handle_public(
+            Role::App,
+            RequestKind::PutConfig {
+                toml: cfg.to_toml_document().unwrap(),
+                base_revision,
+            }
+        ),
+        ResponseKind::Applied
+    );
+    let before = get(&mut a);
+
+    // Hold config.toml without delete sharing -> second write MUST fail and leave state at before.1.
+    let hold = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(1)
+        .open(&path)
+        .unwrap();
+    cfg.lock.hotkey = "Ctrl+Alt+Shift+J".into();
+    let res = a.handle_public(
+        Role::App,
+        RequestKind::PutConfig {
+            toml: cfg.to_toml_document().unwrap(),
+            base_revision: before.1,
+        },
+    );
+    assert!(matches!(res, ResponseKind::Invalid { .. }));
+    assert_eq!(get(&mut a), before);
+    drop(hold);
+    drop(a);
+
+    let mut b = start();
+    let after = get(&mut b);
+    assert_eq!(before, after);
+    // Stale base_revision MUST still return Conflict after restart.
+    let stale = b.handle_public(
+        Role::App,
+        RequestKind::PutConfig {
+            toml: cfg.to_toml_document().unwrap(),
+            base_revision,
+        },
+    );
+    assert_eq!(stale, ResponseKind::Conflict);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn d14_missing_or_corrupt_primary_recovers_from_mirror_and_rejects_second_authority_stale_write() {
+    let dir = unique_temp_dir("loss");
+    let path = dir.join("config.toml");
+    let mut cfg = UserConfig::default();
+    std::fs::write(&path, cfg.to_toml_document().unwrap()).unwrap();
+    let start = || {
+        let mut a = Authority::new(ServicePlatform::new(OsLock::Fails), true);
+        a.set_config_dir(dir.clone());
+        a.load_existing_config(&std::fs::read_to_string(&path).unwrap());
+        a
+    };
+    let get = |a: &mut Authority| {
+        let ResponseKind::Config { toml, revision } =
+            a.handle_public(Role::App, RequestKind::GetConfig)
+        else {
+            panic!()
+        };
+        (toml, revision)
+    };
+
+    let mut a = start();
+    let mut other = start();
+    let (_, base_revision) = get(&mut a);
+    cfg.lock.hotkey = "Ctrl+Alt+Shift+K".into();
+    assert_eq!(
+        a.handle_public(
+            Role::App,
+            RequestKind::PutConfig {
+                toml: cfg.to_toml_document().unwrap(),
+                base_revision,
+            }
+        ),
+        ResponseKind::Applied
+    );
+    let before = get(&mut a);
+
+    // Missing primary state record -> recovers exact (toml, revision) from backup mirror.
+    let state = dir.join("config.state.json");
+    let bak = dir.join("intact.bak");
+    std::fs::rename(&state, &bak).unwrap();
+    let missing = get(&mut start());
+    assert_eq!(missing, before);
+
+    // Corrupt primary state record -> recovers exact (toml, revision) from backup mirror.
+    std::fs::write(&state, b"{truncated").unwrap();
+    let corrupt = get(&mut start());
+    assert_eq!(corrupt, before);
+    std::fs::rename(&bak, &state).unwrap();
+
+    // Independent authority initialized at base_revision MUST receive Conflict.
+    cfg.lock.hotkey = "Ctrl+Alt+Shift+J".into();
+    let stale = other.handle_public(
+        Role::App,
+        RequestKind::PutConfig {
+            toml: cfg.to_toml_document().unwrap(),
+            base_revision,
+        },
+    );
+    assert_eq!(stale, ResponseKind::Conflict);
+    let _ = std::fs::remove_dir_all(&dir);
+}
