@@ -20,9 +20,17 @@
   import ui from "./strings/ui.json";
   import { serviceTransparency } from "./strings/transparency";
   import AppShell from "./ui/AppShell.svelte";
+  import Banner from "./ui/Banner.svelte";
   import DraftBar from "./ui/DraftBar.svelte";
   import Row from "./ui/Row.svelte";
   import Section from "./ui/Section.svelte";
+  import HardeningView from "./ui/views/HardeningView.svelte";
+  import KeepAwakeView from "./ui/views/KeepAwakeView.svelte";
+  import LockAppearanceView from "./ui/views/LockAppearanceView.svelte";
+  import PauseAppsView from "./ui/views/PauseAppsView.svelte";
+  import StatusHomeView from "./ui/views/StatusHomeView.svelte";
+  import UnlockMethodsView from "./ui/views/UnlockMethodsView.svelte";
+  import UpdatesView from "./ui/views/UpdatesView.svelte";
   import type { UiTone } from "./ui/types";
   import Wizard from "./Wizard.svelte";
 
@@ -404,7 +412,14 @@
   $: statusUnknown = !view.serviceRunning || view.state === "Unknown";
   $: statusConfirmedLocked = view.serviceRunning && view.locked && view.state === "Locked";
   $: statusTone = (
-    statusConfirmedLocked ? "good" : statusUnknown ? "warn" : "accent"
+    statusConfirmedLocked
+      ? "good"
+      : statusUnknown ||
+          view.state === "FailingClosed" ||
+          view.state === "OsLocked" ||
+          view.state === "Recovering"
+        ? "warn"
+        : "accent"
   ) as UiTone;
   $: hasBlockingAlert = Boolean(
     view.lockError || view.configErrors || view.confirmError || controlsDisabled || platformMessage,
@@ -612,134 +627,31 @@
       </section>
     {/if}
 
-    <section id="status-section" class="card" aria-labelledby="status-heading" hidden={currentRoute !== ui.navStatus}>
-      <h2 id="status-heading">{ui.statusHeading}</h2>
-      <dl class="status-grid">
-        <div>
-          <dt>{ui.serviceVersionLabel}</dt>
-          <dd data-testid="service-version">{view.serviceVersion ?? ui.unknownValue}</dd>
-        </div>
-        <div>
-          <dt>{ui.lastSelfCheckLabel}</dt>
-          <dd data-testid="last-self-check">
-            {view.lastSelfCheckUtcMs !== null
-              ? formatLocalClock(view.lastSelfCheckUtcMs)
-              : ui.neverChecked}
-          </dd>
-        </div>
-      </dl>
-
-      <div class="actions">
-        <button
-          type="button"
-          class="btn primary"
-          data-testid="lock"
-          disabled={controlsDisabled}
-          onclick={lockFromApp}
-        >
-          {ui.lock}
-        </button>
-        <button
-          type="button"
-          class="btn"
-          data-testid="open-wizard"
-          onclick={() => {
-            wizardOpen = true;
-          }}
-        >
-          {ui.runWizardButton}
-        </button>
-        <button
-          type="button"
-          class="btn"
-          data-testid="export-diagnostics"
-          onclick={async () => {
-            view = await bridge.exportDiagnostics();
-          }}
-        >
-          {ui.exportDiagnosticsButton}
-        </button>
-      </div>
-      {#if view.diagnosticsPath}
-        <p class="save-confirm" role="status" data-testid="diagnostics-status">
-          {ui.exportDiagnosticsDone.replace("{path}", view.diagnosticsPath)}
-        </p>
-      {/if}
-
-      <form
-        class="inline-form"
-        onsubmit={(event) => {
-          event.preventDefault();
-          void savePin();
+    <section id="status-section" class="route-view" aria-labelledby="status-heading" hidden={currentRoute !== ui.navStatus}>
+      <StatusHomeView
+        {view}
+        {draftDirty}
+        {controlsDisabled}
+        {statusUnknown}
+        bind:pin
+        {pinSavedMessage}
+        {revealedPin}
+        {revealingPin}
+        {revealPinError}
+        {autostartEnabled}
+        {startupPending}
+        {autostartError}
+        onLock={lockFromApp}
+        onOpenWizard={() => {
+          wizardOpen = true;
         }}
-      >
-        <label for="pin-input">
-          {ui.pinLabel}
-        </label>
-        <input
-          id="pin-input"
-          data-testid="pin"
-          type="password"
-          bind:value={pin}
-          autocomplete="off"
-          disabled={controlsDisabled}
-        />
-        {#if pinErrorText(view.fieldError)}
-          <p class="field-error" data-testid="pin-error" role="alert">
-            {pinErrorText(view.fieldError)}
-          </p>
-        {:else if pinSavedMessage}
-          <p class="save-confirm" data-testid="pin-saved" role="status">
-            {ui.settingsSaved}
-          </p>
-        {/if}
-        <div class="actions">
-          <button type="submit" class="btn" data-testid="set-pin" disabled={controlsDisabled}>
-            {ui.setPin}
-          </button>
-          <button
-            type="button"
-            class="btn"
-            data-testid="view-pin"
-            disabled={controlsDisabled || revealingPin}
-            onclick={viewSavedPin}
-          >
-            {revealedPin ? ui.hidePin : ui.viewPin}
-          </button>
-        </div>
-        {#if revealingPin}
-          <p class="hint" role="status">{ui.viewingPinPrompt}</p>
-        {/if}
-        {#if revealedPin !== null}
-          <div class="revealed-pin-box" data-testid="revealed-pin" role="status">
-            <span class="hint">{ui.revealedPinLabel}</span>
-            <code class="revealed-pin-value">{revealedPin}</code>
-          </div>
-        {/if}
-        {#if revealPinError}
-          <p class="field-error" data-testid="reveal-pin-error" role="alert">{revealPinError}</p>
-        {/if}
-      </form>
-
-      <div class="autostart-block">
-        <label class="checkbox-row">
-          <input
-            type="checkbox"
-            data-testid="autostart-toggle"
-            checked={autostartEnabled === true}
-            indeterminate={autostartEnabled === null}
-            disabled={controlsDisabled || startupPending || autostartEnabled === null}
-            onchange={toggleAutostart}
-          />
-          <span>
-            <strong>{ui.autostartLabel}</strong>
-            <span class="hint">{ui.autostartHint}</span>
-          </span>
-        </label>
-        {#if autostartError}
-          <p class="field-error" role="alert">{autostartError}</p>
-        {/if}
-      </div>
+        onExportDiagnostics={async () => {
+          view = await bridge.exportDiagnostics();
+        }}
+        onSavePin={() => void savePin()}
+        onViewPin={() => void viewSavedPin()}
+        onToggleAutostart={(event) => void toggleAutostart(event)}
+      />
     </section>
 
     <form
@@ -749,807 +661,83 @@
         void saveSettingsForm();
       }}
     >
-      <section id="look-section" class="card" aria-labelledby="look-heading" hidden={currentRoute !== ui.navLook}>
-        <h2 id="look-heading">{ui.lookHeading}</h2>
-
-        <fieldset class="radio-group" disabled={controlsDisabled}>
-          <legend>{ui.displayModeLegend}</legend>
-          <label class="radio-row">
-            <input
-              type="radio"
-              name="display-mode"
-              value="opaque"
-              data-testid="display-opaque"
-              checked={draft.lock.display === "opaque"}
-              onchange={() => onDisplayModeChange("opaque")}
-            />
-            <span>
-              <strong>{ui.displayOpaque}</strong>
-              <span class="hint">{ui.displayOpaqueDesc}</span>
-            </span>
-          </label>
-          <label class="radio-row">
-            <input
-              type="radio"
-              name="display-mode"
-              value="dimmed"
-              data-testid="display-dimmed"
-              checked={draft.lock.display === "dimmed"}
-              onchange={() => onDisplayModeChange("dimmed")}
-            />
-            <span>
-              <strong>{ui.displayDimmed}</strong>
-              <span class="hint">{ui.displayDimmedDesc}</span>
-            </span>
-          </label>
-          <label class="radio-row">
-            <input
-              type="radio"
-              name="display-mode"
-              value="transparent"
-              data-testid="display-transparent"
-              checked={draft.lock.display === "transparent"}
-              onchange={() => onDisplayModeChange("transparent")}
-            />
-            <span>
-              <strong>{ui.displayTransparent}</strong>
-              <span class="hint">{ui.displayTransparentDesc}</span>
-            </span>
-          </label>
-        </fieldset>
-
-        <div class="field">
-          <label for="dim-percent-input">
-            {ui.dimPercentLabel}:
-            <span class="range-value" data-testid="dim-percent-value">{draft.lock.dim_percent}%</span>
-          </label>
-          <input
-            id="dim-percent-input"
-            type="range"
-            min="10"
-            max="90"
-            step="5"
-            data-testid="dim-percent"
-            value={draft.lock.dim_percent}
-            disabled={controlsDisabled || draft.lock.display !== "dimmed"}
-            oninput={(event) => {
-              const val = Number((event.currentTarget as HTMLInputElement).value);
-              updateDraft((s) => {
-                s.lock.dim_percent = val;
-              });
-            }}
-          />
-        </div>
-
-        <div class="field">
-          <label for="lock-message-input">{ui.lockMessageLabel}</label>
-          <input
-            id="lock-message-input"
-            type="text"
-            maxlength="200"
-            placeholder={ui.lockMessagePlaceholder}
-            data-testid="lock-message"
-            value={draft.lock.message}
-            disabled={controlsDisabled}
-            oninput={(event) => {
-              const val = (event.currentTarget as HTMLInputElement).value;
-              updateDraft((s) => {
-                s.lock.message = val;
-              });
-            }}
-          />
-        </div>
-
-        <label class="checkbox-row">
-          <input
-            type="checkbox"
-            data-testid="show-clock"
-            checked={draft.lock.show_clock}
-            disabled={controlsDisabled}
-            onchange={(event) => {
-              const checked = (event.currentTarget as HTMLInputElement).checked;
-              updateDraft((s) => {
-                s.lock.show_clock = checked;
-              });
-            }}
-          />
-          <span>{ui.showClockLabel}</span>
-        </label>
-
-        <label class="checkbox-row">
-          <input
-            type="checkbox"
-            data-testid="clock-24h"
-            checked={draft.lock.clock_24h}
-            disabled={controlsDisabled || !draft.lock.show_clock}
-            onchange={(event) => {
-              const checked = (event.currentTarget as HTMLInputElement).checked;
-              updateDraft((s) => {
-                s.lock.clock_24h = checked;
-              });
-            }}
-          />
-          <span>{ui.clock24hLabel}</span>
-        </label>
-
-        <label class="checkbox-row">
-          <input
-            type="checkbox"
-            data-testid="show-date"
-            checked={draft.lock.show_date}
-            disabled={controlsDisabled}
-            onchange={(event) => {
-              const checked = (event.currentTarget as HTMLInputElement).checked;
-              updateDraft((s) => {
-                s.lock.show_date = checked;
-              });
-            }}
-          />
-          <span>{ui.showDateLabel}</span>
-        </label>
-
-        <label class="checkbox-row">
-          <input
-            type="checkbox"
-            data-testid="show-unlock-hint"
-            checked={draft.lock.show_unlock_hint}
-            disabled={controlsDisabled}
-            onchange={(event) => {
-              const checked = (event.currentTarget as HTMLInputElement).checked;
-              updateDraft((s) => {
-                s.lock.show_unlock_hint = checked;
-              });
-            }}
-          />
-          <span>{ui.showUnlockHintLabel}</span>
-        </label>
-
-        <div class="field">
-          <label for="bg-color-input">{ui.backgroundColorLabel}</label>
-          <div class="color-row">
-            <input
-              id="bg-color-input"
-              type="color"
-              data-testid="bg-color"
-              value={draft.lock.background_color}
-              disabled={controlsDisabled || draft.lock.display === "transparent"}
-              oninput={(event) => {
-                const val = (event.currentTarget as HTMLInputElement).value.toUpperCase();
-                updateDraft((s) => {
-                  s.lock.background_color = val;
-                });
-              }}
-            />
-            {#each BG_PRESETS as preset}
-              <button
-                type="button"
-                class="swatch"
-                title={preset.label}
-                aria-label={preset.label}
-                disabled={controlsDisabled || draft.lock.display === "transparent"}
-                data-active={draft.lock.background_color.toUpperCase() === preset.value}
-                style={`background-color: ${preset.value};`}
-                onclick={() => {
-                  updateDraft((s) => {
-                    s.lock.background_color = preset.value;
-                  });
-                }}
-              ></button>
-            {/each}
-          </div>
-        </div>
-
-        <div class="field">
-          <label for="text-color-input">{ui.textColorLabel}</label>
-          <div class="color-row">
-            <input
-              id="text-color-input"
-              type="color"
-              data-testid="text-color"
-              value={draft.lock.text_color}
-              disabled={controlsDisabled}
-              oninput={(event) => {
-                const val = (event.currentTarget as HTMLInputElement).value.toUpperCase();
-                updateDraft((s) => {
-                  s.lock.text_color = val;
-                });
-              }}
-            />
-            {#each TEXT_PRESETS as preset}
-              <button
-                type="button"
-                class="swatch"
-                title={preset.label}
-                aria-label={preset.label}
-                disabled={controlsDisabled}
-                data-active={draft.lock.text_color.toUpperCase() === preset.value}
-                style={`background-color: ${preset.value};`}
-                onclick={() => {
-                  updateDraft((s) => {
-                    s.lock.text_color = preset.value;
-                  });
-                }}
-              ></button>
-            {/each}
-          </div>
-        </div>
-
-        <div class="field">
-          <label for="text-opacity-input">
-            {ui.textOpacityLabel}:
-            <span class="range-value" data-testid="text-opacity-value">{draft.lock.text_opacity}%</span>
-          </label>
-          <input
-            id="text-opacity-input"
-            type="range"
-            min="30"
-            max="100"
-            step="5"
-            data-testid="text-opacity"
-            value={draft.lock.text_opacity}
-            disabled={controlsDisabled}
-            oninput={(event) => {
-              const val = Number((event.currentTarget as HTMLInputElement).value);
-              updateDraft((s) => {
-                s.lock.text_opacity = val;
-              });
-            }}
-          />
-          <p class="hint">{ui.textOpacityHint}</p>
-        </div>
-
-        <div class="field">
-          <label for="lock-hotkey-input">{ui.hotkeyLabel}</label>
-          <input
-            id="lock-hotkey-input"
-            type="text"
-            aria-describedby="hotkey-hint"
-            data-testid="lock-hotkey"
-            value={draft.lock.hotkey}
-            disabled={controlsDisabled}
-            oninput={(event) => {
-              const val = (event.currentTarget as HTMLInputElement).value;
-              updateDraft((s) => {
-                s.lock.hotkey = val;
-              });
-            }}
-          />
-          <p id="hotkey-hint" class="hint">{ui.hotkeyHint}</p>
-        </div>
-
-        <div class="preview-frame" data-testid="live-preview-card" aria-label={ui.previewButton}>
-          <div class="preview-desktop" aria-hidden="true"></div>
-          <div
-            class="preview-overlay"
-            style={`background-color: ${hexToRgba(draft.lock.background_color, previewOpacity)};`}
-          >
-            <div
-              class="preview-card-inner"
-              style={`color: ${draft.lock.text_color}; opacity: ${draft.lock.text_opacity / 100};`}
-            >
-              <p class="preview-title">{product.productName}</p>
-              {#if draft.lock.show_clock}
-                <p class="preview-clock" data-testid="preview-clock">
-                  {draft.lock.clock_24h ? "14:00" : "2:00 PM"}
-                </p>
-              {/if}
-              {#if draft.lock.show_date}
-                <p class="preview-date" data-testid="preview-date">Saturday, December 12</p>
-              {/if}
-              {#if draft.lock.show_unlock_hint}
-                <p class="preview-caption">{ui.previewWindowCaption}</p>
-              {/if}
-              {#if draft.lock.message}
-                <p class="preview-message" data-testid="preview-message">{draft.lock.message}</p>
-              {/if}
-            </div>
-          </div>
-        </div>
-
-        <div class="actions">
-          <button
-            type="button"
-            class="btn"
-            data-testid="preview-lock-screen"
-            disabled={controlsDisabled}
-            onclick={openPreviewWindow}
-          >
-            {ui.previewButton}
-          </button>
-          <button
-            type="submit"
-            class="btn primary"
-            data-testid="save-settings"
-            disabled={controlsDisabled}
-          >
-            {ui.saveSettings}
-          </button>
-        </div>
-        <p class="hint">{ui.previewHint}</p>
-        {#if view.previewError}
-          <p class="field-error" data-testid="preview-error" role="alert">{view.previewError}</p>
-        {/if}
+      <section id="look-section" class="route-view" aria-labelledby="look-heading" hidden={currentRoute !== ui.navLook}>
+        <h2 id="look-heading" class="sr-only">{ui.lookHeading}</h2>
+        <LockAppearanceView
+          {draft}
+          {controlsDisabled}
+          previewError={view.previewError}
+          onUpdateDraft={updateDraft}
+          onOpenPreview={() => void openPreviewWindow()}
+        />
       </section>
 
-      <section id="unlock-section" class="card" aria-labelledby="unlock-heading" hidden={currentRoute !== ui.navUnlock}>
-        <h2 id="unlock-heading">{ui.unlockHeading}</h2>
-        <p class="hint">{ui.unlockIntro}</p>
-
-        <ul class="method-list" data-testid="unlock-methods-list">
-          {#each orderedUnlockMethods(draft.unlock.methods) as methodId (methodId)}
-            {@const enabledIndex = draft.unlock.methods.indexOf(methodId)}
-            {@const isEnabled = enabledIndex >= 0}
-            <li class="method-row" data-testid={`unlock-row-${methodId}`}>
-              <label class="checkbox-row">
-                <input
-                  type="checkbox"
-                  data-testid={`unlock-toggle-${methodId}`}
-                  checked={isEnabled}
-                  disabled={controlsDisabled}
-                  onchange={(event) => {
-                    const input = event.currentTarget as HTMLInputElement;
-                    toggleUnlockMethod(methodId, input.checked);
-                    input.checked = draft.unlock.methods.includes(methodId);
-                  }}
-                />
-                <span>{unlockMethodLabel(methodId)}</span>
-              </label>
-              <div class="method-actions">
-                <button
-                  type="button"
-                  class="btn"
-                  data-testid={`unlock-up-${methodId}`}
-                  aria-label={`${ui.moveUp}: ${unlockMethodLabel(methodId)}`}
-                  disabled={controlsDisabled || !isEnabled || enabledIndex <= 0}
-                  onclick={() => moveUnlockMethod(methodId, -1)}
-                >
-                  {ui.moveUp}
-                </button>
-                <button
-                  type="button"
-                  class="btn"
-                  data-testid={`unlock-down-${methodId}`}
-                  aria-label={`${ui.moveDown}: ${unlockMethodLabel(methodId)}`}
-                  disabled={controlsDisabled ||
-                    !isEnabled ||
-                    enabledIndex >= draft.unlock.methods.length - 1}
-                  onclick={() => moveUnlockMethod(methodId, 1)}
-                >
-                  {ui.moveDown}
-                </button>
-              </div>
-            </li>
-          {/each}
-        </ul>
-
-        {#if unlockFieldError}
-          <p class="field-error" data-testid="unlock-field-error" role="alert">
-            {unlockFieldError}
-          </p>
-        {/if}
-
-        <div class="actions">
-          <button
-            type="submit"
-            class="btn primary"
-            data-testid="save-unlock-methods"
-            disabled={controlsDisabled}
-          >
-            {ui.saveSettings}
-          </button>
-        </div>
+      <section id="unlock-section" class="route-view" aria-labelledby="unlock-heading" hidden={currentRoute !== ui.navUnlock}>
+        <h2 id="unlock-heading" class="sr-only">{ui.unlockHeading}</h2>
+        <UnlockMethodsView
+          {draft}
+          {controlsDisabled}
+          {unlockFieldError}
+          onToggleUnlockMethod={toggleUnlockMethod}
+          onMoveUnlockMethod={moveUnlockMethod}
+        />
       </section>
 
-      <section id="keep-awake-section" class="card" aria-labelledby="keep-awake-heading" hidden={currentRoute !== ui.navKeepAwake}>
-        <h2 id="keep-awake-heading">{ui.keepAwakeHeading}</h2>
-
-        <label class="checkbox-row">
-          <input
-            type="checkbox"
-            data-testid="keep-awake-enabled"
-            checked={draft.keep_awake.enabled}
-            disabled={controlsDisabled}
-            onchange={(event) => {
-              const checked = (event.currentTarget as HTMLInputElement).checked;
-              updateDraft((s) => {
-                s.keep_awake.enabled = checked;
-              });
-            }}
-          />
-          <span>{ui.keepAwakeEnabled}</span>
-        </label>
-
-        <div class="field">
-          <label for="keep-display-select">{ui.keepDisplayOnLabel}</label>
-          <select
-            id="keep-display-select"
-            data-testid="keep-display-on"
-            value={draft.keep_awake.keep_display_on}
-            disabled={controlsDisabled}
-            onchange={onKeepDisplayChange}
-          >
-            <option value="auto">{ui.triAuto}</option>
-            <option value="always">{ui.triAlways}</option>
-            <option value="never">{ui.triNever}</option>
-          </select>
-        </div>
-
-        <div class="field">
-          <label for="battery-floor-input">
-            {ui.batteryFloorLabel}:
-            <span class="range-value" data-testid="battery-floor-value">
-              {draft.keep_awake.battery_floor_percent}%
-            </span>
-          </label>
-          <input
-            id="battery-floor-input"
-            type="range"
-            min="5"
-            max="50"
-            step="1"
-            data-testid="battery-floor"
-            value={draft.keep_awake.battery_floor_percent}
-            disabled={controlsDisabled}
-            oninput={(event) => {
-              const val = Number((event.currentTarget as HTMLInputElement).value);
-              updateDraft((s) => {
-                s.keep_awake.battery_floor_percent = val;
-              });
-            }}
-          />
-        </div>
-
-        <div class="field">
-          <label for="heat-check-select">{ui.heatCheckLabel}</label>
-          <select
-            id="heat-check-select"
-            data-testid="heat-check"
-            value={draft.keep_awake.heat_check}
-            disabled={controlsDisabled}
-            onchange={onHeatCheckChange}
-          >
-            <option value="auto">{ui.heatCheckAuto}</option>
-            <option value="off">{ui.heatCheckOff}</option>
-          </select>
-        </div>
-
-        <div class="thermal-box" data-testid="heat-sources">
-          <h3>{ui.heatSourcesHeading}</h3>
-          {#if view.thermalSources.length > 0}
-            <ul>
-              {#each view.thermalSources as source}
-                <li>{source}</li>
-              {/each}
-            </ul>
-          {:else}
-            <p class="hint">{ui.heatNoSensors}</p>
-          {/if}
-        </div>
-
-        <label class="checkbox-row">
-          <input
-            type="checkbox"
-            data-testid="keep-online"
-            checked={draft.network.keep_online}
-            disabled={controlsDisabled}
-            onchange={(event) => {
-              const checked = (event.currentTarget as HTMLInputElement).checked;
-              updateDraft((s) => {
-                s.network.keep_online = checked;
-              });
-            }}
-          />
-          <span>{ui.keepOnlineLabel}</span>
-        </label>
-
-        <label class="checkbox-row">
-          <input
-            type="checkbox"
-            data-testid="notify-on-drop"
-            checked={draft.network.notify_on_drop}
-            disabled={controlsDisabled}
-            onchange={(event) => {
-              const checked = (event.currentTarget as HTMLInputElement).checked;
-              updateDraft((s) => {
-                s.network.notify_on_drop = checked;
-              });
-            }}
-          />
-          <span>{ui.notifyOnDropLabel}</span>
-        </label>
+      <section id="keep-awake-section" class="route-view" aria-labelledby="keep-awake-heading" hidden={currentRoute !== ui.navKeepAwake}>
+        <h2 id="keep-awake-heading" class="sr-only">{ui.keepAwakeHeading}</h2>
+        <KeepAwakeView
+          {draft}
+          thermalSources={view.thermalSources}
+          {controlsDisabled}
+          onUpdateDraft={updateDraft}
+        />
       </section>
 
-      <section id="pause-section" class="card" aria-labelledby="pause-heading" hidden={currentRoute !== ui.navPause}>
-        <h2 id="pause-heading">{ui.pauseHeading}</h2>
-        <p class="hint">{ui.pauseIntro}</p>
-
-        <label class="checkbox-row">
-          <input
-            type="checkbox"
-            data-testid="pause-enabled"
-            checked={draft.pause.enabled}
-            disabled={controlsDisabled}
-            onchange={(event) => {
-              const checked = (event.currentTarget as HTMLInputElement).checked;
-              updateDraft((s) => {
-                s.pause.enabled = checked;
-              });
-            }}
-          />
-          <span>{ui.pauseEnabledLabel}</span>
-        </label>
-
-        <ul class="method-list" data-testid="pause-picker-list">
-          {#each view.runningApps as app (app.path)}
-            {@const selected = draft.pause.apps.some((entry) => entry.path === app.path)}
-            {@const mode = draft.pause.apps.find((entry) => entry.path === app.path)?.mode ?? "efficiency"}
-            <li class="method-row" data-testid={`pause-app-${app.name.toLowerCase().replace(/\s+/g, "-")}`}>
-              {#if app.suggested}
-                <label class="checkbox-row">
-                  <input
-                    type="checkbox"
-                    data-testid={`pause-toggle-${app.name.toLowerCase().replace(/\s+/g, "-")}`}
-                    checked={selected}
-                    disabled={controlsDisabled}
-                    onchange={(event) => {
-                      togglePauseApp(app.path, (event.currentTarget as HTMLInputElement).checked);
-                    }}
-                  />
-                  <span>{app.name}</span>
-                </label>
-                {#if selected}
-                  <div class="method-actions">
-                    <select
-                      aria-label={`Pause mode for ${app.name}`}
-                      data-testid={`pause-mode-${app.name.toLowerCase().replace(/\s+/g, "-")}`}
-                      value={mode}
-                      disabled={controlsDisabled}
-                      onchange={(event) => {
-                        const val = (event.currentTarget as HTMLSelectElement).value as
-                          | "efficiency"
-                          | "suspend";
-                        setPauseAppMode(app.path, val);
-                      }}
-                    >
-                      <option value="efficiency">{ui.pauseModeEfficiency}</option>
-                      <option value="suspend">{ui.pauseModeSuspend}</option>
-                    </select>
-                  </div>
-                {/if}
-              {:else}
-                <span data-testid={`pause-unpausable-${app.name.toLowerCase().replace(/\s+/g, "-")}`}>
-                  {app.name} — {ui.pauseUnpausableLabel}: {app.skipReason}
-                </span>
-              {/if}
-            </li>
-          {/each}
-        </ul>
-
-        {#if draft.pause.apps.some((app) => app.mode === "suspend")}
-          <p class="banner notice-banner" data-testid="pause-suspend-warning" role="note">
-            {ui.pauseSuspendWarning}
-          </p>
-        {/if}
-
-        <div class="actions">
-          <button
-            type="submit"
-            class="btn primary"
-            data-testid="save-pause-settings"
-            disabled={controlsDisabled}
-          >
-            {ui.saveSettings}
-          </button>
-        </div>
+      <section id="pause-section" class="route-view" aria-labelledby="pause-heading" hidden={currentRoute !== ui.navPause}>
+        <h2 id="pause-heading" class="sr-only">{ui.pauseHeading}</h2>
+        <PauseAppsView
+          {draft}
+          runningApps={view.runningApps}
+          {controlsDisabled}
+          onUpdateDraft={updateDraft}
+          onTogglePauseApp={togglePauseApp}
+          onSetPauseAppMode={setPauseAppMode}
+        />
       </section>
 
-      <section id="hardening-section" class="card" aria-labelledby="hardening-heading" hidden={currentRoute !== ui.navHardening}>
-        <h2 id="hardening-heading">{ui.hardeningHeading}</h2>
-        <p class="hint">{ui.hardeningIntro}</p>
-
-        <details class="disclosure" data-testid="hardening-disclosure">
-          <summary data-testid="hardening-summary">{ui.hardeningDisclosure}</summary>
-          <div class="disclosure-body">
-            <label class="checkbox-row">
-              <input
-                type="checkbox"
-                data-testid="harden-touch-pen"
-                checked={draft.hardening.disable_touch_pen}
-                disabled={controlsDisabled}
-                onchange={(event) => {
-                  const checked = (event.currentTarget as HTMLInputElement).checked;
-                  updateDraft((s) => {
-                    s.hardening.disable_touch_pen = checked;
-                  });
-                }}
-              />
-              <span>{ui.hardenTouchPen}</span>
-            </label>
-
-            <label class="checkbox-row">
-              <input
-                type="checkbox"
-                data-testid="harden-gamepads"
-                checked={draft.hardening.disable_game_controllers}
-                disabled={controlsDisabled}
-                onchange={(event) => {
-                  const checked = (event.currentTarget as HTMLInputElement).checked;
-                  updateDraft((s) => {
-                    s.hardening.disable_game_controllers = checked;
-                  });
-                }}
-              />
-              <span>{ui.hardenGamepads}</span>
-            </label>
-
-            <label class="checkbox-row">
-              <input
-                type="checkbox"
-                data-testid="harden-uac"
-                checked={draft.hardening.uac_require_credentials}
-                disabled={controlsDisabled}
-                onchange={(event) => {
-                  const checked = (event.currentTarget as HTMLInputElement).checked;
-                  updateDraft((s) => {
-                    s.hardening.uac_require_credentials = checked;
-                  });
-                }}
-              />
-              <span>{ui.hardenUac}</span>
-            </label>
-
-            <label class="checkbox-row">
-              <input
-                type="checkbox"
-                data-testid="harden-notifications"
-                checked={draft.hardening.suppress_notifications}
-                disabled={controlsDisabled}
-                onchange={(event) => {
-                  const checked = (event.currentTarget as HTMLInputElement).checked;
-                  updateDraft((s) => {
-                    s.hardening.suppress_notifications = checked;
-                  });
-                }}
-              />
-              <span>{ui.hardenNotifications}</span>
-            </label>
-
-            <label class="checkbox-row">
-              <input
-                type="checkbox"
-                data-testid="harden-accessibility"
-                checked={draft.hardening.stop_accessibility_input}
-                disabled={controlsDisabled}
-                onchange={(event) => {
-                  const checked = (event.currentTarget as HTMLInputElement).checked;
-                  updateDraft((s) => {
-                    s.hardening.stop_accessibility_input = checked;
-                  });
-                }}
-              />
-              <span>{ui.hardenAccessibility}</span>
-            </label>
-
-            <div class="field">
-              <label for="power-button-select">{ui.hardenPowerButton}</label>
-              <select
-                id="power-button-select"
-                data-testid="harden-power-button"
-                value={draft.hardening.power_button}
-                disabled={controlsDisabled}
-                onchange={onPowerButtonChange}
-              >
-                <option value="do_nothing">{ui.powerButtonDoNothing}</option>
-                <option value="default">{ui.powerButtonDefault}</option>
-              </select>
-            </div>
-          </div>
-        </details>
+      <section id="hardening-section" class="route-view" aria-labelledby="hardening-heading" hidden={currentRoute !== ui.navHardening}>
+        <h2 id="hardening-heading" class="sr-only">{ui.hardeningHeading}</h2>
+        <HardeningView
+          {draft}
+          {controlsDisabled}
+          onUpdateDraft={updateDraft}
+        />
       </section>
     </form>
 
     <section
       id="updates-section"
-      class="card updates"
+      class="route-view updates"
       data-testid="updates-section"
       aria-labelledby="updates-heading"
       hidden={currentRoute !== ui.navUpdates}
     >
-      <h2 id="updates-heading">{ui.updatesHeading}</h2>
-      <dl class="status-grid">
-        <div>
-          <dt>{ui.updateCurrentVersionLabel}</dt>
-          <dd data-testid="update-current-version">{effectiveAppVersion}</dd>
-        </div>
-        {#if view.update.lastCheckedUtcMs !== null}
-          <div>
-            <dt>{ui.updateLastCheckedLabel}</dt>
-            <dd data-testid="update-last-checked">
-              {formatLocalClock(view.update.lastCheckedUtcMs)}
-            </dd>
-          </div>
-        {/if}
-      </dl>
-      <div class="field">
-        <label for="update-channel-select">{ui.updateChannelLabel}</label>
-        <select
-          id="update-channel-select"
-          data-testid="update-channel"
-          value={view.update.channel}
-          disabled={controlsDisabled}
-          onchange={changeChannel}
-        >
-          <option value="stable">{ui.channelStable}</option>
-          <option value="dev">{ui.channelDev}</option>
-        </select>
-      </div>
-
-      <label class="checkbox-row">
-        <input
-          type="checkbox"
-          data-testid="update-auto-check"
-          checked={view.update.autoCheck}
-          disabled={controlsDisabled}
-          onchange={changeAutoCheck}
-        />
-        <span>{ui.updateAutoCheckLabel}</span>
-      </label>
-
-      <div class="actions">
-        <button
-          type="button"
-          class="btn"
-          data-testid="check-updates"
-          disabled={controlsDisabled || view.update.status === "checking" || view.update.status === "installing"}
-          onclick={checkUpdates}
-        >
-          {view.update.status === "checking" ? ui.updateChecking : ui.checkForUpdates}
-        </button>
-      </div>
-
-      {#if view.update.status === "available" || view.update.status === "downgrade"}
-        <div class="update-box" data-testid="update-prompt" role="status">
-          <p data-testid="update-heading">{ui.updateAvailable}</p>
-          <p data-testid="update-version">{view.update.availableVersion}</p>
-          {#if view.update.publishedAt}
-            <p class="hint" data-testid="update-published">
-              {ui.updatePublishedLabel}: {view.update.publishedAt}
-            </p>
-          {/if}
-          <p data-testid="update-notes">{view.update.notes}</p>
-          {#if view.update.isDowngrade}
-            <label class="checkbox-row">
-              <input
-                type="checkbox"
-                data-testid="confirm-downgrade"
-                bind:checked={confirmDowngrade}
-                disabled={controlsDisabled}
-              />
-              <span>{ui.confirmDowngrade}</span>
-            </label>
-          {/if}
-          <button
-            type="button"
-            class="btn primary"
-            data-testid="install-update"
-            disabled={controlsDisabled || (view.update.isDowngrade && !confirmDowngrade)}
-            onclick={installUpdate}
-          >
-            {ui.installUpdate}
-          </button>
-        </div>
-      {:else if view.update.status === "up-to-date"}
-        <p data-testid="update-status">{ui.updateUpToDate}</p>
-      {:else if view.update.status === "installing"}
-        <p data-testid="update-status">{ui.updateInstalling}</p>
-      {:else if view.update.status === "error" && view.update.error}
-        <p class="field-error" data-testid="update-status" role="alert">{view.update.error}</p>
-      {/if}
+      <h2 id="updates-heading" class="sr-only">{ui.updatesHeading}</h2>
+      <UpdatesView
+        {view}
+        {effectiveAppVersion}
+        {controlsDisabled}
+        bind:confirmDowngrade
+        onChangeChannel={(event) => void changeChannel(event)}
+        onChangeAutoCheck={(event) => void changeAutoCheck(event)}
+        onCheckUpdates={() => void checkUpdates()}
+        onInstallUpdate={() => void installUpdate()}
+      />
     </section>
 
     <section
       id="about-section"
-      class="card about-service"
+      class="route-view about-service"
       aria-labelledby="about-service-heading"
       hidden={currentRoute !== ui.navAbout}
     >
@@ -1570,21 +758,21 @@
           </Row>
         </Section>
       </div>
-      <div data-testid="about-service">
+      <div class="about-transparency" data-testid="about-service">
         <h2 id="about-service-heading">{serviceTransparency.title}</h2>
-        <p>{serviceTransparency.intro}</p>
+        <p class="about-intro">{serviceTransparency.intro}</p>
         <p class="fail-closed">{serviceTransparency.failClosed}</p>
         {#each serviceTransparency.sections as section (section.id)}
           <article data-testid={`about-section-${section.id}`}>
-            <h3>{section.heading}</h3>
-            <p>{section.body}</p>
-            {#if section.items.length > 0}
-              <ul>
-                {#each section.items as item}
-                  <li>{item}</li>
-                {/each}
-              </ul>
-            {/if}
+            <Section title={section.heading} description={section.body}>
+              {#if section.items.length > 0}
+                <ul class="about-list">
+                  {#each section.items as item}
+                    <li>{item}</li>
+                  {/each}
+                </ul>
+              {/if}
+            </Section>
           </article>
         {/each}
       </div>
@@ -1996,6 +1184,43 @@
     margin: 0.15rem 0 0.5rem;
     font-size: 0.9rem;
     opacity: 0.9;
+  }
+
+  .route-view {
+    padding: 4px 0 16px;
+  }
+
+  .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+  }
+
+  .about-transparency {
+    margin-top: 20px;
+    display: grid;
+    gap: 12px;
+  }
+
+  .about-intro {
+    margin: 4px 0 0;
+    color: var(--label-2);
+    line-height: 1.5;
+  }
+
+  .about-list {
+    margin: 10px 0 4px;
+    padding-inline-start: 20px;
+    color: var(--label-2);
+    display: grid;
+    gap: 6px;
+    line-height: 1.5;
   }
 
   :global(:focus-visible) {
