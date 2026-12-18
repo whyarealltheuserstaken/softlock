@@ -1077,8 +1077,6 @@ class TauriBridge implements IpcBridge {
     const gen = ++this.generation;
     this.seq = 0;
     this.lastSeqDtoKey = null;
-    this.publisherId = null;
-    this.supersededPublishers.clear();
     void this.startSession(gen);
     return () => {
       this.listeners.delete(onChange);
@@ -1436,7 +1434,7 @@ class TauriBridge implements IpcBridge {
       const dto = await invoke<ViewDto>("owner_view");
       if (gen !== this.generation) return;
       if (this.isFenceCurrent(fence)) {
-        this.apply(dto);
+        this.apply(dto, { trustedEstablish: true });
       }
       const childFence = this.captureFence();
       const settings = await invoke<UserSettings>("get_settings");
@@ -1461,6 +1459,11 @@ class TauriBridge implements IpcBridge {
         ++this.ownerEventGen;
         this.apply(event.payload);
       });
+      await listen<void>("owner-session", () => {
+        if (gen !== this.generation) return;
+        ++this.ownerEventGen;
+        void this.refresh(gen);
+      });
       await listen<UpdateDto>("update-state", (event) => {
         if (gen !== this.generation) return;
         this.applyUpdate(event.payload);
@@ -1472,10 +1475,12 @@ class TauriBridge implements IpcBridge {
     }
   }
 
-  private apply(dto: ViewDto) {
+  private apply(dto: ViewDto, options: { trustedEstablish?: boolean } = {}) {
     if (this.view.quit) return;
     // D-56: Validate canonical publisher identity, sequence, and transport BEFORE
-    // mutating active publisher state, and reject blank/malformed/untagged downgrades.
+    // mutating active publisher state. Only trusted session/subscription initialization
+    // (owner_view) may establish or replace a publisher identity; ordinary events from
+    // previously unseen, malformed, retired, or untagged publishers are rejected.
     const rawPubProvided = dto?.publisher_id !== undefined;
     const validPub = rawPubProvided ? canonicalPublisherId(dto.publisher_id) : null;
     if (rawPubProvided && validPub === null) {
@@ -1500,19 +1505,25 @@ class TauriBridge implements IpcBridge {
       dto.locked === (dto.state !== "Unlocked");
     if (validPub !== null) {
       if (this.supersededPublishers.has(validPub)) return;
-      if (this.publisherId !== null && this.publisherId !== validPub) {
-        // Require a valid non-negative integer sequence and valid connected/known payload
-        // before retiring the active publisher epoch.
-        if (dto?.seq === undefined || !known) {
-          this.view = failClosed(this.view);
-          this.emit();
+      if (this.publisherId !== validPub) {
+        if (!options.trustedEstablish) {
+          // Ordinary events or non-establishing responses MUST NOT establish or replace a publisher.
           return;
         }
-        this.supersededPublishers.add(this.publisherId);
+        if (this.publisherId !== null) {
+          // Require a valid non-negative integer sequence and valid connected/known payload
+          // before retiring the active publisher epoch.
+          if (dto?.seq === undefined || !known) {
+            this.view = failClosed(this.view);
+            this.emit();
+            return;
+          }
+          this.supersededPublishers.add(this.publisherId);
+        }
         this.seq = 0;
         this.lastSeqDtoKey = null;
+        this.publisherId = validPub;
       }
-      this.publisherId = validPub;
     }
     if (dto?.seq !== undefined) {
       const dtoKey = JSON.stringify({

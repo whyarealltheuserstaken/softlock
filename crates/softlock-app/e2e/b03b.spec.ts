@@ -608,46 +608,186 @@ test.describe("B-03B production AppShell mount", () => {
     await expect(page.getByTestId("service-version")).toHaveText("Unavailable");
     await expect(page.getByTestId("lock")).toBeDisabled();
 
-    // 5. Trusted new publisher epoch accepts low seq=1, rejects old publisher, and fences stale command failure.
-    await push({ publisher_id: "pub-A", seq: 60, service_version: "A-1" });
-    await expect(page.getByTestId("service-version")).toHaveText("A-1");
+    // 5. Untagged channel rejects unsolicited tagged ordinary events (cannot hijack untagged contract).
+    await push({ publisher_id: "unannounced", seq: 1, service_version: "hijack" });
+    await expect(page.getByTestId("status-line")).toContainText("status unknown");
+    await expect(page.getByTestId("service-version")).toHaveText("Unavailable");
+    await expect(page.getByTestId("lock")).toBeDisabled();
+  });
+
+  test("D-56 (epochC1): binds publisher replacement to trusted session init, rejects unannounced/retired/malformed/untagged events", async ({
+    page,
+  }) => {
+    await page.route("**/src/ipc/bridge.ts*", async (route) => {
+      const response = await route.fetch();
+      const body = (await response.text()).replaceAll("import.meta.env.VITE_IPC_BRIDGE", '"tauri"');
+      await route.fulfill({ response, body });
+    });
+
+    await page.addInitScript(() => {
+      let ownerDto: Record<string, unknown> = {
+        publisher_id: "pub-A",
+        seq: 60,
+        transport: "connected",
+        service_running: true,
+        locked: false,
+        state: "Unlocked",
+        lock_source: null,
+        service_version: "valid-A",
+        last_self_check_utc_ms: null,
+        config_offer: false,
+        config_errors: "",
+        notice: "",
+        config_hotkey: "Ctrl+Alt+Shift+L",
+      };
+      const upd = {
+        channel: "stable",
+        auto_check: true,
+        status: "idle",
+        current_version: "0.1.11",
+        available_version: null,
+        notes: "",
+        is_downgrade: false,
+        error: null,
+      };
+      const callbacks: ((event: unknown) => void)[] = [];
+      const w = window as unknown as Record<string, unknown>;
+      w.__PUSH_OWNER__ = null;
+      w.__PUSH_SESSION__ = null;
+      w.__SET_OWNER_DTO__ = (next: Record<string, unknown>) => {
+        ownerDto = { ...ownerDto, ...next };
+      };
+      w.__FAIL_LOCK__ = null;
+      w.__TAURI_INTERNALS__ = {
+        transformCallback: (fn: (event: unknown) => void) => callbacks.push(fn) - 1,
+        invoke: async (cmd: string, args?: Record<string, unknown>) => {
+          switch (cmd) {
+            case "plugin:event|listen":
+              if (args?.event === "owner-view") {
+                const handler = args.handler as number;
+                w.__PUSH_OWNER__ = (val: Record<string, unknown>) =>
+                  callbacks[handler]({ event: "owner-view", payload: { ...ownerDto, ...val } });
+              }
+              if (args?.event === "owner-session") {
+                const handler = args.handler as number;
+                w.__PUSH_SESSION__ = () => callbacks[handler]({ event: "owner-session", payload: null });
+              }
+              return 1;
+            case "platform_status":
+              return { supported: true, message: null };
+            case "owner_view":
+              return { ...ownerDto };
+            case "get_autostart":
+              throw new Error("fixture");
+            case "update_state":
+              return upd;
+            case "get_settings":
+              return {
+                lock: {
+                  hotkey: "Ctrl+Alt+Shift+L",
+                  display: "opaque",
+                  dim_percent: 60,
+                  show_clock: true,
+                  clock_24h: true,
+                  show_date: true,
+                  show_unlock_hint: true,
+                  background_color: "#0F1726",
+                  text_color: "#FFFFFF",
+                  text_opacity: 100,
+                  message: "",
+                },
+                unlock: { methods: ["windows_hello", "softlock_pin"], softlock_pin_enabled: true },
+                keep_awake: { keep_display_on: "auto", battery_floor_percent: 15, heat_check: "auto" },
+                pause: { enabled: false, apps: [] },
+                hardening: { power_button: "keep_as_is" },
+                takeover: { enabled: false },
+                updates: { channel: "stable", auto_check: true },
+              };
+            case "lock_from_app":
+              return new Promise((_, reject) => {
+                w.__FAIL_LOCK__ = () => reject(new Error("late transport timeout"));
+              });
+            default:
+              throw new Error(`unexpected cmd: ${cmd}`);
+          }
+        },
+      };
+    });
+
+    await page.goto("/");
+    await expect(page.getByTestId("status-line")).toContainText("is off");
+    await expect(page.getByTestId("service-version")).toHaveText("valid-A");
+
+    const push = async (patch: Record<string, unknown>) => {
+      await page.evaluate((val) => {
+        const w = window as unknown as { __PUSH_OWNER__: (v: Record<string, unknown>) => void };
+        w.__PUSH_OWNER__(val);
+      }, patch);
+    };
+
+    // Unsolicited ordinary event from previously unseen publisher MUST NOT replace pub-A.
+    await push({ publisher_id: "unannounced", seq: 1, service_version: "spoof-before-restart" });
+    await expect(page.getByTestId("service-version")).toHaveText("valid-A");
+
+    // Start an in-flight lock_from_app on pub-A, then model legitimate restart via trusted session establishment.
     await page.getByTestId("lock").click();
     await page.waitForFunction(() => Boolean((window as unknown as { __FAIL_LOCK__: unknown }).__FAIL_LOCK__));
-    await push({ publisher_id: "pub-B", seq: 1, service_version: "B-1" });
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        __SET_OWNER_DTO__: (next: Record<string, unknown>) => void;
+        __PUSH_SESSION__: () => void;
+      };
+      w.__SET_OWNER_DTO__({ publisher_id: "pub-B", seq: 1, service_version: "valid-B" });
+      w.__PUSH_SESSION__();
+    });
     await expect(page.getByTestId("status-line")).toContainText("is off");
-    await expect(page.getByTestId("service-version")).toHaveText("B-1");
-    // Late failure from pub-A lock_from_app MUST NOT fail-close pub-B!
+    await expect(page.getByTestId("service-version")).toHaveText("valid-B");
+
+    // Late failure from pub-A lock_from_app MUST NOT fail-close pub-B.
     await page.evaluate(() => (window as unknown as { __FAIL_LOCK__: () => void }).__FAIL_LOCK__());
     await page.waitForTimeout(150);
     await expect(page.getByTestId("status-line")).toContainText("is off");
-    await expect(page.getByTestId("service-version")).toHaveText("B-1");
-    // Old pub-A event after epoch switch MUST be ignored.
-    await push({ publisher_id: "pub-A", seq: 99, state: "Locked", locked: true, service_version: "A-99" });
-    await expect(page.getByTestId("status-line")).toContainText("is off");
-    await expect(page.getByTestId("service-version")).toHaveText("B-1");
+    await expect(page.getByTestId("service-version")).toHaveText("valid-B");
 
-    // 6. D-56 (epoch10): malformed replacement publisher C (seq=-1) MUST NOT retire valid pub-B,
-    // valid pub-B seq=2 MUST recover, and untagged event MUST NOT hijack the ordered channel.
+    // Retired pub-A event MUST be ignored even with a higher sequence.
+    await push({ publisher_id: "pub-A", seq: 61, state: "Locked", locked: true, service_version: "obsolete-A" });
+    await expect(page.getByTestId("status-line")).toContainText("is off");
+    await expect(page.getByTestId("service-version")).toHaveText("valid-B");
+
+    // Malformed sequence (seq=-1) fails closed without retiring pub-B; valid pub-B seq=2 recovers.
     await push({ publisher_id: "pub-C", seq: -1, service_version: "malformed" });
     await expect(page.getByTestId("status-line")).toContainText("status unknown");
     await expect(page.getByTestId("lock")).toBeDisabled();
-    await push({ publisher_id: "pub-B", seq: 2, service_version: "B-2" });
+    await push({ publisher_id: "pub-B", seq: 2, service_version: "valid-B2" });
     await expect(page.getByTestId("status-line")).toContainText("is off");
-    await expect(page.getByTestId("service-version")).toHaveText("B-2");
-    await expect(page.getByTestId("lock")).toBeEnabled();
-    await push({ seq: 1, service_version: "untagged", state: "Locked", locked: true });
-    await expect(page.getByTestId("status-line")).toContainText("is off");
-    await expect(page.getByTestId("service-version")).toHaveText("B-2");
+    await expect(page.getByTestId("service-version")).toHaveText("valid-B2");
     await expect(page.getByTestId("lock")).toBeEnabled();
 
-    // 7. D-56 (epoch11): whitespace/blank publisher_id MUST NOT displace active Locked publisher
-    // or fence subsequent real Locked events from the active publisher.
+    // Untagged event MUST NOT hijack an established tagged publisher channel.
+    await push({ publisher_id: undefined, seq: 1, service_version: "untagged", state: "Locked", locked: true });
+    await expect(page.getByTestId("status-line")).toContainText("is off");
+    await expect(page.getByTestId("service-version")).toHaveText("valid-B2");
+    await expect(page.getByTestId("lock")).toBeEnabled();
+
+    // D-56 (epochC1): active Locked pub-B MUST NOT be displaced by empty, whitespace, space-prefixed,
+    // or canonical-but-unannounced publisher events; subsequent real pub-B Locked event MUST succeed.
     await push({ publisher_id: "pub-B", seq: 3, state: "Locked", locked: true, service_version: "current" });
     await expect(page.getByTestId("status-line")).toContainText("is on");
+    await expect(page.getByTestId("service-version")).toHaveText("current");
     await expect(page.getByTestId("lock")).toBeDisabled();
-    await push({ publisher_id: " ", seq: 1, service_version: "blank" });
-    await expect(page.getByTestId("status-line")).toContainText("is on");
-    await expect(page.getByTestId("lock")).toBeDisabled();
+
+    for (const bad of [
+      { publisher_id: "", seq: 1, service_version: "empty" },
+      { publisher_id: " ", seq: 1, service_version: "blank" },
+      { publisher_id: " x", seq: 1, service_version: "invalid" },
+      { publisher_id: "unannounced", seq: 1, service_version: "unannounced-blank" },
+    ]) {
+      await push(bad);
+      await expect(page.getByTestId("status-line")).toContainText("is on");
+      await expect(page.getByTestId("service-version")).toHaveText("current");
+      await expect(page.getByTestId("lock")).toBeDisabled();
+    }
+
     await push({ publisher_id: "pub-B", seq: 4, state: "Locked", locked: true, service_version: "real" });
     await expect(page.getByTestId("status-line")).toContainText("is on");
     await expect(page.getByTestId("service-version")).toHaveText("real");
