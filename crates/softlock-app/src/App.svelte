@@ -19,7 +19,69 @@
   import product from "./strings/product-name.json";
   import ui from "./strings/ui.json";
   import { serviceTransparency } from "./strings/transparency";
+  import AppShell from "./ui/AppShell.svelte";
+  import DraftBar from "./ui/DraftBar.svelte";
+  import Row from "./ui/Row.svelte";
+  import Section from "./ui/Section.svelte";
+  import type { UiTone } from "./ui/types";
   import Wizard from "./Wizard.svelte";
+
+  const APP_ROUTES = [
+    ui.navStatus,
+    ui.navLook,
+    ui.navUnlock,
+    ui.navKeepAwake,
+    ui.navPause,
+    ui.navHardening,
+    ui.navUpdates,
+    ui.navAbout,
+  ] as const;
+  type AppRoute = (typeof APP_ROUTES)[number];
+
+  const HASH_TO_ROUTE: Record<string, AppRoute> = {
+    "#status-section": ui.navStatus,
+    "#look-section": ui.navLook,
+    "#unlock-section": ui.navUnlock,
+    "#keep-awake-section": ui.navKeepAwake,
+    "#pause-section": ui.navPause,
+    "#hardening-section": ui.navHardening,
+    "#updates-section": ui.navUpdates,
+    "#about-section": ui.navAbout,
+  };
+  const ROUTE_TO_HASH: Record<AppRoute, string> = {
+    [ui.navStatus]: "#status-section",
+    [ui.navLook]: "#look-section",
+    [ui.navUnlock]: "#unlock-section",
+    [ui.navKeepAwake]: "#keep-awake-section",
+    [ui.navPause]: "#pause-section",
+    [ui.navHardening]: "#hardening-section",
+    [ui.navUpdates]: "#updates-section",
+    [ui.navAbout]: "#about-section",
+  };
+
+  function routeFromHash(): AppRoute {
+    if (typeof window === "undefined") return ui.navStatus;
+    return HASH_TO_ROUTE[window.location.hash] ?? ui.navStatus;
+  }
+
+  let currentRoute: AppRoute = routeFromHash();
+  let appShell: AppShell<AppRoute> | undefined;
+
+  function navigateRoute(next: AppRoute) {
+    currentRoute = next;
+    hideRevealedPin();
+    if (typeof window !== "undefined") {
+      const targetHash = ROUTE_TO_HASH[next];
+      if (window.location.hash !== targetHash) {
+        window.history.replaceState(null, "", targetHash);
+      }
+    }
+  }
+
+  function discardDraft() {
+    draft = cloneSettings(view.settings);
+    draftDirty = false;
+  }
 
   const bridge = createIpcBridge();
   let supported = true;
@@ -33,7 +95,8 @@
   let revealingPin = false;
   let revealPinError: string | null = null;
   let revealTimer: ReturnType<typeof setTimeout> | null = null;
-  let autostartEnabled = true;
+  let autostartEnabled: boolean | null = null;
+  let startupPending = false;
   let autostartError: string | null = null;
   let confirmDowngrade = false;
 
@@ -182,8 +245,17 @@
         draftDirty = false;
       }
     });
+    const syncHash = () => {
+      const next = routeFromHash();
+      if (next !== currentRoute) {
+        currentRoute = next;
+        void appShell?.focusHeading();
+      }
+    };
+    window.addEventListener("hashchange", syncHash);
     return () => {
       unsub();
+      window.removeEventListener("hashchange", syncHash);
       if (revealTimer) clearTimeout(revealTimer);
     };
   });
@@ -218,11 +290,17 @@
   }
 
   async function toggleAutostart(event: Event) {
+    if (controlsDisabled || startupPending || autostartEnabled === null) return;
     const checked = (event.currentTarget as HTMLInputElement).checked;
+    startupPending = true;
     autostartError = null;
-    const res = await bridge.setAutostart(checked);
-    autostartEnabled = res.enabled;
-    autostartError = res.error;
+    try {
+      const res = await bridge.setAutostart(checked);
+      autostartEnabled = res.enabled;
+      autostartError = res.error;
+    } finally {
+      startupPending = false;
+    }
   }
 
   async function lockFromApp() {
@@ -319,68 +397,66 @@
     const target = event.currentTarget as HTMLInputElement;
     view = await bridge.setUpdateAutoCheck(target.checked);
   }
+  $: builtAppVersion = typeof __APP_VERSION__ === "string" && __APP_VERSION__ ? __APP_VERSION__ : "";
+  $: effectiveAppVersion = view.update.currentVersion || builtAppVersion || "Unavailable";
+  $: effectiveServiceVersion =
+    view.serviceRunning && view.serviceVersion ? view.serviceVersion : "Unavailable";
+  $: statusUnknown = !view.serviceRunning || view.state === "Unknown";
+  $: statusConfirmedLocked = view.serviceRunning && view.locked && view.state === "Locked";
+  $: statusTone = (
+    statusConfirmedLocked ? "good" : statusUnknown ? "warn" : "accent"
+  ) as UiTone;
+  $: hasBlockingAlert = Boolean(
+    view.lockError || view.configErrors || view.confirmError || controlsDisabled || platformMessage,
+  );
+  $: mainData = {
+    "data-ipc-bridge": bridge.kind,
+    "data-platform-support": supported ? "ready" : "unsupported",
+    "data-lock-source": view.lockSource ?? "",
+    "data-sources": view.sources,
+    "data-set-pin": view.setPinCount,
+    "data-quit": view.quit ? "local" : "no",
+    "data-service-stop": view.serviceStop ? "true" : "false",
+    "data-locked": view.locked ? "on" : "off",
+    "data-notice": view.notice,
+    "data-editing": view.editing ? "on" : "off",
+    "data-config-offer": view.configOffer ? "pending" : "none",
+    "data-config-hotkey": view.configHotkey,
+    "data-config-result": view.configResult,
+    "data-hard-lock": view.hardLockCount,
+    "data-display-mode": view.settings.lock.display,
+    "data-dim-percent": view.settings.lock.dim_percent,
+    "data-show-clock": view.settings.lock.show_clock ? "on" : "off",
+    "data-battery-floor": view.settings.keep_awake.battery_floor_percent,
+    "data-heat-check": view.settings.keep_awake.heat_check,
+    "data-preview-count": view.previewCount,
+    "data-service-version": view.serviceVersion ?? "",
+    "data-update-channel": view.update.channel,
+    "data-update-status": view.update.status,
+    "data-update-auto-check": view.update.autoCheck ? "on" : "off",
+    "data-unlock-methods": view.settings.unlock.methods.join(","),
+    "data-confirm-pending": view.pendingConfirmation ? "yes" : "no",
+    "data-pause-enabled": view.settings.pause.enabled ? "on" : "off",
+    "data-pause-count": view.settings.pause.apps.length,
+    "data-fail-closed-ack": view.failClosedAcknowledged ? "yes" : "no",
+    "data-disk-encryption": view.diskEncryption,
+  };
 </script>
 
-<div class="shell">
-  <a class="skip-link" href="#main-content">{ui.skipToContent}</a>
-
-  <header class="sidebar">
-    <div class="brand">
-      <h1>{product.productName}</h1>
-      <p class="status-pill" data-locked={view.locked ? "on" : "off"}>
-        <span data-testid="status-line">{statusLine(view)}</span>
-      </p>
-      <p class="service-pill" data-testid="service-line">{serviceLine(view)}</p>
-    </div>
-
-    <nav aria-label={ui.navLabel}>
-      <ul>
-        <li><a href="#status-section">{ui.navStatus}</a></li>
-        <li><a href="#look-section">{ui.navLook}</a></li>
-        <li><a href="#unlock-section">{ui.navUnlock}</a></li>
-        <li><a href="#keep-awake-section">{ui.navKeepAwake}</a></li>
-        <li><a href="#pause-section">{ui.navPause}</a></li>
-        <li><a href="#hardening-section">{ui.navHardening}</a></li>
-        <li><a href="#updates-section">{ui.navUpdates}</a></li>
-        <li><a href="#about-section">{ui.navAbout}</a></li>
-      </ul>
-    </nav>
-  </header>
-
-  <main
-    id="main-content"
-    tabindex="-1"
-    data-ipc-bridge={bridge.kind}
-    data-platform-support={supported ? "ready" : "unsupported"}
-    data-lock-source={view.lockSource ?? ""}
-    data-sources={view.sources}
-    data-set-pin={view.setPinCount}
-    data-quit={view.quit ? "local" : "no"}
-    data-service-stop={view.serviceStop ? "true" : "false"}
-    data-locked={view.locked ? "on" : "off"}
-    data-notice={view.notice}
-    data-editing={view.editing ? "on" : "off"}
-    data-config-offer={view.configOffer ? "pending" : "none"}
-    data-config-hotkey={view.configHotkey}
-    data-config-result={view.configResult}
-    data-hard-lock={view.hardLockCount}
-    data-display-mode={view.settings.lock.display}
-    data-dim-percent={view.settings.lock.dim_percent}
-    data-show-clock={view.settings.lock.show_clock ? "on" : "off"}
-    data-battery-floor={view.settings.keep_awake.battery_floor_percent}
-    data-heat-check={view.settings.keep_awake.heat_check}
-    data-preview-count={view.previewCount}
-    data-service-version={view.serviceVersion ?? ""}
-    data-update-channel={view.update.channel}
-    data-update-status={view.update.status}
-    data-update-auto-check={view.update.autoCheck ? "on" : "off"}
-    data-unlock-methods={view.settings.unlock.methods.join(",")}
-    data-confirm-pending={view.pendingConfirmation ? "yes" : "no"}
-    data-pause-enabled={view.settings.pause.enabled ? "on" : "off"}
-    data-pause-count={view.settings.pause.apps.length}
-    data-fail-closed-ack={view.failClosedAcknowledged ? "yes" : "no"}
-    data-disk-encryption={view.diskEncryption}
-  >
+<AppShell
+  bind:this={appShell}
+  routes={APP_ROUTES}
+  current={currentRoute}
+  statusLabel={statusLine(view)}
+  {statusTone}
+  statusLive={!hasBlockingAlert}
+  statusTestId="status-line"
+  {mainData}
+  onNavigate={navigateRoute}
+>
+  {#snippet headerActions()}
+    <span class="service-pill" data-testid="service-line">{serviceLine(view)}</span>
+  {/snippet}
     {#if wizardOpen}
       <Wizard
         {bridge}
@@ -399,7 +475,9 @@
 
     {#if controlsDisabled}
       <p class="banner locked-banner" data-testid="locked-banner" role="alert">
-        {ui.lockedBanner}
+        {statusUnknown
+          ? "Service unavailable. Protection status is unknown; settings are disabled until the service reconnects."
+          : ui.lockedBanner}
       </p>
     {/if}
 
@@ -534,7 +612,7 @@
       </section>
     {/if}
 
-    <section id="status-section" class="card" aria-labelledby="status-heading">
+    <section id="status-section" class="card" aria-labelledby="status-heading" hidden={currentRoute !== ui.navStatus}>
       <h2 id="status-heading">{ui.statusHeading}</h2>
       <dl class="status-grid">
         <div>
@@ -552,7 +630,13 @@
       </dl>
 
       <div class="actions">
-        <button type="button" class="btn primary" data-testid="lock" onclick={lockFromApp}>
+        <button
+          type="button"
+          class="btn primary"
+          data-testid="lock"
+          disabled={controlsDisabled}
+          onclick={lockFromApp}
+        >
           {ui.lock}
         </button>
         <button
@@ -642,7 +726,9 @@
           <input
             type="checkbox"
             data-testid="autostart-toggle"
-            checked={autostartEnabled}
+            checked={autostartEnabled === true}
+            indeterminate={autostartEnabled === null}
+            disabled={controlsDisabled || startupPending || autostartEnabled === null}
             onchange={toggleAutostart}
           />
           <span>
@@ -663,7 +749,7 @@
         void saveSettingsForm();
       }}
     >
-      <section id="look-section" class="card" aria-labelledby="look-heading">
+      <section id="look-section" class="card" aria-labelledby="look-heading" hidden={currentRoute !== ui.navLook}>
         <h2 id="look-heading">{ui.lookHeading}</h2>
 
         <fieldset class="radio-group" disabled={controlsDisabled}>
@@ -983,12 +1069,9 @@
         {#if view.previewError}
           <p class="field-error" data-testid="preview-error" role="alert">{view.previewError}</p>
         {/if}
-        {#if view.settingsSaved}
-          <p class="saved-note" data-testid="settings-saved">{ui.settingsSaved}</p>
-        {/if}
       </section>
 
-      <section id="unlock-section" class="card" aria-labelledby="unlock-heading">
+      <section id="unlock-section" class="card" aria-labelledby="unlock-heading" hidden={currentRoute !== ui.navUnlock}>
         <h2 id="unlock-heading">{ui.unlockHeading}</h2>
         <p class="hint">{ui.unlockIntro}</p>
 
@@ -1057,7 +1140,7 @@
         </div>
       </section>
 
-      <section id="keep-awake-section" class="card" aria-labelledby="keep-awake-heading">
+      <section id="keep-awake-section" class="card" aria-labelledby="keep-awake-heading" hidden={currentRoute !== ui.navKeepAwake}>
         <h2 id="keep-awake-heading">{ui.keepAwakeHeading}</h2>
 
         <label class="checkbox-row">
@@ -1176,7 +1259,7 @@
         </label>
       </section>
 
-      <section id="pause-section" class="card" aria-labelledby="pause-heading">
+      <section id="pause-section" class="card" aria-labelledby="pause-heading" hidden={currentRoute !== ui.navPause}>
         <h2 id="pause-heading">{ui.pauseHeading}</h2>
         <p class="hint">{ui.pauseIntro}</p>
 
@@ -1260,7 +1343,7 @@
         </div>
       </section>
 
-      <section id="hardening-section" class="card" aria-labelledby="hardening-heading">
+      <section id="hardening-section" class="card" aria-labelledby="hardening-heading" hidden={currentRoute !== ui.navHardening}>
         <h2 id="hardening-heading">{ui.hardeningHeading}</h2>
         <p class="hint">{ui.hardeningIntro}</p>
 
@@ -1370,12 +1453,13 @@
       class="card updates"
       data-testid="updates-section"
       aria-labelledby="updates-heading"
+      hidden={currentRoute !== ui.navUpdates}
     >
       <h2 id="updates-heading">{ui.updatesHeading}</h2>
       <dl class="status-grid">
         <div>
           <dt>{ui.updateCurrentVersionLabel}</dt>
-          <dd data-testid="update-current-version">{view.update.currentVersion}</dd>
+          <dd data-testid="update-current-version">{effectiveAppVersion}</dd>
         </div>
         {#if view.update.lastCheckedUtcMs !== null}
           <div>
@@ -1466,161 +1550,97 @@
     <section
       id="about-section"
       class="card about-service"
-      data-testid="about-service"
       aria-labelledby="about-service-heading"
+      hidden={currentRoute !== ui.navAbout}
     >
-      <h2 id="about-service-heading">{serviceTransparency.title}</h2>
-      <p>{serviceTransparency.intro}</p>
-      <p class="fail-closed">{serviceTransparency.failClosed}</p>
-      {#each serviceTransparency.sections as section (section.id)}
-        <article data-testid={`about-section-${section.id}`}>
-          <h3>{section.heading}</h3>
-          <p>{section.body}</p>
-          {#if section.items.length > 0}
-            <ul>
-              {#each section.items as item}
-                <li>{item}</li>
-              {/each}
-            </ul>
-          {/if}
-        </article>
-      {/each}
+      <div class="about-meta" data-testid="about-metadata">
+        <Section title={`${product.productName} for Windows`}>
+          <Row label="Application version">
+            <span class="sl-tabular" data-testid="about-app-version">
+              {effectiveAppVersion}
+            </span>
+          </Row>
+          <Row label="Background service version">
+            <span class="sl-tabular" data-testid="about-service-version">
+              {effectiveServiceVersion}
+            </span>
+          </Row>
+          <Row label="License">
+            <span>Apache 2.0</span>
+          </Row>
+        </Section>
+      </div>
+      <div data-testid="about-service">
+        <h2 id="about-service-heading">{serviceTransparency.title}</h2>
+        <p>{serviceTransparency.intro}</p>
+        <p class="fail-closed">{serviceTransparency.failClosed}</p>
+        {#each serviceTransparency.sections as section (section.id)}
+          <article data-testid={`about-section-${section.id}`}>
+            <h3>{section.heading}</h3>
+            <p>{section.body}</p>
+            {#if section.items.length > 0}
+              <ul>
+                {#each section.items as item}
+                  <li>{item}</li>
+                {/each}
+              </ul>
+            {/if}
+          </article>
+        {/each}
+      </div>
     </section>
-  </main>
-</div>
+
+    {#if view.settingsSaved}
+      <p class="saved-note" data-testid="settings-saved">{ui.settingsSaved}</p>
+    {/if}
+  {#snippet footer()}
+    {#if draftDirty}
+      <DraftBar
+        discard={discardDraft}
+        apply={() => void saveSettingsForm()}
+        blocked={controlsDisabled ? ui.lockedBanner : ""}
+      />
+    {/if}
+  {/snippet}
+</AppShell>
 
 <style>
   :global(:root) {
-    color-scheme: light dark;
-    --bg-mica: #f3f5f9;
-    --bg-sidebar: rgba(255, 255, 255, 0.78);
-    --bg-card: rgba(255, 255, 255, 0.92);
-    --bg-subtle: #e9edf5;
-    --border: #cdd4e0;
-    --text-primary: #141821;
-    --text-secondary: #434c5e;
-    --accent: #005a9e;
-    --accent-hover: #004578;
-    --accent-fg: #ffffff;
-    --danger-bg: #fdecec;
-    --danger-border: #b42318;
-    --danger-text: #7a1710;
-    --notice-bg: #edf4fc;
-    --notice-border: #005a9e;
-    --notice-text: #0f2c4d;
-    --focus-ring: #005a9e;
-  }
-
-  @media (prefers-color-scheme: dark) {
-    :global(:root) {
-      --bg-mica: #181c24;
-      --bg-sidebar: rgba(30, 35, 46, 0.84);
-      --bg-card: rgba(34, 40, 52, 0.92);
-      --bg-subtle: #252c3a;
-      --border: #3d475c;
-      --text-primary: #f2f5fa;
-      --text-secondary: #c0cadb;
-      --accent: #0f6cbd;
-      --accent-hover: #115ea3;
-      --accent-fg: #ffffff;
-      --danger-bg: #3b171b;
-      --danger-border: #f07178;
-      --danger-text: #ffd6d9;
-      --notice-bg: #172a40;
-      --notice-border: #66b8ff;
-      --notice-text: #dceeff;
-      --focus-ring: #66b8ff;
-    }
+    --bg-mica: var(--bg-cell);
+    --bg-card: var(--bg-cell);
+    --bg-subtle: var(--bg-grouped);
+    --border: var(--line);
+    --text-primary: var(--label);
+    --text-secondary: var(--label-2);
+    --accent-hover: var(--accent);
+    --accent-fg: var(--on);
+    --danger-bg: var(--bg-grouped);
+    --danger-border: var(--bad);
+    --danger-text: var(--bad);
+    --notice-bg: var(--bg-grouped);
+    --notice-border: var(--accent);
+    --notice-text: var(--label);
+    --focus-ring: var(--accent);
   }
 
   :global(body) {
     margin: 0;
-    background: var(--bg-mica);
-    color: var(--text-primary);
-    font-family: "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
-    line-height: 1.5;
+    background: var(--bg-cell);
+    color: var(--label);
+    font-family: var(--font-ui);
+    line-height: 1.47;
   }
 
-  .skip-link {
-    position: absolute;
-    left: -9999px;
-    top: 0.5rem;
-    padding: 0.5rem 1rem;
-    background: var(--accent);
-    color: var(--accent-fg);
-    border-radius: 6px;
-    text-decoration: none;
-    z-index: 100;
-  }
-
-  .skip-link:focus {
-    left: 0.75rem;
-  }
-
-  .shell {
-    display: grid;
-    grid-template-columns: 240px minmax(0, 1fr);
-    min-height: 100vh;
-  }
-
-  @media (max-width: 720px) {
-    .shell {
-      grid-template-columns: 1fr;
-    }
-  }
-
-  .sidebar {
-    background: var(--bg-sidebar);
-    backdrop-filter: blur(20px);
-    border-right: 1px solid var(--border);
-    padding: 1.5rem 1rem;
-    display: flex;
-    flex-direction: column;
-    gap: 1.25rem;
-  }
-
-  .brand h1 {
-    margin: 0 0 0.5rem;
-    font-size: 1.375rem;
-    font-weight: 600;
-  }
-
-  .status-pill,
   .service-pill {
-    margin: 0.25rem 0;
-    font-size: 0.875rem;
-    color: var(--text-secondary);
-  }
-
-  nav ul {
-    list-style: none;
-    padding: 0;
     margin: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 0.25rem;
+    font-size: var(--text-meta);
+    color: var(--label-2);
   }
 
-  nav a {
-    display: block;
-    padding: 0.5rem 0.75rem;
-    border-radius: 6px;
-    color: var(--text-primary);
-    text-decoration: none;
-    font-weight: 500;
-    transition: background-color 120ms ease;
-  }
-
-  nav a:hover {
-    background: var(--bg-subtle);
-  }
-
-  main {
-    padding: 1.5rem;
-    max-width: 820px;
-    display: flex;
-    flex-direction: column;
-    gap: 1rem;
+  .about-meta {
+    margin-bottom: 24px;
+    padding-bottom: 16px;
+    border-bottom: 1px solid var(--line);
   }
 
   .settings-form {
