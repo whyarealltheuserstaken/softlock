@@ -1,11 +1,11 @@
 <script lang="ts">
-  import Field from './Field.svelte'
-  import Row from './Row.svelte'
-  import Status from './Status.svelte'
-  import Prompt from './Prompt.svelte'
-  import Button from './Button.svelte'
-  import Navigation from './Navigation.svelte'
-  import DraftBar from './DraftBar.svelte'
+  import Field from '../src/ui/Field.svelte'
+  import Row from '../src/ui/Row.svelte'
+  import Status from '../src/ui/Status.svelte'
+  import Prompt from '../src/ui/Prompt.svelte'
+  import Button from '../src/ui/Button.svelte'
+  import Navigation from '../src/ui/Navigation.svelte'
+  import DraftBar from '../src/ui/DraftBar.svelte'
   let modal:Prompt
   let current=$state('Home')
   let sample=$state('')
