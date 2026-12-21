@@ -1456,8 +1456,7 @@ class TauriBridge implements IpcBridge {
       const { listen } = await import("@tauri-apps/api/event");
       await listen<ViewDto>("owner-view", (event) => {
         if (gen !== this.generation) return;
-        ++this.ownerEventGen;
-        this.apply(event.payload);
+        this.apply(event.payload, { fromEvent: true });
       });
       await listen<void>("owner-session", () => {
         if (gen !== this.generation) return;
@@ -1475,12 +1474,13 @@ class TauriBridge implements IpcBridge {
     }
   }
 
-  private apply(dto: ViewDto, options: { trustedEstablish?: boolean } = {}) {
+  private apply(dto: ViewDto, options: { trustedEstablish?: boolean; fromEvent?: boolean } = {}) {
     if (this.view.quit) return;
     // D-56: Validate canonical publisher identity, sequence, and transport BEFORE
-    // mutating active publisher state. Only trusted session/subscription initialization
-    // (owner_view) may establish or replace a publisher identity; ordinary events from
-    // previously unseen, malformed, retired, or untagged publishers are rejected.
+    // mutating active publisher state or advancing ownerEventGen. Only trusted
+    // session/subscription initialization (owner_view) may establish or replace a
+    // publisher identity; rejected unrelated events MUST NOT invalidate in-flight
+    // trusted establishment.
     const rawPubProvided = dto?.publisher_id !== undefined;
     const validPub = rawPubProvided ? canonicalPublisherId(dto.publisher_id) : null;
     if (rawPubProvided && validPub === null) {
@@ -1488,6 +1488,9 @@ class TauriBridge implements IpcBridge {
       return;
     }
     if (dto?.seq !== undefined && (!Number.isSafeInteger(dto.seq) || dto.seq < 0)) {
+      if (options.fromEvent) {
+        ++this.ownerEventGen;
+      }
       this.view = failClosed(this.view);
       this.emit();
       return;
@@ -1507,7 +1510,8 @@ class TauriBridge implements IpcBridge {
       if (this.supersededPublishers.has(validPub)) return;
       if (this.publisherId !== validPub) {
         if (!options.trustedEstablish) {
-          // Ordinary events or non-establishing responses MUST NOT establish or replace a publisher.
+          // Ordinary events or non-establishing responses MUST NOT establish or replace a publisher
+          // and MUST NOT advance ownerEventGen to invalidate an in-flight trusted establishment.
           return;
         }
         if (this.publisherId !== null) {
@@ -1538,12 +1542,18 @@ class TauriBridge implements IpcBridge {
       if (dto.seq === this.seq && this.lastSeqDtoKey !== null) {
         if (dtoKey === this.lastSeqDtoKey) return;
         // Contradictory duplicate sequence: fail closed instead of overwriting with unverified state.
+        if (options.fromEvent) {
+          ++this.ownerEventGen;
+        }
         this.view = failClosed(this.view);
         this.emit();
         return;
       }
       this.seq = dto.seq;
       this.lastSeqDtoKey = dtoKey;
+    }
+    if (options.fromEvent) {
+      ++this.ownerEventGen;
     }
     const state = known ? dto.state : "Unknown";
     const source = dto.lock_source;

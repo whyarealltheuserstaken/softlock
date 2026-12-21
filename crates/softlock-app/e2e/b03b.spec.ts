@@ -793,4 +793,160 @@ test.describe("B-03B production AppShell mount", () => {
     await expect(page.getByTestId("service-version")).toHaveText("real");
     await expect(page.getByTestId("lock")).toBeDisabled();
   });
+
+  test("D-56 (session): rejected unrelated events do not invalidate in-flight trusted establishment; overlapping restarts and active disconnect fence correctly", async ({
+    page,
+  }) => {
+    await page.route("**/src/ipc/bridge.ts*", async (route) => {
+      const response = await route.fetch();
+      const body = (await response.text()).replaceAll("import.meta.env.VITE_IPC_BRIDGE", '"tauri"');
+      await route.fulfill({ response, body });
+    });
+
+    await page.addInitScript(() => {
+      let seq = 1;
+      const dto = {
+        seq,
+        transport: "connected",
+        service_running: true,
+        locked: false,
+        state: "Unlocked",
+        lock_source: null,
+        service_version: null,
+        last_self_check_utc_ms: null,
+        config_offer: false,
+        config_errors: "",
+        notice: "",
+        config_hotkey: "Ctrl+Alt+Shift+L",
+      };
+      const upd = {
+        channel: "stable",
+        auto_check: true,
+        status: "idle",
+        current_version: "0.1.11",
+        available_version: null,
+        notes: "",
+        is_downgrade: false,
+        error: null,
+      };
+      const callbacks: ((event: unknown) => void)[] = [];
+      const w = window as unknown as Record<string, unknown>;
+      w.__Q__ = null;
+      w.__RESTART__ = null;
+      w.__PUSH_OWNER__ = null;
+      w.__TAURI_INTERNALS__ = {
+        transformCallback: (fn: (event: unknown) => void) => callbacks.push(fn) - 1,
+        invoke: async (cmd: string, args?: Record<string, unknown>) => {
+          switch (cmd) {
+            case "plugin:event|listen":
+              if (args?.event === "owner-session") {
+                const handler = args.handler as number;
+                w.__RESTART__ = () => callbacks[handler]({ event: "owner-session", payload: null });
+              }
+              if (args?.event === "owner-view") {
+                const handler = args.handler as number;
+                w.__PUSH_OWNER__ = (val: Record<string, unknown>) =>
+                  callbacks[handler]({ event: "owner-view", payload: { ...dto, seq: ++seq, ...val } });
+              }
+              return 1;
+            case "platform_status":
+              return { supported: true, message: null };
+            case "owner_view":
+              if (!w.__Q__) {
+                w.__Q__ = [];
+                return { ...dto, publisher_id: "A", service_version: "A" };
+              }
+              return new Promise((resolve) => {
+                (w.__Q__ as ((id: string) => void)[]).push((id: string) =>
+                  resolve({ ...dto, publisher_id: id, service_version: id }),
+                );
+              });
+            case "get_autostart":
+              throw new Error("fixture");
+            case "update_state":
+              return upd;
+            case "get_settings":
+              return {
+                lock: {
+                  hotkey: "Ctrl+Alt+Shift+L",
+                  display: "opaque",
+                  dim_percent: 60,
+                  show_clock: true,
+                  clock_24h: true,
+                  show_date: true,
+                  show_unlock_hint: true,
+                  background_color: "#0F1726",
+                  text_color: "#FFFFFF",
+                  text_opacity: 100,
+                  message: "",
+                },
+                unlock: { methods: ["windows_hello", "softlock_pin"], softlock_pin_enabled: true },
+                keep_awake: { keep_display_on: "auto", battery_floor_percent: 15, heat_check: "auto" },
+                pause: { enabled: false, apps: [] },
+                hardening: { power_button: "keep_as_is" },
+                takeover: { enabled: false },
+                updates: { channel: "stable", auto_check: true },
+              };
+            default:
+              throw new Error(`unexpected cmd: ${cmd}`);
+          }
+        },
+      };
+    });
+
+    await page.goto("/");
+    await expect(page.getByTestId("service-version")).toHaveText("A");
+
+    const restart = async (n: number) => {
+      await page.evaluate(() => (window as unknown as { __RESTART__: () => void }).__RESTART__());
+      await page.waitForFunction(
+        (expected) => ((window as unknown as { __Q__: unknown[] }).__Q__?.length ?? 0) === expected,
+        n,
+      );
+    };
+
+    // Overlapping restarts: newer B wins, obsolete older establishment discarded.
+    await restart(1);
+    await restart(2);
+    await page.evaluate(() => (window as unknown as { __Q__: ((id: string) => void)[] }).__Q__[1]("B"));
+    await expect(page.getByTestId("service-version")).toHaveText("B");
+    await page.evaluate(() => (window as unknown as { __Q__: ((id: string) => void)[] }).__Q__[0]("obsolete"));
+    await page.waitForTimeout(150);
+    await expect(page.getByTestId("service-version")).toHaveText("B");
+
+    // Rejected unrelated event during transition to C MUST NOT invalidate trusted C establishment.
+    await restart(3);
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        __PUSH_OWNER__: (v: Record<string, unknown>) => void;
+        __Q__: ((id: string) => void)[];
+      };
+      w.__PUSH_OWNER__({ publisher_id: "other", seq: 4 });
+      w.__Q__[2]("C");
+    });
+    await expect(page.getByTestId("service-version")).toHaveText("C");
+    await expect(page.getByTestId("lock")).toBeEnabled();
+
+    // Active publisher C disconnect invalidates in-flight D establishment -> stays unknown/disabled.
+    await restart(4);
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        __PUSH_OWNER__: (v: Record<string, unknown>) => void;
+        __Q__: ((id: string) => void)[];
+      };
+      w.__PUSH_OWNER__({
+        publisher_id: "C",
+        seq: 5,
+        service_running: false,
+        locked: true,
+        state: "Unknown",
+        transport: "disconnected",
+      });
+      w.__Q__[3]("D");
+    });
+    await page.waitForTimeout(150);
+    await expect(page.getByTestId("status-line")).toContainText("status unknown");
+    await expect(page.getByTestId("service-version")).toHaveText("Unavailable");
+    await expect(page.getByTestId("lock")).toBeDisabled();
+  });
 });
