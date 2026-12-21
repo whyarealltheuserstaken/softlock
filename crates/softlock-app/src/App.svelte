@@ -347,8 +347,9 @@
   }
 
   async function saveSettingsForm() {
-    view = await bridge.saveSettings(draft);
-    if (view.settingsSaved) {
+    const submittedDraft = cloneSettings(draft);
+    view = await bridge.saveSettings(submittedDraft);
+    if (view.settingsSaved && JSON.stringify(draft) === JSON.stringify(submittedDraft)) {
       draft = cloneSettings(view.settings);
       draftDirty = false;
     }

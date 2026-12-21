@@ -1232,14 +1232,47 @@ fn call_with_deadline<T: Send + 'static>(
 }
 
 #[cfg(test)]
-static WALK_PAUSE: AtomicU64 = AtomicU64::new(0);
+#[derive(Clone, Copy, Default)]
+struct WalkTestOverrides {
+    open_limit_ms: u64,
+    walk_pause_ms: u64,
+}
+
 #[cfg(test)]
-static OPEN_LIMIT_MS: AtomicU64 = AtomicU64::new(0);
+std::thread_local! {
+    static WALK_TEST_OVERRIDES: std::cell::Cell<WalkTestOverrides> =
+        const { std::cell::Cell::new(WalkTestOverrides { open_limit_ms: 0, walk_pause_ms: 0 }) };
+}
+
+#[cfg(test)]
+struct WalkTestGuard {
+    previous: WalkTestOverrides,
+}
+
+#[cfg(test)]
+impl WalkTestGuard {
+    fn new(open_limit_ms: u64, walk_pause_ms: u64) -> Self {
+        let previous = WALK_TEST_OVERRIDES.with(|cell| {
+            cell.replace(WalkTestOverrides {
+                open_limit_ms,
+                walk_pause_ms,
+            })
+        });
+        Self { previous }
+    }
+}
+
+#[cfg(test)]
+impl Drop for WalkTestGuard {
+    fn drop(&mut self) {
+        WALK_TEST_OVERRIDES.with(|cell| cell.set(self.previous));
+    }
+}
 
 fn open_limit() -> Duration {
     #[cfg(test)]
     {
-        let millis = OPEN_LIMIT_MS.load(Ordering::Relaxed);
+        let millis = WALK_TEST_OVERRIDES.with(|cell| cell.get().open_limit_ms);
         if millis != 0 {
             return Duration::from_millis(millis);
         }
@@ -1249,20 +1282,22 @@ fn open_limit() -> Duration {
 
 fn open_user_file(path: &std::path::Path, write: bool) -> Option<File> {
     let path_buf = path.to_path_buf();
+    #[cfg(test)]
+    let pause_ms = WALK_TEST_OVERRIDES.with(|cell| cell.get().walk_pause_ms);
     // A walk that does not return, or that refuses the path, does not fall
     // back to a full-path open. That open would follow a junction in a parent.
-    call_with_deadline(open_limit(), move || open_user_file_walk(&path_buf, write)).flatten()
+    call_with_deadline(open_limit(), move || {
+        #[cfg(test)]
+        if pause_ms != 0 {
+            thread::sleep(Duration::from_millis(pause_ms));
+        }
+        open_user_file_walk(&path_buf, write)
+    })
+    .flatten()
 }
 
 fn open_user_file_walk(path: &std::path::Path, write: bool) -> Option<File> {
     use windows::Win32::Storage::FileSystem::{FILE_GENERIC_READ, FILE_GENERIC_WRITE};
-    #[cfg(test)]
-    {
-        let pause = WALK_PAUSE.load(Ordering::Relaxed);
-        if pause != 0 {
-            thread::sleep(Duration::from_millis(pause));
-        }
-    }
     let text = path.to_string_lossy().replace('/', "\\");
     if text.contains("..") {
         return None;
@@ -2153,11 +2188,10 @@ mod owner_file_tests {
         let dir = temp_dir("sl-nofallback");
         let path = dir.join("config.toml");
         std::fs::write(&path, "secret").expect("write");
-        super::OPEN_LIMIT_MS.store(30, Ordering::Relaxed);
-        super::WALK_PAUSE.store(400, Ordering::Relaxed);
-        let read = super::read_user_file(&path);
-        super::OPEN_LIMIT_MS.store(0, Ordering::Relaxed);
-        super::WALK_PAUSE.store(0, Ordering::Relaxed);
+        let read = {
+            let _guard = super::WalkTestGuard::new(30, 400);
+            super::read_user_file(&path)
+        };
         assert!(
             read.is_none(),
             "a timed-out component walk opened the file by its full path"

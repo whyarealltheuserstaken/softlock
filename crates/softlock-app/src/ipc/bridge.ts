@@ -1045,6 +1045,43 @@ class TauriBridge implements IpcBridge {
   private generation = 0;
   private ownerEventGen = 0;
   private settingsReadId = 0;
+  private settingsOpId = 0;
+
+  private captureSessionFence(): { gen: number; eventGen: number } {
+    return { gen: this.generation, eventGen: this.ownerEventGen };
+  }
+
+  private isSessionFenceCurrent(fence: { gen: number; eventGen: number }): boolean {
+    return fence.gen === this.generation && fence.eventGen === this.ownerEventGen;
+  }
+
+  private captureSettingsOpFence(): {
+    gen: number;
+    eventGen: number;
+    readId: number;
+    opId: number;
+  } {
+    return {
+      gen: this.generation,
+      eventGen: this.ownerEventGen,
+      readId: this.settingsReadId,
+      opId: ++this.settingsOpId,
+    };
+  }
+
+  private isSettingsOpFenceCurrent(fence: {
+    gen: number;
+    eventGen: number;
+    readId: number;
+    opId: number;
+  }): boolean {
+    return (
+      fence.gen === this.generation &&
+      fence.eventGen === this.ownerEventGen &&
+      fence.readId === this.settingsReadId &&
+      fence.opId === this.settingsOpId
+    );
+  }
 
   current(): OwnerView {
     return this.view;
@@ -1055,6 +1092,7 @@ class TauriBridge implements IpcBridge {
     onChange(this.view);
     const gen = ++this.generation;
     ++this.settingsReadId;
+    ++this.settingsOpId;
     void this.startSession(gen);
     return () => {
       this.listeners.delete(onChange);
@@ -1071,11 +1109,16 @@ class TauriBridge implements IpcBridge {
     if (source !== "App") {
       return this.view;
     }
+    const fence = this.captureSessionFence();
     try {
       const { invoke } = await import("@tauri-apps/api/core");
       const dto = await invoke<ViewDto>("lock_from_app");
+      if (!this.isSessionFenceCurrent(fence)) return this.view;
       this.apply(dto);
     } catch {
+      if (!this.isSessionFenceCurrent(fence)) return this.view;
+      ++this.settingsReadId;
+      ++this.settingsOpId;
       this.view = failClosed(this.view);
       this.emit();
     }
@@ -1083,12 +1126,17 @@ class TauriBridge implements IpcBridge {
   }
 
   async hardLock(): Promise<OwnerView> {
+    const fence = this.captureSessionFence();
     try {
       const { invoke } = await import("@tauri-apps/api/core");
       const dto = await invoke<ViewDto>("lock_for_real");
+      if (!this.isSessionFenceCurrent(fence)) return this.view;
       this.apply(dto);
       this.view = { ...this.view, hardLockCount: this.view.hardLockCount + 1 };
     } catch {
+      if (!this.isSessionFenceCurrent(fence)) return this.view;
+      ++this.settingsReadId;
+      ++this.settingsOpId;
       this.view = failClosed(this.view);
       this.emit();
     }
@@ -1101,11 +1149,13 @@ class TauriBridge implements IpcBridge {
       this.emit();
       return this.view;
     }
+    const fence = this.captureSessionFence();
     try {
       const { invoke } = await import("@tauri-apps/api/core");
       const outcome = await invoke<{ accepted: boolean; field_error: string | null }>("set_pin", {
         pin,
       });
+      if (!this.isSessionFenceCurrent(fence)) return this.view;
       this.view = {
         ...this.view,
         fieldError: outcome.field_error,
@@ -1115,6 +1165,7 @@ class TauriBridge implements IpcBridge {
         this.view = failClosed(this.view);
       }
     } catch {
+      if (!this.isSessionFenceCurrent(fence)) return this.view;
       this.view = failClosed({ ...this.view, fieldError: null });
     }
     this.emit();
@@ -1122,9 +1173,11 @@ class TauriBridge implements IpcBridge {
   }
 
   async saveSettings(settings: UserSettings): Promise<OwnerView> {
+    const fence = this.captureSettingsOpFence();
     try {
       const { invoke } = await import("@tauri-apps/api/core");
       const outcome = await invoke<SettingsSaveDto>("save_settings", { settings });
+      if (!this.isSettingsOpFenceCurrent(fence)) return this.view;
       ++this.settingsReadId;
       this.view = {
         ...this.view,
@@ -1136,6 +1189,7 @@ class TauriBridge implements IpcBridge {
         settingsSaved: outcome.applied,
       };
     } catch {
+      if (!this.isSettingsOpFenceCurrent(fence)) return this.view;
       ++this.settingsReadId;
       this.view = failClosed(this.view);
     }
@@ -1195,18 +1249,27 @@ class TauriBridge implements IpcBridge {
     if (!pending || !approved) {
       return this.cancelSensitiveConfirmation();
     }
+    const fence = this.captureSettingsOpFence();
     try {
       const { invoke } = await import("@tauri-apps/api/core");
-      await invoke("save_settings", { settings: pending.settings });
+      const outcome = await invoke<SettingsSaveDto>("save_settings", {
+        settings: pending.settings,
+      });
+      if (!this.isSettingsOpFenceCurrent(fence)) return this.view;
+      ++this.settingsReadId;
+      const applied = outcome?.applied !== false;
       this.view = {
         ...this.view,
-        settings: cloneSettings(pending.settings),
+        settings: outcome?.settings ? outcome.settings : cloneSettings(pending.settings),
+        settingsLoaded: true,
         pendingConfirmation: null,
-        confirmError: null,
-        settingsSaved: true,
+        confirmError: applied ? null : (outcome?.errors?.join("\n") || ui.confirmSensitiveFailed),
+        settingsSaved: applied,
       };
       this.emit();
     } catch {
+      if (!this.isSettingsOpFenceCurrent(fence)) return this.view;
+      ++this.settingsReadId;
       this.view = {
         ...this.view,
         pendingConfirmation: null,
@@ -1260,13 +1323,18 @@ class TauriBridge implements IpcBridge {
   }
 
   private async declineOnService() {
+    const fence = this.captureSessionFence();
     try {
       const { invoke } = await import("@tauri-apps/api/core");
       const dto = await invoke<ViewDto>("decline_config");
+      if (!this.isSessionFenceCurrent(fence)) return;
       this.apply(dto);
       this.view = { ...this.view, configResult: "Kept" };
       this.emit();
     } catch {
+      if (!this.isSessionFenceCurrent(fence)) return;
+      ++this.settingsReadId;
+      ++this.settingsOpId;
       this.view = failClosed(this.view);
       this.emit();
     }
@@ -1441,6 +1509,7 @@ class TauriBridge implements IpcBridge {
         ...this.view,
         settings,
         settingsLoaded: true,
+        settingsSaved: false,
         editing: !this.view.configOffer,
       };
       this.emit();
@@ -1522,6 +1591,7 @@ class TauriBridge implements IpcBridge {
     this.emit();
     if (state !== "Unlocked") {
       ++this.settingsReadId;
+      ++this.settingsOpId;
     } else if (!loaded) {
       void this.loadSettings(this.generation, this.ownerEventGen);
     }
