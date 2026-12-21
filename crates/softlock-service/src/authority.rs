@@ -85,6 +85,9 @@ pub struct Authority {
     /// The hung host is still alive and has to be replaced.
     arm_replace: bool,
     config_dir: Option<PathBuf>,
+    /// Set when durable configuration state records are missing or corrupted
+    /// after migration so writes are refused until authority is restored.
+    durable_authority_lost: bool,
     /// Monotonic deadline for the PIN backoff. Wall-clock changes do not
     /// move `Instant`, so they cannot expire this early. Password waits are
     /// not this deadline.
@@ -121,6 +124,7 @@ impl Authority {
             arm_deadline: None,
             arm_replace: false,
             config_dir: None,
+            durable_authority_lost: false,
             backoff_deadline: None,
             password_attempts: Vec::new(),
             password_journal_block: None,
@@ -170,16 +174,28 @@ impl Authority {
     /// Loads a file that already exists when the service starts. If a valid
     /// service-controlled atomic state record (or its backup mirror) exists in
     /// `config_dir`, both the authoritative document and its revision are restored
-    /// and reconciled with `config.toml`. Otherwise falls back cleanly to `text`.
+    /// and reconciled with `config.toml`. Distinguishes a virgin store from
+    /// complete authority-record loss and refuses writes when authority is lost.
     pub fn load_existing_config(&mut self, text: &str) {
-        if let Some(dir) = &self.config_dir
-            && let Some(record) = read_persisted_config_record(dir)
-            && self
-                .controller
-                .install_startup_config_with_revision(&record.toml, record.revision)
-                .is_ok()
-        {
-            return;
+        self.durable_authority_lost = false;
+        if let Some(dir) = self.config_dir.clone() {
+            let _lock = acquire_config_dir_lock(&dir).ok();
+            match read_durable_config_status(&dir) {
+                DurableConfigStatus::Authoritative(record) => {
+                    if self
+                        .controller
+                        .install_startup_config_with_revision(&record.toml, record.revision)
+                        .is_ok()
+                    {
+                        return;
+                    }
+                    self.durable_authority_lost = true;
+                }
+                DurableConfigStatus::AuthorityLost => {
+                    self.durable_authority_lost = true;
+                }
+                DurableConfigStatus::Virgin => {}
+            }
         }
         match self.controller.install_startup_config(text) {
             Ok(()) => {}
@@ -346,19 +362,55 @@ impl Authority {
                 toml,
                 base_revision,
             } => {
-                static DURABLE_CONFIG_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-                let _durable_guard = DURABLE_CONFIG_LOCK
-                    .lock()
-                    .unwrap_or_else(|poison| poison.into_inner());
-                // D-14: Re-check authoritative durable revision on disk before committing so
-                // an independent authority instance cannot overwrite newer committed settings.
-                if let Some(dir) = &self.config_dir
-                    && let Some(durable) = read_persisted_config_record(dir)
-                    && durable.revision != base_revision
-                {
-                    let response = ResponseKind::Conflict;
+                // D-14: Serialize writers across threads and OS processes via an
+                // exclusive lock file in config_dir, check durable authority status,
+                // and re-verify base_revision against committed on-disk state.
+                let _durable_guard = if let Some(dir) = &self.config_dir {
+                    match acquire_config_dir_lock(dir) {
+                        Ok(guard) => Some(guard),
+                        Err(err) => {
+                            let response = ResponseKind::Invalid {
+                                errors: vec![format!("Could not persist settings: {err}")],
+                            };
+                            self.record_config_result(&response);
+                            return response;
+                        }
+                    }
+                } else {
+                    None
+                };
+                if self.durable_authority_lost {
+                    let response = ResponseKind::Invalid {
+                        errors: vec![
+                            "Could not establish durable configuration authority: state records are missing or corrupted"
+                                .to_string(),
+                        ],
+                    };
                     self.record_config_result(&response);
                     return response;
+                }
+                if let Some(dir) = &self.config_dir {
+                    match read_durable_config_status(dir) {
+                        DurableConfigStatus::Authoritative(durable) => {
+                            if durable.revision != base_revision {
+                                let response = ResponseKind::Conflict;
+                                self.record_config_result(&response);
+                                return response;
+                            }
+                        }
+                        DurableConfigStatus::AuthorityLost => {
+                            self.durable_authority_lost = true;
+                            let response = ResponseKind::Invalid {
+                                errors: vec![
+                                    "Could not establish durable configuration authority: state records are missing or corrupted"
+                                        .to_string(),
+                                ],
+                            };
+                            self.record_config_result(&response);
+                            return response;
+                        }
+                        DurableConfigStatus::Virgin => {}
+                    }
                 }
                 let prev_toml = self.controller.config_toml().to_owned();
                 let prev_revision = self.controller.config_revision();
@@ -455,10 +507,49 @@ const CONFIG_STATE_NAME: &str = "config.state.json";
 const CONFIG_STATE_BACKUP_NAME: &str = "config.state.bak.json";
 const CONFIG_ORIG_BACKUP_NAME: &str = "config.toml.orig";
 const CONFIG_FILE_NAME: &str = "config.toml";
+const CONFIG_LOCK_NAME: &str = ".config.lock";
 
 struct PersistedConfigRecord {
     revision: u64,
     toml: String,
+}
+
+enum DurableConfigStatus {
+    Authoritative(PersistedConfigRecord),
+    Virgin,
+    AuthorityLost,
+}
+
+struct ConfigDirLockGuard {
+    _file: std::fs::File,
+    _mem: std::sync::MutexGuard<'static, ()>,
+}
+
+fn acquire_config_dir_lock(dir: &Path) -> Result<ConfigDirLockGuard, String> {
+    static DURABLE_CONFIG_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let mem = DURABLE_CONFIG_LOCK
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
+    if !dir.is_dir() || is_reparse_or_symlink(dir) {
+        return Err("config directory unavailable".to_string());
+    }
+    let lock_path = dir.join(CONFIG_LOCK_NAME);
+    if is_reparse_or_symlink(&lock_path) {
+        return Err("refusing symlink or reparse lock file".to_string());
+    }
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&lock_path)
+        .map_err(|e| format!("open config lock failed: {e}"))?;
+    file.lock()
+        .map_err(|e| format!("acquire config lock failed: {e}"))?;
+    Ok(ConfigDirLockGuard {
+        _file: file,
+        _mem: mem,
+    })
 }
 
 fn is_reparse_or_symlink(path: &Path) -> bool {
@@ -547,12 +638,24 @@ fn persist_config_record(
     let config_path = dir.join(CONFIG_FILE_NAME);
 
     // Preserve the original pre-migration config.toml once for rollback compatibility.
-    if !orig_path.exists() && config_path.is_file() && !is_reparse_or_symlink(&config_path) {
-        let _ = std::fs::copy(&config_path, &orig_path);
+    // Failure to preserve the original backup aborts first migration cleanly.
+    if !orig_path.exists() && config_path.is_file() {
+        if is_reparse_or_symlink(&config_path) || is_reparse_or_symlink(&orig_path) {
+            return Err("refusing symlink or reparse backup".to_string());
+        }
+        let orig_bytes =
+            std::fs::read(&config_path).map_err(|e| format!("read original config failed: {e}"))?;
+        atomic_write_file(&orig_path, &orig_bytes)?;
     }
 
+    let prev_state_bytes = if state_path.exists() && !is_reparse_or_symlink(&state_path) {
+        std::fs::read(&state_path).ok()
+    } else {
+        None
+    };
+
     // Write config.toml FIRST before advancing the authoritative commit point (config.state.json).
-    // If config.toml is locked/unwritable, config.state.json remains untouched at the prior revision!
+    // If config.toml is locked/unwritable, config.state.json remains untouched at the prior revision.
     atomic_write_file(&config_path, toml.as_bytes())?;
 
     // Commit the single authoritative (revision, toml) record atomically; if this fails,
@@ -562,32 +665,82 @@ fn persist_config_record(
         return Err(err);
     }
 
-    // Update recoverable backup mirror so missing/truncated primary state records recover
-    // deterministically without resetting revision to 1.
-    let _ = atomic_write_file(&backup_path, &state_bytes);
+    // Update recoverable backup mirror atomically; if the mirror cannot be updated
+    // (e.g. denied/locked), roll back both config.state.json and config.toml so we
+    // never acknowledge a write whose backup mirror could later restore an older revision.
+    if let Err(err) = atomic_write_file(&backup_path, &state_bytes) {
+        match prev_state_bytes {
+            Some(prev_bytes) => {
+                let _ = atomic_write_file(&state_path, &prev_bytes);
+            }
+            None => {
+                let _ = std::fs::remove_file(&state_path);
+            }
+        }
+        let _ = atomic_write_file(&config_path, prev_toml.as_bytes());
+        return Err(err);
+    }
     Ok(())
 }
 
-fn read_persisted_config_record(dir: &Path) -> Option<PersistedConfigRecord> {
+fn reconcile_compatibility_toml(dir: &Path, toml: &str) {
+    let config_path = dir.join(CONFIG_FILE_NAME);
+    if is_reparse_or_symlink(&config_path) {
+        return;
+    }
+    let current = std::fs::read_to_string(&config_path).ok();
+    if current.as_deref() != Some(toml) {
+        let _ = atomic_write_file(&config_path, toml.as_bytes());
+    }
+}
+
+fn read_durable_config_status(dir: &Path) -> DurableConfigStatus {
     if !dir.is_dir() || is_reparse_or_symlink(dir) {
-        return None;
+        return DurableConfigStatus::AuthorityLost;
     }
     let state_path = dir.join(CONFIG_STATE_NAME);
     let backup_path = dir.join(CONFIG_STATE_BACKUP_NAME);
+    let orig_path = dir.join(CONFIG_ORIG_BACKUP_NAME);
+
     if let Some(primary) = parse_record_file(&state_path) {
-        return Some(primary);
+        reconcile_compatibility_toml(dir, &primary.toml);
+        let mirror_current = parse_record_file(&backup_path)
+            .is_some_and(|b| b.revision == primary.revision && b.toml == primary.toml);
+        if !mirror_current
+            && let Ok(bytes) = serde_json::to_vec(&serde_json::json!({
+                "revision": primary.revision,
+                "toml": &primary.toml,
+            }))
+        {
+            let _ = atomic_write_file(&backup_path, &bytes);
+        }
+        return DurableConfigStatus::Authoritative(primary);
     }
+
     if let Some(backup) = parse_record_file(&backup_path) {
-        // Self-repair missing or truncated primary state record from the committed mirror.
+        // Self-repair missing or truncated primary state record from the committed mirror
+        // and reconcile compatibility config.toml deterministically.
         if let Ok(bytes) = serde_json::to_vec(&serde_json::json!({
             "revision": backup.revision,
             "toml": &backup.toml,
         })) {
             let _ = atomic_write_file(&state_path, &bytes);
         }
-        return Some(backup);
+        reconcile_compatibility_toml(dir, &backup.toml);
+        return DurableConfigStatus::Authoritative(backup);
     }
-    None
+
+    if state_path.exists()
+        || backup_path.exists()
+        || orig_path.exists()
+        || is_reparse_or_symlink(&state_path)
+        || is_reparse_or_symlink(&backup_path)
+        || is_reparse_or_symlink(&orig_path)
+    {
+        return DurableConfigStatus::AuthorityLost;
+    }
+
+    DurableConfigStatus::Virgin
 }
 
 fn write_errors(path: &Path, errors: &[String]) -> std::io::Result<()> {

@@ -174,6 +174,20 @@ fn d14_corrupt_state_record_falls_back_cleanly_to_original_config_file() {
     };
     assert_eq!(revision, 1);
     assert!(toml.contains("Ctrl+Alt+Shift+J"));
+    // Because state authority was damaged/lost (corrupt primary without valid mirror),
+    // writes MUST be refused instead of silently resetting durable revision ownership.
+    cfg.lock.hotkey = "Ctrl+Alt+Shift+Q".into();
+    let refused = a.handle_public(
+        Role::App,
+        RequestKind::PutConfig {
+            toml: cfg.to_toml_document().unwrap(),
+            base_revision: revision,
+        },
+    );
+    assert!(
+        matches!(refused, ResponseKind::Invalid { .. }),
+        "authority-lost store must refuse writes: {refused:?}"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -310,5 +324,218 @@ fn d14_missing_or_corrupt_primary_recovers_from_mirror_and_rejects_second_author
         },
     );
     assert_eq!(stale, ResponseKind::Conflict);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn d14_concurrent_process_writers_accept_at_most_one() {
+    let dir = unique_temp_dir("proc-c2");
+    let mut double_accepts = 0;
+    for n in 0..12 {
+        let mut children = Vec::new();
+        for i in 0..2 {
+            children.push(
+                std::process::Command::new(std::env::current_exe().unwrap())
+                    .args(["--exact", "d14_process_writer_helper"])
+                    .env("D14_PROC_DIR", &dir)
+                    .env("D14_PROC_SLOT", format!("{n}-{i}"))
+                    .spawn()
+                    .unwrap(),
+            );
+        }
+        for i in 0..2 {
+            let st = std::time::Instant::now();
+            while !dir.join(format!("{n}-{i}")).exists() {
+                assert!(st.elapsed().as_secs() < 10);
+                std::thread::yield_now();
+            }
+        }
+        std::fs::write(dir.join(format!("go{n}")), b"go").unwrap();
+        let wins = children
+            .iter_mut()
+            .filter_map(|c| c.wait().unwrap().code())
+            .filter(|code| *code == 42)
+            .count();
+        if wins == 2 {
+            double_accepts += 1;
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(double_accepts, 0);
+}
+
+#[test]
+fn d14_process_writer_helper() {
+    let Ok(d) = std::env::var("D14_PROC_DIR") else {
+        return;
+    };
+    let dir = std::path::PathBuf::from(d);
+    let slot = std::env::var("D14_PROC_SLOT").unwrap();
+    let (n, i) = slot.split_once('-').unwrap();
+    let mut a = Authority::new(ServicePlatform::new(OsLock::Fails), true);
+    a.set_config_dir(dir.clone());
+    a.load_existing_config(&std::fs::read_to_string(dir.join("config.toml")).unwrap_or_default());
+    let ResponseKind::Config { revision, .. } = a.handle_public(Role::App, RequestKind::GetConfig)
+    else {
+        panic!()
+    };
+    let mut cfg = UserConfig::default();
+    cfg.lock.hotkey = if i == "0" {
+        "Ctrl+Alt+Shift+J"
+    } else {
+        "Ctrl+Alt+Shift+K"
+    }
+    .into();
+    let go = dir.join(format!("go{n}"));
+    std::fs::write(dir.join(&slot), b"ready").unwrap();
+    let st = std::time::Instant::now();
+    while !go.exists() {
+        assert!(st.elapsed().as_secs() < 12);
+        std::thread::yield_now();
+    }
+    let r = a.handle_public(
+        Role::App,
+        RequestKind::PutConfig {
+            toml: cfg.to_toml_document().unwrap(),
+            base_revision: revision,
+        },
+    );
+    std::process::exit(if matches!(r, ResponseKind::Applied) {
+        42
+    } else {
+        43
+    });
+}
+
+#[cfg(windows)]
+#[test]
+fn d14_locked_mirror_aborts_commit_and_authority_loss_refuses_writes() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let dir = unique_temp_dir("mirror-c2");
+    let path = dir.join("config.toml");
+    let mut cfg = UserConfig::default();
+    std::fs::write(&path, cfg.to_toml_document().unwrap()).unwrap();
+    let start = || {
+        let mut a = Authority::new(ServicePlatform::new(OsLock::Fails), true);
+        a.set_config_dir(dir.clone());
+        a.load_existing_config(&std::fs::read_to_string(&path).unwrap());
+        a
+    };
+    let get = |a: &mut Authority| {
+        let ResponseKind::Config { toml, revision } =
+            a.handle_public(Role::App, RequestKind::GetConfig)
+        else {
+            panic!()
+        };
+        (toml, revision)
+    };
+
+    let mut a = start();
+    let (_, base_revision) = get(&mut a);
+    cfg.lock.hotkey = "Ctrl+Alt+Shift+K".into();
+    assert_eq!(
+        a.handle_public(
+            Role::App,
+            RequestKind::PutConfig {
+                toml: cfg.to_toml_document().unwrap(),
+                base_revision,
+            }
+        ),
+        ResponseKind::Applied
+    );
+    let before = get(&mut a);
+
+    let state = dir.join("config.state.json");
+    let mirror = dir.join("config.state.bak.json");
+    let hold = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(1)
+        .open(&mirror)
+        .unwrap();
+    cfg.lock.hotkey = "Ctrl+Alt+Shift+J".into();
+    let ack = a.handle_public(
+        Role::App,
+        RequestKind::PutConfig {
+            toml: cfg.to_toml_document().unwrap(),
+            base_revision: before.1,
+        },
+    );
+    assert!(
+        matches!(ack, ResponseKind::Invalid { .. }),
+        "denied mirror update must abort commit: {ack:?}"
+    );
+    let saved = get(&mut a);
+    assert_eq!(saved, before);
+    drop(hold);
+
+    // Removing primary recovers exact saved record from mirror.
+    std::fs::rename(&state, dir.join("saved")).unwrap();
+    let recovered = get(&mut start());
+    assert_eq!(recovered, saved);
+
+    // Removing mirror and corrupting primary triggers AuthorityLost -> refuses writes.
+    std::fs::rename(&mirror, dir.join("old")).unwrap();
+    std::fs::write(&state, b"{bad").unwrap();
+    let mut lost_auth = start();
+    let (_, lost_rev) = get(&mut lost_auth);
+    let refused = lost_auth.handle_public(
+        Role::App,
+        RequestKind::PutConfig {
+            toml: cfg.to_toml_document().unwrap(),
+            base_revision: lost_rev,
+        },
+    );
+    assert!(matches!(refused, ResponseKind::Invalid { .. }));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn d14_startup_reconciles_stale_compatibility_toml_from_authoritative_state() {
+    let dir = unique_temp_dir("reconcile-toml");
+    let path = dir.join("config.toml");
+    let mut cfg = UserConfig::default();
+    let initial_toml = cfg.to_toml_document().unwrap();
+    std::fs::write(&path, &initial_toml).unwrap();
+
+    let mut a = Authority::new(ServicePlatform::new(OsLock::Fails), true);
+    a.set_config_dir(dir.clone());
+    a.load_existing_config(&initial_toml);
+    let ResponseKind::Config { revision: rev0, .. } =
+        a.handle_public(Role::App, RequestKind::GetConfig)
+    else {
+        panic!()
+    };
+
+    cfg.lock.hotkey = "Ctrl+Alt+Shift+P".into();
+    assert_eq!(
+        a.handle_public(
+            Role::App,
+            RequestKind::PutConfig {
+                toml: cfg.to_toml_document().unwrap(),
+                base_revision: rev0,
+            }
+        ),
+        ResponseKind::Applied
+    );
+    drop(a);
+
+    // Simulate a stale compatibility config.toml left on disk after commit.
+    std::fs::write(&path, &initial_toml).unwrap();
+    let mut b = Authority::new(ServicePlatform::new(OsLock::Fails), true);
+    b.set_config_dir(dir.clone());
+    b.load_existing_config(&std::fs::read_to_string(&path).unwrap());
+    let ResponseKind::Config { toml, revision } =
+        b.handle_public(Role::App, RequestKind::GetConfig)
+    else {
+        panic!()
+    };
+    assert_eq!(revision, rev0 + 1);
+    assert!(toml.contains("Ctrl+Alt+Shift+P"));
+    let disk_toml = std::fs::read_to_string(&path).unwrap();
+    assert!(
+        disk_toml.contains("Ctrl+Alt+Shift+P"),
+        "startup must reconcile stale compatibility config.toml from authoritative state"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
