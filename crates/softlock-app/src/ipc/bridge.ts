@@ -1913,7 +1913,9 @@ class TauriBridge implements IpcBridge {
         lock_source: dto.lock_source ?? null,
       });
       if (dto.seq < this.seq) return;
-      if (dto.seq === this.seq && this.lastSeqDtoKey !== null) {
+      const trustedRetry = options.trustedEstablish && known && this.view.state === "Unknown"
+        && dtoKey === this.lastSeqDtoKey;
+      if (dto.seq === this.seq && this.lastSeqDtoKey !== null && !trustedRetry) {
         if (dtoKey === this.lastSeqDtoKey) return;
         // Contradictory duplicate sequence: fail closed instead of overwriting with unverified state.
         if (options.fromEvent) {

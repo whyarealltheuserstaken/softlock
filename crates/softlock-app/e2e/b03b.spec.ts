@@ -1495,8 +1495,14 @@ test.describe("B-03B production AppShell mount", () => {
     await expect(page.getByTestId("service-version")).toHaveText("C");
     await expect(page.getByTestId("lock")).toBeEnabled();
 
-    // Active publisher C disconnect invalidates in-flight D establishment -> stays unknown/disabled.
+    // Trusted restart with the same publisher and sequence must reload settings.
     await restart(4);
+    await page.evaluate(() => (window as unknown as { __Q__: ((id: string) => void)[] }).__Q__[3]("C"));
+    await expect(page.getByTestId("service-version")).toHaveText("C");
+    await expect(page.getByTestId("lock")).toBeEnabled();
+
+    // Active publisher C disconnect invalidates in-flight D establishment -> stays unknown/disabled.
+    await restart(5);
     await page.evaluate(() => {
       const w = window as unknown as {
         __PUSH_OWNER__: (v: Record<string, unknown>) => void;
@@ -1510,7 +1516,7 @@ test.describe("B-03B production AppShell mount", () => {
         state: "Unknown",
         transport: "disconnected",
       });
-      w.__Q__[3]("D");
+      w.__Q__[4]("D");
     });
     await page.waitForTimeout(150);
     await expect(page.getByTestId("status-line")).toContainText("Protection unknown");
