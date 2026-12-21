@@ -181,6 +181,7 @@ static DECLINE_AT: AtomicU8 = AtomicU8::new(0);
 
 /// Which line `decline_config` reached. The seam test reads this when the
 /// call does not return.
+#[cfg(any(feature = "simulated-physical", feature = "live-fail-closed"))]
 pub fn decline_at() -> u8 {
     DECLINE_AT.load(Ordering::Relaxed)
 }

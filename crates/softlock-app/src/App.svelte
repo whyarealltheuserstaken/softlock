@@ -503,7 +503,7 @@
     target.checked = view.update.autoCheck;
   }
   $: builtAppVersion = typeof __APP_VERSION__ === "string" && __APP_VERSION__ ? __APP_VERSION__ : "";
-  $: effectiveAppVersion = view.update.currentVersion || builtAppVersion || "Unavailable";
+  $: effectiveAppVersion = builtAppVersion || view.update.currentVersion || "Unavailable";
   $: effectiveServiceVersion =
     view.serviceRunning && view.serviceVersion ? view.serviceVersion : "Unavailable";
   $: statusUnknown = !view.serviceRunning || view.state === "Unknown";
