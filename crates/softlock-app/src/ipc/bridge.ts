@@ -614,7 +614,7 @@ class FakeBridge implements IpcBridge {
       locked: true,
       state: "Locked",
       editing: false,
-      lockSource: known ? source : null,
+      lockSource: source,
       sources,
       lockError: null,
       serviceStop: false,
