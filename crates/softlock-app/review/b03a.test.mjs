@@ -122,18 +122,62 @@ try {
   await stateSelect.selectOption('ready')
   assert(await startBtn.isEnabled(), `${startLabel} must be enabled in state=ready`)
 
-  // D-44: Unknown state shows ONE actionable explanation (no triplication) and ONE polite live region
+  // D-44 & D-48: Unknown state has 1 polite live region; Error state has 1 assertive live region (never both!)
   await stateSelect.selectOption('unknown')
   const unknownMainText = await page.locator('main').innerText()
   const detailMatches = unknownMainText.split('Cannot confirm protection state.').length - 1
   assert.equal(detailMatches, 1, `Expected 1 occurrence of unknown guidance, found ${detailMatches}`)
-  const politeLiveRegions = await page.locator('[role="status"]').count()
-  assert.equal(politeLiveRegions, 1, `Expected 1 polite live region in unknown state, found ${politeLiveRegions}`)
+  assert.equal(
+    await page.locator('[role="status"],[role="alert"],[aria-live]').count(),
+    1,
+    'Expected exactly 1 live region in unknown state',
+  )
   if (captureDir) {
     await page.setViewportSize({ width: 800, height: 700 })
     await page.screenshot({ path: path.join(captureDir, 'unknown-light-800.png'), fullPage: true })
   }
+  await stateSelect.selectOption('error')
+  const errorLiveRegions = await page
+    .locator('[role="status"],[role="alert"],[aria-live]')
+    .evaluateAll((xs) => xs.map((x) => [x.getAttribute('role'), x.innerText.trim()]))
+  assert.equal(
+    errorLiveRegions.length,
+    1,
+    `D-48: Expected exactly 1 live region in error state, got ${JSON.stringify(errorLiveRegions)}`,
+  )
+  assert.equal(errorLiveRegions[0][0], 'alert', 'D-48: Error live region must be assertive alert')
   await stateSelect.selectOption('ready')
+  assert.equal(
+    await page.locator('[role="status"],[role="alert"],[aria-live]').count(),
+    1,
+    'D-48: Recovery back to ready must restore single polite status region',
+  )
+
+  // D-49: Shrinking from focused rail item transfers focus to Menu; expanding from Menu restores active rail route
+  await page.setViewportSize({ width: 1050, height: 730 })
+  await page.locator('aside').getByRole('button', { name: 'About', exact: true }).focus()
+  await page.setViewportSize({ width: 360, height: 730 })
+  await page.waitForTimeout(200)
+  const shrunkFocus = await page.evaluate(() => [
+    document.activeElement?.tagName,
+    document.activeElement?.textContent?.trim(),
+  ])
+  assert.deepEqual(
+    shrunkFocus,
+    ['BUTTON', 'Menu'],
+    `D-49: Shrinking while rail focused must transfer focus to Menu, got ${JSON.stringify(shrunkFocus)}`,
+  )
+  await page.setViewportSize({ width: 1050, height: 730 })
+  await page.waitForTimeout(200)
+  const expandedFocus = await page.evaluate(() => [
+    document.activeElement?.tagName,
+    document.activeElement?.getAttribute('aria-current'),
+  ])
+  assert.deepEqual(
+    expandedFocus,
+    ['BUTTON', 'page'],
+    `D-49: Expanding while Menu focused must restore visible active route, got ${JSON.stringify(expandedFocus)}`,
+  )
 
   // D-43: Compact Menu dialog keyboard Escape restores invoker; route selection transfers focus to H1 after close
   await page.setViewportSize({ width: 360, height: 800 })

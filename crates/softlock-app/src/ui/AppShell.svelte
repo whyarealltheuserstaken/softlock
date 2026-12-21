@@ -1,5 +1,5 @@
 <script lang="ts" generics="T extends string">
-  import { tick, type Snippet } from "svelte";
+  import { onMount, tick, type Snippet } from "svelte";
   import product from "../strings/product-name.json";
   import Button from "./Button.svelte";
   import Icon from "./Icon.svelte";
@@ -14,6 +14,9 @@
     headingTitle,
     statusLabel,
     statusTone = "accent",
+    statusLive = true,
+    statusTestId,
+    mainData,
     onNavigate,
     headerActions,
     children,
@@ -24,17 +27,76 @@
     headingTitle?: string;
     statusLabel: string;
     statusTone?: UiTone;
+    statusLive?: boolean;
+    statusTestId?: string;
+    mainData?: Record<string, string | number | undefined>;
     onNavigate: (route: T) => void;
     headerActions?: Snippet;
     children: Snippet;
     footer?: Snippet;
   } = $props();
 
+  let shellRootEl: HTMLDivElement;
+  let railEl: HTMLElement;
+  let menuContainerEl: HTMLDivElement;
   let menuModal: Prompt;
   let headingEl: HTMLHeadingElement;
+  let navFocusZone: "none" | "rail" | "menu" = "none";
+
+  onMount(() => {
+    const onFocusIn = (event: FocusEvent) => {
+      const target = event.target;
+      if (!(target instanceof Node)) {
+        navFocusZone = "none";
+        return;
+      }
+      if (railEl?.contains(target)) {
+        navFocusZone = "rail";
+      } else if (menuContainerEl?.contains(target)) {
+        navFocusZone = "menu";
+      } else {
+        navFocusZone = "none";
+      }
+    };
+    document.addEventListener("focusin", onFocusIn, true);
+
+    const observer = new ResizeObserver(() => {
+      if (!railEl || !menuContainerEl) return;
+      if (document.querySelector("dialog[open]")) return;
+      const railHidden = getComputedStyle(railEl).display === "none";
+      const active = document.activeElement;
+      const focusLostOrInRail =
+        !active || active === document.body || railEl.contains(active);
+      const focusLostOrInMenu =
+        !active || active === document.body || menuContainerEl.contains(active);
+
+      if (railHidden && navFocusZone === "rail" && focusLostOrInRail) {
+        const menuBtn = menuContainerEl.querySelector("button");
+        if (menuBtn instanceof HTMLElement) {
+          navFocusZone = "menu";
+          menuBtn.focus();
+        }
+      } else if (!railHidden && navFocusZone === "menu" && focusLostOrInMenu) {
+        const activeRouteBtn =
+          railEl.querySelector('button[aria-current="page"]') ??
+          railEl.querySelector("button");
+        if (activeRouteBtn instanceof HTMLElement) {
+          navFocusZone = "rail";
+          activeRouteBtn.focus();
+        }
+      }
+    });
+    if (shellRootEl) observer.observe(shellRootEl);
+
+    return () => {
+      document.removeEventListener("focusin", onFocusIn, true);
+      observer.disconnect();
+    };
+  });
 
   export async function focusHeading() {
     await tick();
+    navFocusZone = "none";
     headingEl?.focus();
   }
 
@@ -49,11 +111,11 @@
   }
 </script>
 
-<div class="sl-ui sl-shell-root">
+<div class="sl-ui sl-shell-root" bind:this={shellRootEl}>
   <a href="#sl-content" class="sl-skip">Skip to content</a>
 
   <div class="sl-shell">
-    <aside class="sl-rail" aria-label={product.productName}>
+    <aside class="sl-rail" bind:this={railEl} aria-label={product.productName}>
       <div class="sl-brand">
         <Icon name="shield" size={20} />
         <strong>{product.productName}</strong>
@@ -61,15 +123,17 @@
       <Navigation items={routes} {current} go={navigateTo} />
     </aside>
 
-    <main id="sl-content" class="sl-main" tabindex="-1">
+    <main id="sl-content" class="sl-main" tabindex="-1" {...mainData}>
       <div class="sl-topbar">
-        <div class="sl-mobile-menu">
+        <div class="sl-mobile-menu" bind:this={menuContainerEl}>
           <Button onclick={() => menuModal.show()} ariaLabel="Open navigation menu">
             <Icon name="menu" size={16} />
             <span>Menu</span>
           </Button>
         </div>
-        <Status label={statusLabel} tone={statusTone} />
+        <span data-testid={statusTestId}>
+          <Status label={statusLabel} tone={statusTone} live={statusLive} />
+        </span>
         {#if headerActions}
           <div class="sl-topbar-actions">
             {@render headerActions()}

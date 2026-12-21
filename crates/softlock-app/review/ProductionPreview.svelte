@@ -238,6 +238,7 @@
   current={route}
   statusLabel={status.label}
   statusTone={status.tone}
+  statusLive={mode !== "error"}
   onNavigate={(next) => {
     route = next;
     notice = "";
