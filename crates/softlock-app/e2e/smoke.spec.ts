@@ -259,6 +259,8 @@ test("status page shows service version and last self-check from GetStatus", asy
 
 test("all settings controls are disabled with an explanation while locked", async ({ page }) => {
   await page.goto("/");
+  await go(page, "Lock screen");
+  await page.getByTestId("display-dimmed").check();
   await go(page, "Hardening");
   await page.getByTestId("hardening-summary").click();
   await page.evaluate(() => window.__SOFTLOCK_PUSH_STATE__?.("Locked"));

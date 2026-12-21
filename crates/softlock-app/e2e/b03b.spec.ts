@@ -455,4 +455,573 @@ test.describe("B-03B production AppShell mount", () => {
     await expect(page.getByTestId("lock")).toBeDisabled();
     await expect(page.getByTestId("autostart-toggle")).toBeDisabled();
   });
+
+  test("B-03C: context-sensitive Lock screen disclosure, live preview accuracy, and paired Home cards", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1150, height: 780 });
+    await page.goto("/");
+
+    // C1 Home: paired At the desk / Compatible software cards visible without fictional values
+    await expect(page.getByRole("heading", { name: "At the desk" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Compatible software" })).toBeVisible();
+
+    // C3 & C4 Lock screen: dim-percent hidden under Opaque, shown under Dimmed, value preserved
+    await page.locator("aside").getByRole("button", { name: "Lock screen", exact: true }).click();
+    await expect(page.getByTestId("dim-percent")).toHaveCount(0);
+    await expect(page.getByTestId("preview-contrast")).toBeVisible();
+    await expect(page.getByTestId("preview-date")).not.toHaveText("Saturday, December 12");
+
+    await page.getByTestId("display-dimmed").check();
+    await expect(page.getByTestId("dim-percent")).toBeVisible();
+    await page.getByTestId("dim-percent").fill("45");
+    await page.getByTestId("dim-percent").dispatchEvent("input");
+    await expect(page.getByTestId("dim-percent-value")).toHaveText("45%");
+
+    // Switching to See-through hides bg-color and dim-percent; returning to Dimmed preserves 45%
+    await page.getByTestId("display-transparent").check();
+    await expect(page.getByTestId("dim-percent")).toHaveCount(0);
+    await expect(page.getByTestId("bg-color")).toHaveCount(0);
+
+    await page.getByTestId("display-dimmed").check();
+    await expect(page.getByTestId("dim-percent-value")).toHaveText("45%");
+  });
+
+  test("D-57 (states10): exhaustive phase mapping never labels transitional or unknown states as Ready", async ({
+    page,
+  }) => {
+    await page.route("**/src/ipc/bridge.ts*", async (route) => {
+      const response = await route.fetch();
+      const body = (await response.text()).replaceAll("import.meta.env.VITE_IPC_BRIDGE", '"tauri"');
+      await route.fulfill({ response, body });
+    });
+
+    await page.addInitScript(() => {
+      let seq = 1;
+      const dto = {
+        seq,
+        transport: "connected",
+        service_running: true,
+        locked: false,
+        state: "Unlocked",
+        lock_source: null,
+        service_version: "0.1.11",
+        last_self_check_utc_ms: null,
+        config_offer: false,
+        config_errors: "",
+        notice: "",
+        config_hotkey: "Ctrl+Alt+Shift+L",
+      };
+      const upd = {
+        channel: "stable",
+        auto_check: true,
+        status: "idle",
+        current_version: "0.1.11",
+        available_version: null,
+        notes: "",
+        is_downgrade: false,
+        error: null,
+      };
+      const callbacks: ((event: unknown) => void)[] = [];
+      const w = window as unknown as Record<string, unknown>;
+      w.__PUSH_OWNER__ = null;
+      w.__TAURI_INTERNALS__ = {
+        transformCallback: (fn: (event: unknown) => void) => callbacks.push(fn) - 1,
+        invoke: async (cmd: string, args?: Record<string, unknown>) => {
+          switch (cmd) {
+            case "plugin:event|listen":
+              if (args?.event === "owner-view") {
+                const handler = args.handler as number;
+                w.__PUSH_OWNER__ = (val: Record<string, unknown>) =>
+                  callbacks[handler]({ event: "owner-view", payload: { ...dto, seq: ++seq, ...val } });
+              }
+              return 1;
+            case "platform_status":
+              return { supported: true, message: null };
+            case "owner_view":
+              return dto;
+            case "get_autostart":
+              return true;
+            case "update_state":
+              return upd;
+            case "get_settings":
+              return {
+                lock: {
+                  hotkey: "Ctrl+Alt+Shift+L",
+                  display: "opaque",
+                  dim_percent: 60,
+                  show_clock: true,
+                  clock_24h: true,
+                  show_date: true,
+                  show_unlock_hint: true,
+                  background_color: "#0F1726",
+                  text_color: "#FFFFFF",
+                  text_opacity: 100,
+                  message: "",
+                },
+                unlock: { methods: ["windows_hello", "softlock_pin"], softlock_pin_enabled: true },
+                keep_awake: { keep_display_on: "auto", battery_floor_percent: 15, heat_check: "auto" },
+                pause: { enabled: false, apps: [] },
+                hardening: { power_button: "keep_as_is" },
+                takeover: { enabled: false },
+                updates: { channel: "stable", auto_check: true },
+              };
+            default:
+              throw new Error(`unexpected cmd: ${cmd}`);
+          }
+        },
+      };
+    });
+
+    await page.goto("/");
+    await expect(page.locator(".sl-home-title-row")).toContainText("Ready");
+    await expect(page.getByTestId("lock")).toBeEnabled();
+
+    const cases: Array<[string, string, boolean]> = [
+      ["Arming", "Arming", false],
+      ["Locked", "Lock reported", false],
+      ["Unlocking", "Unlocking", false],
+      ["FailingClosed", "Switching to Windows lock", false],
+      ["OsLocked", "Windows lock active", false],
+      ["Recovering", "Recovering", false],
+      ["Unknown", "Status unknown", false],
+      ["Unlocked", "Ready", true],
+    ];
+    let s = 2;
+    for (const [state, expectedBadge, lockEnabled] of cases) {
+      await page.evaluate(
+        ([seq, st]) => {
+          const w = window as unknown as { __PUSH_OWNER__: (v: Record<string, unknown>) => void };
+          w.__PUSH_OWNER__({ seq, service_running: st !== "Unknown", locked: st !== "Unlocked", state: st });
+        },
+        [s++, state] as const,
+      );
+      await expect(page.locator(".sl-home-title-row")).toContainText(expectedBadge);
+      if (state !== "Unlocked") {
+        await expect(page.locator(".sl-home-title-row")).not.toContainText("Ready");
+      }
+      if (lockEnabled) {
+        await expect(page.getByTestId("lock")).toBeEnabled();
+      } else {
+        await expect(page.getByTestId("lock")).toBeDisabled();
+      }
+    }
+  });
+
+  test("D-58 (dirty10): Home displays authoritative effective settings and disables Lock while unsaved drafts exist", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1150, height: 800 });
+    await page.goto("/");
+
+    // Initial effective state: Opaque, Ctrl+Alt+Shift+L, Lock enabled
+    await expect(page.locator(".sl-scene-plate")).toHaveText("Opaque");
+    await expect(page.locator(".sl-home-sentence")).toContainText("Ctrl+Alt+Shift+L");
+    await expect(page.getByTestId("lock")).toBeEnabled();
+
+    // Edit display to See-through and hotkey to Ctrl+Alt+Shift+K WITHOUT saving
+    await page.locator("aside").getByRole("button", { name: "Lock screen", exact: true }).click();
+    await page.getByTestId("display-transparent").check();
+    await page.getByTestId("lock-hotkey").fill("Ctrl+Alt+Shift+K");
+
+    // Return to Status: Home MUST still show effective Opaque & Ctrl+Alt+Shift+L, explicit unsaved notice, and Lock disabled!
+    await page.locator("aside").getByRole("button", { name: "Status", exact: true }).click();
+    await expect(page.locator(".sl-scene-plate")).toHaveText("Opaque");
+    await expect(page.locator(".sl-home-sentence")).toContainText("Ctrl+Alt+Shift+L");
+    await expect(page.locator(".sl-home-sentence")).not.toContainText("Ctrl+Alt+Shift+K");
+    await expect(page.locator(".sl-home-title-row")).toContainText("Unsaved changes");
+    await expect(page.getByTestId("lock")).toBeDisabled();
+
+    // Discarding restores Ready & enables Lock
+    await page.getByRole("button", { name: "Discard" }).click();
+    await expect(page.locator(".sl-home-title-row")).toContainText("Ready");
+    await expect(page.getByTestId("lock")).toBeEnabled();
+  });
+
+  test("D-57 (pending11): pending get_settings blocks Ready, default cover claims, and Lock until effective settings load", async ({
+    page,
+  }) => {
+    await page.route("**/src/ipc/bridge.ts*", async (route) => {
+      const response = await route.fetch();
+      const body = (await response.text()).replaceAll("import.meta.env.VITE_IPC_BRIDGE", '"tauri"');
+      await route.fulfill({ response, body });
+    });
+
+    await page.addInitScript(() => {
+      const dto = {
+        seq: 1,
+        transport: "connected",
+        service_running: true,
+        locked: false,
+        state: "Unlocked",
+        lock_source: null,
+        service_version: "0.1.11",
+        last_self_check_utc_ms: null,
+        config_offer: false,
+        config_errors: "",
+        notice: "",
+        config_hotkey: "Ctrl+Alt+Shift+L",
+      };
+      const upd = {
+        channel: "stable",
+        auto_check: true,
+        status: "idle",
+        current_version: "0.1.11",
+        available_version: null,
+        notes: "",
+        is_downgrade: false,
+        error: null,
+      };
+      const w = window as unknown as Record<string, unknown>;
+      w.__RESOLVE_SETTINGS__ = null;
+      w.__TAURI_INTERNALS__ = {
+        transformCallback: () => 0,
+        invoke: async (cmd: string) => {
+          switch (cmd) {
+            case "plugin:event|listen":
+              return 1;
+            case "platform_status":
+              return { supported: true, message: null };
+            case "owner_view":
+              return dto;
+            case "get_autostart":
+              return true;
+            case "update_state":
+              return upd;
+            case "get_settings":
+              return new Promise((resolve) => {
+                w.__RESOLVE_SETTINGS__ = () =>
+                  resolve({
+                    lock: {
+                      hotkey: "Ctrl+Alt+Shift+Q",
+                      display: "dimmed",
+                      dim_percent: 55,
+                      show_clock: true,
+                      clock_24h: true,
+                      show_date: true,
+                      show_unlock_hint: true,
+                      background_color: "#0F1726",
+                      text_color: "#FFFFFF",
+                      text_opacity: 100,
+                      message: "",
+                    },
+                    unlock: { methods: ["windows_hello", "softlock_pin"], softlock_pin_enabled: true },
+                    keep_awake: { keep_display_on: "auto", battery_floor_percent: 15, heat_check: "auto" },
+                    pause: { enabled: false, apps: [] },
+                    hardening: { power_button: "keep_as_is" },
+                    takeover: { enabled: false },
+                    updates: { channel: "stable", auto_check: true },
+                  });
+              });
+            default:
+              throw new Error(`unexpected cmd: ${cmd}`);
+          }
+        },
+      };
+    });
+
+    await page.goto("/");
+    await page.waitForFunction(() =>
+      Boolean((window as unknown as { __RESOLVE_SETTINGS__: unknown }).__RESOLVE_SETTINGS__),
+    );
+
+    // While get_settings is pending: MUST NOT show Ready, MUST NOT show default Opaque cover, Lock MUST be disabled!
+    await expect(page.locator(".sl-home-title-row")).toContainText("Loading settings");
+    await expect(page.locator(".sl-home-title-row")).not.toContainText("Ready");
+    await expect(page.locator(".sl-scene-plate")).toHaveText("Loading");
+    await expect(page.getByTestId("lock")).toBeDisabled();
+
+    // Once get_settings resolves: shows actual loaded Dimmed + Ctrl+Alt+Shift+Q and enables Lock!
+    await page.evaluate(() =>
+      (window as unknown as { __RESOLVE_SETTINGS__: () => void }).__RESOLVE_SETTINGS__(),
+    );
+    await expect(page.locator(".sl-home-title-row")).toContainText("Ready");
+    await expect(page.locator(".sl-scene-plate")).toHaveText("Dimmed");
+    await expect(page.locator(".sl-home-sentence")).toContainText("Ctrl+Alt+Shift+Q");
+    await expect(page.getByTestId("lock")).toBeEnabled();
+  });
+
+  test("D-57 (orderC1): single initial get_settings call and monotonic read fencing across reconnect overlap, failure, and disconnect", async ({
+    page,
+  }) => {
+    await page.route("**/src/ipc/bridge.ts*", async (route) => {
+      const response = await route.fetch();
+      const body = (await response.text()).replaceAll("import.meta.env.VITE_IPC_BRIDGE", '"tauri"');
+      await route.fulfill({ response, body });
+    });
+
+    await page.addInitScript(() => {
+      let seq = 1;
+      const dto = {
+        seq,
+        transport: "connected",
+        service_running: true,
+        locked: false,
+        state: "Unlocked",
+        lock_source: null,
+        service_version: "0.1.11",
+        last_self_check_utc_ms: null,
+        config_offer: false,
+        config_errors: "",
+        notice: "",
+        config_hotkey: "Ctrl+Alt+Shift+L",
+      };
+      const upd = {
+        channel: "stable",
+        auto_check: true,
+        status: "idle",
+        current_version: "0.1.11",
+        available_version: null,
+        notes: "",
+        is_downgrade: false,
+        error: null,
+      };
+      const baseSettings = {
+        lock: {
+          hotkey: "Ctrl+Alt+Shift+L",
+          display: "opaque",
+          dim_percent: 60,
+          show_clock: true,
+          clock_24h: true,
+          show_date: true,
+          show_unlock_hint: true,
+          background_color: "#0F1726",
+          text_color: "#FFFFFF",
+          text_opacity: 100,
+          message: "",
+        },
+        unlock: { methods: ["windows_hello", "softlock_pin"], softlock_pin_enabled: true },
+        keep_awake: { keep_display_on: "auto", battery_floor_percent: 15, heat_check: "auto" },
+        pause: { enabled: false, apps: [] },
+        hardening: { power_button: "keep_as_is" },
+        takeover: { enabled: false },
+        updates: { channel: "stable", auto_check: true },
+      };
+      const callbacks: ((event: unknown) => void)[] = [];
+      const w = window as unknown as Record<string, unknown>;
+      w.__Q__ = [] as ((mode: string) => void)[];
+      w.__PUSH_OWNER__ = null;
+      w.__TAURI_INTERNALS__ = {
+        transformCallback: (fn: (event: unknown) => void) => callbacks.push(fn) - 1,
+        invoke: async (cmd: string, args?: Record<string, unknown>) => {
+          switch (cmd) {
+            case "plugin:event|listen":
+              if (args?.event === "owner-view") {
+                const handler = args.handler as number;
+                w.__PUSH_OWNER__ = (val: Record<string, unknown>) =>
+                  callbacks[handler]({ event: "owner-view", payload: { ...dto, seq: ++seq, ...val } });
+              }
+              return 1;
+            case "platform_status":
+              return { supported: true, message: null };
+            case "owner_view":
+              return dto;
+            case "get_autostart":
+              return true;
+            case "update_state":
+              return upd;
+            case "get_settings":
+              return new Promise((resolve, reject) => {
+                (w.__Q__ as ((mode: string) => void)[]).push((mode: string) =>
+                  mode === "fail"
+                    ? reject(new Error("settings read failed"))
+                    : resolve({ ...baseSettings, lock: { ...baseSettings.lock, display: mode } }),
+                );
+              });
+            default:
+              throw new Error(`unexpected cmd: ${cmd}`);
+          }
+        },
+      };
+    });
+
+    await page.goto("/");
+    await page.waitForFunction(() => ((window as unknown as { __Q__: unknown[] }).__Q__?.length ?? 0) >= 1);
+    await page.waitForTimeout(200);
+
+    // 1. Single owner of initial settings load -> exactly 1 initial get_settings call, Lock disabled while pending.
+    expect(await page.evaluate(() => (window as unknown as { __Q__: unknown[] }).__Q__.length)).toBe(1);
+    await expect(page.getByTestId("lock")).toBeDisabled();
+    await expect(page.locator(".sl-home-sentence")).toContainText("Loading current effective settings");
+
+    // 2. Controlled reconnect overlap: disconnect + reconnect launches call #2 while call #1 is still in flight.
+    await page.evaluate(() => {
+      const w = window as unknown as { __PUSH_OWNER__: (v: Record<string, unknown>) => void };
+      w.__PUSH_OWNER__({ state: "Unknown", transport: "disconnected", service_running: false, locked: true });
+      w.__PUSH_OWNER__({});
+    });
+    await page.waitForFunction(() => ((window as unknown as { __Q__: unknown[] }).__Q__?.length ?? 0) === 2);
+
+    // Resolve newer read #2 as opaque -> Ready with Opaque cover and Lock enabled.
+    await page.evaluate(() => (window as unknown as { __Q__: ((m: string) => void)[] }).__Q__[1]("opaque"));
+    await expect(page.getByTestId("lock")).toBeEnabled();
+    await expect(page.locator(".sl-home-sentence")).toContainText("Opaque cover");
+
+    // Resolve superseded older read #1 as transparent -> MUST NOT overwrite Opaque cover!
+    await page.evaluate(() => (window as unknown as { __Q__: ((m: string) => void)[] }).__Q__[0]("transparent"));
+    await page.waitForTimeout(160);
+    await expect(page.getByTestId("lock")).toBeEnabled();
+    await expect(page.locator(".sl-home-sentence")).toContainText("Opaque cover");
+    await expect(page.locator(".sl-home-sentence")).not.toContainText("See-through");
+
+    // 3. Disconnect -> reconnect -> settings read fails -> unavailable and Lock disabled.
+    await page.evaluate(() => {
+      const w = window as unknown as { __PUSH_OWNER__: (v: Record<string, unknown>) => void };
+      w.__PUSH_OWNER__({ state: "Unknown", transport: "disconnected", service_running: false, locked: true });
+    });
+    await expect(page.getByTestId("lock")).toBeDisabled();
+    await expect(page.locator(".sl-home-sentence")).toContainText("unavailable");
+
+    await page.evaluate(() => {
+      const w = window as unknown as { __PUSH_OWNER__: (v: Record<string, unknown>) => void };
+      w.__PUSH_OWNER__({});
+    });
+    await page.waitForFunction(() => ((window as unknown as { __Q__: unknown[] }).__Q__?.length ?? 0) === 3);
+    await page.evaluate(() => (window as unknown as { __Q__: ((m: string) => void)[] }).__Q__[2]("fail"));
+    await expect(page.getByTestId("lock")).toBeDisabled();
+    await expect(page.locator(".sl-home-sentence")).toContainText("unavailable");
+
+    // 4. Reconnect -> disconnect before read #4 resolves -> late response MUST NOT resurrect Ready.
+    await page.evaluate(() => {
+      const w = window as unknown as { __PUSH_OWNER__: (v: Record<string, unknown>) => void };
+      w.__PUSH_OWNER__({});
+    });
+    await page.waitForFunction(() => ((window as unknown as { __Q__: unknown[] }).__Q__?.length ?? 0) === 4);
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        __PUSH_OWNER__: (v: Record<string, unknown>) => void;
+        __Q__: ((m: string) => void)[];
+      };
+      w.__PUSH_OWNER__({ state: "Unknown", transport: "disconnected", service_running: false, locked: true });
+      w.__Q__[3]("opaque");
+    });
+    await page.waitForTimeout(160);
+    await expect(page.getByTestId("lock")).toBeDisabled();
+    await expect(page.locator(".sl-home-sentence")).toContainText("unavailable");
+  });
+
+  test("D-57 (save): obsolete save_settings completion or failure after disconnect/reconnect cannot overwrite fresh settings or clear unsaved draft", async ({
+    page,
+  }) => {
+    await page.route("**/src/ipc/bridge.ts*", async (route) => {
+      const response = await route.fetch();
+      const body = (await response.text()).replaceAll("import.meta.env.VITE_IPC_BRIDGE", '"tauri"');
+      await route.fulfill({ response, body });
+    });
+
+    await page.addInitScript(() => {
+      let seq = 1;
+      const dto = {
+        seq,
+        transport: "connected",
+        service_running: true,
+        locked: false,
+        state: "Unlocked",
+        lock_source: null,
+        service_version: "0.1.11",
+        last_self_check_utc_ms: null,
+        config_offer: false,
+        config_errors: "",
+        notice: "",
+        config_hotkey: "Ctrl+Alt+Shift+L",
+      };
+      const upd = {
+        channel: "stable",
+        auto_check: true,
+        status: "idle",
+        current_version: "0.1.11",
+        available_version: null,
+        notes: "",
+        is_downgrade: false,
+        error: null,
+      };
+      const baseSettings = {
+        lock: {
+          hotkey: "Ctrl+Alt+Shift+L",
+          display: "opaque",
+          dim_percent: 60,
+          show_clock: true,
+          clock_24h: true,
+          show_date: true,
+          show_unlock_hint: true,
+          background_color: "#0F1726",
+          text_color: "#FFFFFF",
+          text_opacity: 100,
+          message: "",
+        },
+        unlock: { methods: ["windows_hello", "softlock_pin"], softlock_pin_enabled: true },
+        keep_awake: { keep_display_on: "auto", battery_floor_percent: 15, heat_check: "auto" },
+        pause: { enabled: false, apps: [] },
+        hardening: { power_button: "keep_as_is" },
+        takeover: { enabled: false },
+        updates: { channel: "stable", auto_check: true },
+      };
+      const callbacks: ((event: unknown) => void)[] = [];
+      const w = window as unknown as Record<string, unknown>;
+      w.__PUSH_OWNER__ = null;
+      w.__FINISH_SAVE__ = null;
+      w.__TAURI_INTERNALS__ = {
+        transformCallback: (fn: (event: unknown) => void) => callbacks.push(fn) - 1,
+        invoke: async (cmd: string, args?: Record<string, unknown>) => {
+          switch (cmd) {
+            case "plugin:event|listen":
+              if (args?.event === "owner-view") {
+                const handler = args.handler as number;
+                w.__PUSH_OWNER__ = (val: Record<string, unknown>) =>
+                  callbacks[handler]({ event: "owner-view", payload: { ...dto, seq: ++seq, ...val } });
+              }
+              return 1;
+            case "platform_status":
+              return { supported: true, message: null };
+            case "owner_view":
+              return dto;
+            case "get_autostart":
+              return true;
+            case "update_state":
+              return upd;
+            case "get_settings":
+              return structuredClone(baseSettings);
+            case "save_settings":
+              return new Promise((resolve) => {
+                w.__FINISH_SAVE__ = () =>
+                  resolve({ applied: true, settings: args?.settings, errors: [] });
+              });
+            default:
+              throw new Error(`unexpected cmd: ${cmd}`);
+          }
+        },
+      };
+    });
+
+    await page.setViewportSize({ width: 1150, height: 800 });
+    await page.goto("/");
+    await expect(page.getByTestId("lock")).toBeEnabled();
+
+    await page.locator("aside").getByRole("button", { name: "Lock screen", exact: true }).click();
+    await page.getByTestId("display-transparent").check();
+    await page.getByTestId("lock-hotkey").fill("Ctrl+Alt+Shift+K");
+    await page.getByTestId("save-settings").click();
+    await page.waitForFunction(() => Boolean((window as unknown as { __FINISH_SAVE__: unknown }).__FINISH_SAVE__));
+
+    await page.locator("aside").getByRole("button", { name: "Status", exact: true }).click();
+    await page.evaluate(() => {
+      const w = window as unknown as { __PUSH_OWNER__: (v: Record<string, unknown>) => void };
+      w.__PUSH_OWNER__({ state: "Unknown", transport: "disconnected", service_running: false, locked: true });
+    });
+    await expect(page.getByTestId("lock")).toBeDisabled();
+
+    await page.evaluate(() => {
+      const w = window as unknown as { __PUSH_OWNER__: (v: Record<string, unknown>) => void };
+      w.__PUSH_OWNER__({});
+    });
+    await expect(page.locator(".sl-home-sentence")).toContainText("Opaque");
+    await expect(page.getByTestId("lock")).toBeDisabled();
+
+    // Release obsolete save_settings completion -> MUST NOT overwrite Opaque or enable Lock!
+    await page.evaluate(() => (window as unknown as { __FINISH_SAVE__: () => void }).__FINISH_SAVE__());
+    await page.waitForTimeout(200);
+    await expect(page.locator(".sl-home-sentence")).toContainText("Opaque");
+    await expect(page.locator(".sl-home-sentence")).not.toContainText("See-through");
+    await expect(page.getByTestId("lock")).toBeDisabled();
+  });
 });

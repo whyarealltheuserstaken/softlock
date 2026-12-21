@@ -10,6 +10,7 @@
     pending = false,
     type = "button",
     ariaLabel,
+    testId,
   }: {
     children: Snippet;
     onclick?: () => void;
@@ -19,6 +20,7 @@
     pending?: boolean;
     type?: "button" | "submit" | "reset";
     ariaLabel?: string;
+    testId?: string;
   } = $props();
 
   let effectiveVariant = $derived(variant ?? (primary ? "primary" : "secondary"));
@@ -36,6 +38,7 @@
   disabled={disabled || pending}
   aria-busy={pending}
   aria-label={ariaLabel}
+  data-testid={testId}
   {onclick}
 >
   {@render children()}
