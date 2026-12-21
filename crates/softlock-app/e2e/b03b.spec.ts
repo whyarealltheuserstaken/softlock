@@ -1024,4 +1024,497 @@ test.describe("B-03B production AppShell mount", () => {
     await expect(page.locator(".sl-home-sentence")).not.toContainText("See-through");
     await expect(page.getByTestId("lock")).toBeDisabled();
   });
+  test("D-1 & D-53 (restart9): fences delayed lock_from_app replies/errors, rejects contradictory equal-seq duplicates, and respects publisher epochs", async ({
+    page,
+  }) => {
+    await page.route("**/src/ipc/bridge.ts*", async (route) => {
+      const response = await route.fetch();
+      const body = (await response.text()).replaceAll("import.meta.env.VITE_IPC_BRIDGE", '"tauri"');
+      await route.fulfill({ response, body });
+    });
+
+    await page.addInitScript(() => {
+      let seq = 1;
+      const dto = {
+        seq,
+        transport: "connected",
+        service_running: true,
+        locked: false,
+        state: "Unlocked",
+        lock_source: null,
+        service_version: null,
+        last_self_check_utc_ms: null,
+        config_offer: false,
+        config_errors: "",
+        notice: "",
+        config_hotkey: "Ctrl+Alt+Shift+L",
+      };
+      const upd = {
+        channel: "stable",
+        auto_check: true,
+        status: "idle",
+        current_version: "0.1.11",
+        available_version: null,
+        notes: "",
+        is_downgrade: false,
+        error: null,
+      };
+      const callbacks: ((event: unknown) => void)[] = [];
+      const w = window as unknown as Record<string, unknown>;
+      w.__PUSH_OWNER__ = null;
+      w.__LATE_LOCK__ = null;
+      w.__FAIL_LOCK__ = null;
+      let lockCalls = 0;
+      w.__TAURI_INTERNALS__ = {
+        transformCallback: (fn: (event: unknown) => void) => callbacks.push(fn) - 1,
+        invoke: async (cmd: string, args?: Record<string, unknown>) => {
+          switch (cmd) {
+            case "plugin:event|listen":
+              if (args?.event === "owner-view") {
+                const handler = args.handler as number;
+                w.__PUSH_OWNER__ = (val: Record<string, unknown>) =>
+                  callbacks[handler]({ event: "owner-view", payload: { ...dto, seq: ++seq, ...val } });
+              }
+              return 1;
+            case "platform_status":
+              return { supported: true, message: null };
+            case "owner_view":
+              return dto;
+            case "get_autostart":
+              throw new Error("fixture");
+            case "update_state":
+              return upd;
+            case "get_settings":
+              return {
+                lock: {
+                  hotkey: "Ctrl+Alt+Shift+L",
+                  display: "opaque",
+                  dim_percent: 60,
+                  show_clock: true,
+                  clock_24h: true,
+                  show_date: true,
+                  show_unlock_hint: true,
+                  background_color: "#0F1726",
+                  text_color: "#FFFFFF",
+                  text_opacity: 100,
+                  message: "",
+                },
+                unlock: { methods: ["windows_hello", "softlock_pin"], softlock_pin_enabled: true },
+                keep_awake: { keep_display_on: "auto", battery_floor_percent: 15, heat_check: "auto" },
+                pause: { enabled: false, apps: [] },
+                hardening: { power_button: "keep_as_is" },
+                takeover: { enabled: false },
+                updates: { channel: "stable", auto_check: true },
+              };
+            case "lock_from_app":
+              lockCalls++;
+              if (lockCalls === 1) {
+                return new Promise((resolve) => {
+                  w.__LATE_LOCK__ = () =>
+                    resolve({
+                      ...dto,
+                      seq: undefined,
+                      state: "Locked",
+                      locked: true,
+                      service_version: "obsolete",
+                    });
+                });
+              }
+              return new Promise((_, reject) => {
+                w.__FAIL_LOCK__ = () => reject(new Error("late transport timeout"));
+              });
+            default:
+              throw new Error(`unexpected cmd: ${cmd}`);
+          }
+        },
+      };
+    });
+
+    await page.goto("/");
+    await expect(page.getByTestId("status-line")).toContainText("is off");
+
+    const push = async (patch: Record<string, unknown>) => {
+      await page.evaluate((val) => {
+        const w = window as unknown as { __PUSH_OWNER__: (v: Record<string, unknown>) => void };
+        w.__PUSH_OWNER__(val);
+      }, patch);
+    };
+
+    // 1. Delayed unsequenced lock_from_app reply after disconnect MUST NOT resurrect Locked or obsolete version.
+    await page.getByTestId("lock").click();
+    await page.waitForFunction(() => Boolean((window as unknown as { __LATE_LOCK__: unknown }).__LATE_LOCK__));
+    await push({ seq: undefined, locked: true, service_running: false, state: "Unknown" });
+    await expect(page.getByTestId("status-line")).toContainText("status unknown");
+    await page.evaluate(() => (window as unknown as { __LATE_LOCK__: () => void }).__LATE_LOCK__());
+    await page.waitForTimeout(150);
+    await expect(page.getByTestId("status-line")).toContainText("status unknown");
+    await expect(page.getByTestId("service-version")).toHaveText("Unavailable");
+    await expect(page.getByTestId("lock")).toBeDisabled();
+
+    // 2. Monotonic sequence across disconnect: lower seq=1 without new publisher epoch MUST stay suppressed.
+    await push({ seq: 50, state: "Locked", locked: true, service_version: "prior" });
+    await expect(page.getByTestId("status-line")).toContainText("is on");
+    await push({ seq: 51, state: "Unknown", locked: true, service_running: false });
+    await expect(page.getByTestId("status-line")).toContainText("status unknown");
+    await push({ seq: 1, service_version: "restarted" });
+    await expect(page.getByTestId("status-line")).toContainText("status unknown");
+    await expect(page.getByTestId("service-version")).toHaveText("Unavailable");
+
+    // 3. Advancing seq=52 recovers, contradictory seq=53 fails closed, seq=54 recovers.
+    await push({ seq: 52, service_version: "next" });
+    await expect(page.getByTestId("status-line")).toContainText("is off");
+    await expect(page.getByTestId("service-version")).toHaveText("next");
+    await push({ seq: 53, state: "Locked", locked: false });
+    await expect(page.getByTestId("status-line")).toContainText("status unknown");
+    await push({ seq: 54, service_version: "recovered" });
+    await expect(page.getByTestId("status-line")).toContainText("is off");
+    await expect(page.getByTestId("service-version")).toHaveText("recovered");
+
+    // 4. Contradictory duplicate at same seq=54 MUST fail closed instead of adopting duplicate Locked state.
+    await push({ seq: 54, service_version: "duplicate", state: "Locked", locked: true });
+    await expect(page.getByTestId("status-line")).toContainText("status unknown");
+    await expect(page.getByTestId("service-version")).toHaveText("Unavailable");
+    await expect(page.getByTestId("lock")).toBeDisabled();
+
+    // 5. Untagged channel rejects unsolicited tagged ordinary events (cannot hijack untagged contract).
+    await push({ publisher_id: "unannounced", seq: 1, service_version: "hijack" });
+    await expect(page.getByTestId("status-line")).toContainText("status unknown");
+    await expect(page.getByTestId("service-version")).toHaveText("Unavailable");
+    await expect(page.getByTestId("lock")).toBeDisabled();
+  });
+
+  test("D-56 (epochC1): binds publisher replacement to trusted session init, rejects unannounced/retired/malformed/untagged events", async ({
+    page,
+  }) => {
+    await page.route("**/src/ipc/bridge.ts*", async (route) => {
+      const response = await route.fetch();
+      const body = (await response.text()).replaceAll("import.meta.env.VITE_IPC_BRIDGE", '"tauri"');
+      await route.fulfill({ response, body });
+    });
+
+    await page.addInitScript(() => {
+      let ownerDto: Record<string, unknown> = {
+        publisher_id: "pub-A",
+        seq: 60,
+        transport: "connected",
+        service_running: true,
+        locked: false,
+        state: "Unlocked",
+        lock_source: null,
+        service_version: "valid-A",
+        last_self_check_utc_ms: null,
+        config_offer: false,
+        config_errors: "",
+        notice: "",
+        config_hotkey: "Ctrl+Alt+Shift+L",
+      };
+      const upd = {
+        channel: "stable",
+        auto_check: true,
+        status: "idle",
+        current_version: "0.1.11",
+        available_version: null,
+        notes: "",
+        is_downgrade: false,
+        error: null,
+      };
+      const callbacks: ((event: unknown) => void)[] = [];
+      const w = window as unknown as Record<string, unknown>;
+      w.__PUSH_OWNER__ = null;
+      w.__PUSH_SESSION__ = null;
+      w.__SET_OWNER_DTO__ = (next: Record<string, unknown>) => {
+        ownerDto = { ...ownerDto, ...next };
+      };
+      w.__FAIL_LOCK__ = null;
+      w.__TAURI_INTERNALS__ = {
+        transformCallback: (fn: (event: unknown) => void) => callbacks.push(fn) - 1,
+        invoke: async (cmd: string, args?: Record<string, unknown>) => {
+          switch (cmd) {
+            case "plugin:event|listen":
+              if (args?.event === "owner-view") {
+                const handler = args.handler as number;
+                w.__PUSH_OWNER__ = (val: Record<string, unknown>) =>
+                  callbacks[handler]({ event: "owner-view", payload: { ...ownerDto, ...val } });
+              }
+              if (args?.event === "owner-session") {
+                const handler = args.handler as number;
+                w.__PUSH_SESSION__ = () => callbacks[handler]({ event: "owner-session", payload: null });
+              }
+              return 1;
+            case "platform_status":
+              return { supported: true, message: null };
+            case "owner_view":
+              return { ...ownerDto };
+            case "get_autostart":
+              throw new Error("fixture");
+            case "update_state":
+              return upd;
+            case "get_settings":
+              return {
+                lock: {
+                  hotkey: "Ctrl+Alt+Shift+L",
+                  display: "opaque",
+                  dim_percent: 60,
+                  show_clock: true,
+                  clock_24h: true,
+                  show_date: true,
+                  show_unlock_hint: true,
+                  background_color: "#0F1726",
+                  text_color: "#FFFFFF",
+                  text_opacity: 100,
+                  message: "",
+                },
+                unlock: { methods: ["windows_hello", "softlock_pin"], softlock_pin_enabled: true },
+                keep_awake: { keep_display_on: "auto", battery_floor_percent: 15, heat_check: "auto" },
+                pause: { enabled: false, apps: [] },
+                hardening: { power_button: "keep_as_is" },
+                takeover: { enabled: false },
+                updates: { channel: "stable", auto_check: true },
+              };
+            case "lock_from_app":
+              return new Promise((_, reject) => {
+                w.__FAIL_LOCK__ = () => reject(new Error("late transport timeout"));
+              });
+            default:
+              throw new Error(`unexpected cmd: ${cmd}`);
+          }
+        },
+      };
+    });
+
+    await page.goto("/");
+    await expect(page.getByTestId("status-line")).toContainText("is off");
+    await expect(page.getByTestId("service-version")).toHaveText("valid-A");
+
+    const push = async (patch: Record<string, unknown>) => {
+      await page.evaluate((val) => {
+        const w = window as unknown as { __PUSH_OWNER__: (v: Record<string, unknown>) => void };
+        w.__PUSH_OWNER__(val);
+      }, patch);
+    };
+
+    // Unsolicited ordinary event from previously unseen publisher MUST NOT replace pub-A.
+    await push({ publisher_id: "unannounced", seq: 1, service_version: "spoof-before-restart" });
+    await expect(page.getByTestId("service-version")).toHaveText("valid-A");
+
+    // Start an in-flight lock_from_app on pub-A, then model legitimate restart via trusted session establishment.
+    await page.getByTestId("lock").click();
+    await page.waitForFunction(() => Boolean((window as unknown as { __FAIL_LOCK__: unknown }).__FAIL_LOCK__));
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        __SET_OWNER_DTO__: (next: Record<string, unknown>) => void;
+        __PUSH_SESSION__: () => void;
+      };
+      w.__SET_OWNER_DTO__({ publisher_id: "pub-B", seq: 1, service_version: "valid-B" });
+      w.__PUSH_SESSION__();
+    });
+    await expect(page.getByTestId("status-line")).toContainText("is off");
+    await expect(page.getByTestId("service-version")).toHaveText("valid-B");
+
+    // Late failure from pub-A lock_from_app MUST NOT fail-close pub-B.
+    await page.evaluate(() => (window as unknown as { __FAIL_LOCK__: () => void }).__FAIL_LOCK__());
+    await page.waitForTimeout(150);
+    await expect(page.getByTestId("status-line")).toContainText("is off");
+    await expect(page.getByTestId("service-version")).toHaveText("valid-B");
+
+    // Retired pub-A event MUST be ignored even with a higher sequence.
+    await push({ publisher_id: "pub-A", seq: 61, state: "Locked", locked: true, service_version: "obsolete-A" });
+    await expect(page.getByTestId("status-line")).toContainText("is off");
+    await expect(page.getByTestId("service-version")).toHaveText("valid-B");
+
+    // Malformed sequence (seq=-1) fails closed without retiring pub-B; valid pub-B seq=2 recovers.
+    await push({ publisher_id: "pub-C", seq: -1, service_version: "malformed" });
+    await expect(page.getByTestId("status-line")).toContainText("status unknown");
+    await expect(page.getByTestId("lock")).toBeDisabled();
+    await push({ publisher_id: "pub-B", seq: 2, service_version: "valid-B2" });
+    await expect(page.getByTestId("status-line")).toContainText("is off");
+    await expect(page.getByTestId("service-version")).toHaveText("valid-B2");
+    await expect(page.getByTestId("lock")).toBeEnabled();
+
+    // Untagged event MUST NOT hijack an established tagged publisher channel.
+    await push({ publisher_id: undefined, seq: 1, service_version: "untagged", state: "Locked", locked: true });
+    await expect(page.getByTestId("status-line")).toContainText("is off");
+    await expect(page.getByTestId("service-version")).toHaveText("valid-B2");
+    await expect(page.getByTestId("lock")).toBeEnabled();
+
+    // D-56 (epochC1): active Locked pub-B MUST NOT be displaced by empty, whitespace, space-prefixed,
+    // or canonical-but-unannounced publisher events; subsequent real pub-B Locked event MUST succeed.
+    await push({ publisher_id: "pub-B", seq: 3, state: "Locked", locked: true, service_version: "current" });
+    await expect(page.getByTestId("status-line")).toContainText("is on");
+    await expect(page.getByTestId("service-version")).toHaveText("current");
+    await expect(page.getByTestId("lock")).toBeDisabled();
+
+    for (const bad of [
+      { publisher_id: "", seq: 1, service_version: "empty" },
+      { publisher_id: " ", seq: 1, service_version: "blank" },
+      { publisher_id: " x", seq: 1, service_version: "invalid" },
+      { publisher_id: "unannounced", seq: 1, service_version: "unannounced-blank" },
+    ]) {
+      await push(bad);
+      await expect(page.getByTestId("status-line")).toContainText("is on");
+      await expect(page.getByTestId("service-version")).toHaveText("current");
+      await expect(page.getByTestId("lock")).toBeDisabled();
+    }
+
+    await push({ publisher_id: "pub-B", seq: 4, state: "Locked", locked: true, service_version: "real" });
+    await expect(page.getByTestId("status-line")).toContainText("is on");
+    await expect(page.getByTestId("service-version")).toHaveText("real");
+    await expect(page.getByTestId("lock")).toBeDisabled();
+  });
+
+  test("D-56 (session): rejected unrelated events do not invalidate in-flight trusted establishment; overlapping restarts and active disconnect fence correctly", async ({
+    page,
+  }) => {
+    await page.route("**/src/ipc/bridge.ts*", async (route) => {
+      const response = await route.fetch();
+      const body = (await response.text()).replaceAll("import.meta.env.VITE_IPC_BRIDGE", '"tauri"');
+      await route.fulfill({ response, body });
+    });
+
+    await page.addInitScript(() => {
+      let seq = 1;
+      const dto = {
+        seq,
+        transport: "connected",
+        service_running: true,
+        locked: false,
+        state: "Unlocked",
+        lock_source: null,
+        service_version: null,
+        last_self_check_utc_ms: null,
+        config_offer: false,
+        config_errors: "",
+        notice: "",
+        config_hotkey: "Ctrl+Alt+Shift+L",
+      };
+      const upd = {
+        channel: "stable",
+        auto_check: true,
+        status: "idle",
+        current_version: "0.1.11",
+        available_version: null,
+        notes: "",
+        is_downgrade: false,
+        error: null,
+      };
+      const callbacks: ((event: unknown) => void)[] = [];
+      const w = window as unknown as Record<string, unknown>;
+      w.__Q__ = null;
+      w.__RESTART__ = null;
+      w.__PUSH_OWNER__ = null;
+      w.__TAURI_INTERNALS__ = {
+        transformCallback: (fn: (event: unknown) => void) => callbacks.push(fn) - 1,
+        invoke: async (cmd: string, args?: Record<string, unknown>) => {
+          switch (cmd) {
+            case "plugin:event|listen":
+              if (args?.event === "owner-session") {
+                const handler = args.handler as number;
+                w.__RESTART__ = () => callbacks[handler]({ event: "owner-session", payload: null });
+              }
+              if (args?.event === "owner-view") {
+                const handler = args.handler as number;
+                w.__PUSH_OWNER__ = (val: Record<string, unknown>) =>
+                  callbacks[handler]({ event: "owner-view", payload: { ...dto, seq: ++seq, ...val } });
+              }
+              return 1;
+            case "platform_status":
+              return { supported: true, message: null };
+            case "owner_view":
+              if (!w.__Q__) {
+                w.__Q__ = [];
+                return { ...dto, publisher_id: "A", service_version: "A" };
+              }
+              return new Promise((resolve) => {
+                (w.__Q__ as ((id: string) => void)[]).push((id: string) =>
+                  resolve({ ...dto, publisher_id: id, service_version: id }),
+                );
+              });
+            case "get_autostart":
+              throw new Error("fixture");
+            case "update_state":
+              return upd;
+            case "get_settings":
+              return {
+                lock: {
+                  hotkey: "Ctrl+Alt+Shift+L",
+                  display: "opaque",
+                  dim_percent: 60,
+                  show_clock: true,
+                  clock_24h: true,
+                  show_date: true,
+                  show_unlock_hint: true,
+                  background_color: "#0F1726",
+                  text_color: "#FFFFFF",
+                  text_opacity: 100,
+                  message: "",
+                },
+                unlock: { methods: ["windows_hello", "softlock_pin"], softlock_pin_enabled: true },
+                keep_awake: { keep_display_on: "auto", battery_floor_percent: 15, heat_check: "auto" },
+                pause: { enabled: false, apps: [] },
+                hardening: { power_button: "keep_as_is" },
+                takeover: { enabled: false },
+                updates: { channel: "stable", auto_check: true },
+              };
+            default:
+              throw new Error(`unexpected cmd: ${cmd}`);
+          }
+        },
+      };
+    });
+
+    await page.goto("/");
+    await expect(page.getByTestId("service-version")).toHaveText("A");
+
+    const restart = async (n: number) => {
+      await page.evaluate(() => (window as unknown as { __RESTART__: () => void }).__RESTART__());
+      await page.waitForFunction(
+        (expected) => ((window as unknown as { __Q__: unknown[] }).__Q__?.length ?? 0) === expected,
+        n,
+      );
+    };
+
+    // Overlapping restarts: newer B wins, obsolete older establishment discarded.
+    await restart(1);
+    await restart(2);
+    await page.evaluate(() => (window as unknown as { __Q__: ((id: string) => void)[] }).__Q__[1]("B"));
+    await expect(page.getByTestId("service-version")).toHaveText("B");
+    await page.evaluate(() => (window as unknown as { __Q__: ((id: string) => void)[] }).__Q__[0]("obsolete"));
+    await page.waitForTimeout(150);
+    await expect(page.getByTestId("service-version")).toHaveText("B");
+
+    // Rejected unrelated event during transition to C MUST NOT invalidate trusted C establishment.
+    await restart(3);
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        __PUSH_OWNER__: (v: Record<string, unknown>) => void;
+        __Q__: ((id: string) => void)[];
+      };
+      w.__PUSH_OWNER__({ publisher_id: "other", seq: 4 });
+      w.__Q__[2]("C");
+    });
+    await expect(page.getByTestId("service-version")).toHaveText("C");
+    await expect(page.getByTestId("lock")).toBeEnabled();
+
+    // Active publisher C disconnect invalidates in-flight D establishment -> stays unknown/disabled.
+    await restart(4);
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        __PUSH_OWNER__: (v: Record<string, unknown>) => void;
+        __Q__: ((id: string) => void)[];
+      };
+      w.__PUSH_OWNER__({
+        publisher_id: "C",
+        seq: 5,
+        service_running: false,
+        locked: true,
+        state: "Unknown",
+        transport: "disconnected",
+      });
+      w.__Q__[3]("D");
+    });
+    await page.waitForTimeout(150);
+    await expect(page.getByTestId("status-line")).toContainText("status unknown");
+    await expect(page.getByTestId("service-version")).toHaveText("Unavailable");
+    await expect(page.getByTestId("lock")).toBeDisabled();
+  });
 });
