@@ -179,7 +179,10 @@ impl Authority {
     pub fn load_existing_config(&mut self, text: &str) {
         self.durable_authority_lost = false;
         if let Some(dir) = self.config_dir.clone() {
-            let _lock = acquire_config_dir_lock(&dir).ok();
+            let Ok(_lock) = acquire_config_dir_lock(&dir) else {
+                self.durable_authority_lost = true;
+                return;
+            };
             match read_durable_config_status(&dir) {
                 DurableConfigStatus::Authoritative(record) => {
                     if self
@@ -362,6 +365,8 @@ impl Authority {
                 toml,
                 base_revision,
             } => {
+                // Consume an app confirmation even when a durable precondition fails.
+                let confirmed = role == Role::App && std::mem::take(&mut self.confirmed_sensitive);
                 // D-14: Serialize writers across threads and OS processes via an
                 // exclusive lock file in config_dir, check durable authority status,
                 // and re-verify base_revision against committed on-disk state.
@@ -414,8 +419,7 @@ impl Authority {
                 }
                 let prev_toml = self.controller.config_toml().to_owned();
                 let prev_revision = self.controller.config_revision();
-                let mut response = if role == Role::App && self.confirmed_sensitive {
-                    self.confirmed_sensitive = false;
+                let mut response = if confirmed {
                     self.controller.apply_confirmed_config(toml, base_revision)
                 } else {
                     self.controller.handle(Event::Public {
@@ -432,9 +436,13 @@ impl Authority {
                 {
                     let new_toml = self.controller.config_toml().to_owned();
                     let new_revision = self.controller.config_revision();
-                    if let Err(err) =
-                        persist_config_record(dir, new_revision, &new_toml, &prev_toml)
-                    {
+                    if let Err(err) = persist_config_record(
+                        dir,
+                        new_revision,
+                        &new_toml,
+                        &prev_toml,
+                        prev_revision,
+                    ) {
                         self.controller
                             .restore_config_state(&prev_toml, prev_revision);
                         response = ResponseKind::Invalid {
@@ -623,6 +631,7 @@ fn persist_config_record(
     revision: u64,
     toml: &str,
     prev_toml: &str,
+    prev_revision: u64,
 ) -> Result<(), String> {
     if !dir.is_dir() || is_reparse_or_symlink(dir) {
         return Err("config directory unavailable".to_string());
@@ -636,6 +645,18 @@ fn persist_config_record(
     let backup_path = dir.join(CONFIG_STATE_BACKUP_NAME);
     let orig_path = dir.join(CONFIG_ORIG_BACKUP_NAME);
     let config_path = dir.join(CONFIG_FILE_NAME);
+
+    // Before exposing the first compatibility projection, anchor the prior
+    // acknowledged pair. A crash before the first primary commit can now
+    // recover from the baseline mirror, even if no TOML file existed.
+    if !state_path.exists() && !backup_path.exists() && !orig_path.exists() {
+        let baseline = serde_json::to_vec(&serde_json::json!({
+            "revision": prev_revision,
+            "toml": prev_toml,
+        }))
+        .map_err(|e| format!("serialize baseline: {e}"))?;
+        atomic_write_file(&backup_path, &baseline)?;
+    }
 
     // Preserve the original pre-migration config.toml once for rollback compatibility.
     // Failure to preserve the original backup aborts first migration cleanly.
