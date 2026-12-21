@@ -2,13 +2,13 @@
   import product from "../src/strings/product-name.json"
   import { onDestroy, tick } from 'svelte'
   import { routes, type Route, type Story } from './stories'
-  import Button from './Button.svelte'
-  import Field from './Field.svelte'
-  import Prompt from './Prompt.svelte'
-  import Row from './Row.svelte'
-  import Status from './Status.svelte'
-  import Navigation from './Navigation.svelte'
-  import DraftBar from './DraftBar.svelte'
+  import Button from '../src/ui/Button.svelte'
+  import Field from '../src/ui/Field.svelte'
+  import Prompt from '../src/ui/Prompt.svelte'
+  import Row from '../src/ui/Row.svelte'
+  import Status from '../src/ui/Status.svelte'
+  import Navigation from '../src/ui/Navigation.svelte'
+  import DraftBar from '../src/ui/DraftBar.svelte'
 
   let {stories}:{stories: Record<Story,readonly [string,string,string]>}=$props()
   let page=$state<Route>('Home')
