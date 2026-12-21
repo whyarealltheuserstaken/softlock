@@ -167,7 +167,7 @@ test.describe("B-03B production AppShell mount", () => {
     await expect(page.getByTestId("status-line")).toContainText("Protection unknown");
     await expect(page.getByTestId("status-line")).not.toContainText("is on");
     await expect(page.getByTestId("service-line")).toContainText("Service unavailable");
-    await expect(page.getByTestId("locked-banner")).toContainText("Protection status is unknown");
+    await expect(page.getByTestId("locked-banner")).toContainText("Can’t confirm protection. Stay at this PC");
     await expect(page.getByTestId("pin")).toBeDisabled();
     await expect(page.getByTestId("lock")).toBeDisabled();
     await expect(page.getByTestId("autostart-toggle")).toBeDisabled();

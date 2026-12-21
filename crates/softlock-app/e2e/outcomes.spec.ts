@@ -266,6 +266,7 @@ test.describe("SL-01B (D-8) and SL-02 (D-13) mocked Tauri adapter outcomes", () 
     // Unrelated dirty draft edit (show-clock unchecked) must still be preserved!
     await expect(page.getByTestId("show-clock")).not.toBeChecked();
 
+    await page.locator("aside").getByRole("button", { name: "Lock screen", exact: true }).click();
     // Save settings -> submitted payload must carry BOTH auto_check=false, channel="dev", and show_clock=false.
     await page.getByTestId("save-settings").click();
     await expect(page.getByTestId("settings-saved")).toBeVisible();
