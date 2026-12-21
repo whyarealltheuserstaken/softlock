@@ -152,6 +152,23 @@ impl ConfigStore {
         Ok(())
     }
 
+    pub fn install_startup_with_revision(
+        &mut self,
+        toml: &str,
+        revision: u64,
+    ) -> Result<(), Vec<String>> {
+        self.config = Config::parse(toml)?;
+        self.revision = revision.max(1);
+        Ok(())
+    }
+
+    pub fn restore_state(&mut self, toml: &str, revision: u64) {
+        if let Ok(config) = Config::parse(toml) {
+            self.config = config;
+            self.revision = revision;
+        }
+    }
+
     pub fn apply(&mut self, toml: String, base_revision: u64) -> Result<(), ConfigError> {
         if base_revision != self.revision {
             return Err(ConfigError::Conflict);
