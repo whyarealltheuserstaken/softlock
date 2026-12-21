@@ -738,6 +738,7 @@
         {draftDirty}
         {controlsDisabled}
         {statusUnknown}
+        onPinEdit={() => { pinInputGen++; pinSavedMessage = false; }}
         bind:pin
         {pinSavedMessage}
         {revealedPin}
@@ -883,7 +884,7 @@
       </div>
     </section>
 
-    {#if view.settingsSaved}
+    {#if saveSuccessVisible}
       <p class="saved-note" data-testid="settings-saved">{ui.settingsSaved}</p>
     {/if}
   {#snippet footer()}

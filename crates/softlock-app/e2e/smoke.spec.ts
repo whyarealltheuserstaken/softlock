@@ -13,15 +13,16 @@ test("window title comes from the product name", async ({ page }) => {
   await expect(page).toHaveTitle(product.productName);
   await expect(page.locator("main")).toHaveAttribute("data-ipc-bridge", "fake");
   await expect(page.locator("main")).toHaveAttribute("data-platform-support", "ready");
-  await expect(page.getByRole("status")).toHaveCount(0);
+  await expect(page.locator(".platform-status")).toHaveCount(0);
+  await expect(page.getByRole("status")).toHaveCount(1);
 });
 
-test("macOS shows the unsupported platform message", async ({ browser, baseURL }) => {
-  await expectUnsupported(browser, baseURL);
+test("macOS shows the unsupported platform message", async ({ browser }) => {
+  await expectUnsupported(browser);
 });
 
-test("Linux shows the unsupported platform message", async ({ browser, baseURL }) => {
-  await expectUnsupported(browser, baseURL);
+test("Linux shows the unsupported platform message", async ({ browser }) => {
+  await expectUnsupported(browser);
 });
 
 test("tray lock now and the app button record tray and app sources", async ({ page }) => {
@@ -173,10 +174,14 @@ test("declining a locked file edit keeps the previous hotkey", async ({ page }) 
   await expect(page.locator("main")).toHaveAttribute("data-config-hotkey", "Ctrl+Alt+Shift+L");
 });
 
+const go = (page: import("@playwright/test").Page, route: string) =>
+  page.locator("aside").getByRole("button", { name: route, exact: true }).click();
+
 test("about the background service page matches the installer transparency RTF", async ({
   page,
 }) => {
   await page.goto("/");
+  await go(page, "About service");
   const about = page.getByTestId("about-service");
   await expect(about).toBeVisible();
   const rendered = normalizeText(await about.innerText());
@@ -203,6 +208,7 @@ test("updater prompt shows release notes, supports channel switching, and requir
   });
 
   await expect(page.locator("main")).toHaveAttribute("data-update-channel", "stable");
+  await go(page, "Updates");
   await page.getByTestId("check-updates").click();
   await expect(page.getByTestId("update-prompt")).toBeVisible();
   await expect(page.getByTestId("update-heading")).toHaveText("Update available");
@@ -252,42 +258,53 @@ test("status page shows service version and last self-check from GetStatus", asy
 
 test("all settings controls are disabled with an explanation while locked", async ({ page }) => {
   await page.goto("/");
+  await go(page, "Lock screen");
+  await page.getByTestId("display-dimmed").check();
+  await go(page, "Hardening");
   await page.getByTestId("hardening-summary").click();
   await page.evaluate(() => window.__SOFTLOCK_PUSH_STATE__?.("Locked"));
 
   await expect(page.getByTestId("locked-banner")).toBeVisible();
   await expect(page.getByTestId("locked-banner")).toContainText("disabled while the computer is locked");
 
-  const disabledIds = [
-    "pin",
-    "set-pin",
-    "display-opaque",
-    "display-dimmed",
-    "display-transparent",
-    "dim-percent",
-    "lock-message",
-    "show-clock",
-    "lock-hotkey",
-    "preview-lock-screen",
-    "save-settings",
-    "keep-awake-enabled",
-    "keep-display-on",
-    "battery-floor",
-    "heat-check",
-    "keep-online",
-    "notify-on-drop",
-    "harden-touch-pen",
-    "harden-gamepads",
-    "harden-uac",
-    "harden-notifications",
-    "harden-accessibility",
-    "harden-power-button",
-    "update-channel",
-    "update-auto-check",
-    "check-updates",
+  const routeControls: Array<[string, string[]]> = [
+    ["Status", ["pin", "set-pin"]],
+    [
+      "Lock screen",
+      [
+        "display-opaque",
+        "display-dimmed",
+        "display-transparent",
+        "dim-percent",
+        "lock-message",
+        "show-clock",
+        "lock-hotkey",
+        "preview-lock-screen",
+        "save-settings",
+      ],
+    ],
+    [
+      "Keep awake & online",
+      ["keep-awake-enabled", "keep-display-on", "battery-floor", "heat-check", "keep-online", "notify-on-drop"],
+    ],
+    [
+      "Hardening",
+      [
+        "harden-touch-pen",
+        "harden-gamepads",
+        "harden-uac",
+        "harden-notifications",
+        "harden-accessibility",
+        "harden-power-button",
+      ],
+    ],
+    ["Updates", ["update-channel", "update-auto-check", "check-updates"]],
   ];
-  for (const id of disabledIds) {
-    await expect(page.getByTestId(id), `expected ${id} to be disabled while locked`).toBeDisabled();
+  for (const [route, ids] of routeControls) {
+    await go(page, route);
+    for (const id of ids) {
+      await expect(page.getByTestId(id), `expected ${id} to be disabled while locked`).toBeDisabled();
+    }
   }
 });
 
@@ -295,6 +312,7 @@ test("display mode, live preview, battery floor, heat check, and hardening setti
   page,
 }) => {
   await page.goto("/");
+  await go(page, "Keep awake & online");
 
   await expect(page.getByTestId("heat-sources")).toContainText(
     "This computer doesn't report its temperature.",
@@ -309,6 +327,7 @@ test("display mode, live preview, battery floor, heat check, and hardening setti
   await expect(page.getByTestId("heat-sources")).toContainText("Battery Thermal Zone");
   await expect(page.getByTestId("power-fallback-notice")).toContainText("battery reached 15%");
 
+  await go(page, "Lock screen");
   await page.getByTestId("display-dimmed").check();
   await expect(page.getByTestId("dim-percent")).toBeEnabled();
   await page.getByTestId("dim-percent").fill("65");
@@ -322,12 +341,15 @@ test("display mode, live preview, battery floor, heat check, and hardening setti
   await expect(page.locator("main")).toHaveAttribute("data-preview-count", "1");
   await expect(page.locator("main")).toHaveAttribute("data-locked", "off");
 
+  await go(page, "Keep awake & online");
   await page.getByTestId("battery-floor").fill("25");
   await expect(page.getByTestId("battery-floor-value")).toHaveText("25%");
   await page.getByTestId("heat-check").selectOption("off");
+  await go(page, "Hardening");
   await page.getByTestId("hardening-summary").click();
   await page.getByTestId("harden-power-button").selectOption("default");
 
+  await go(page, "Lock screen");
   await page.getByTestId("save-settings").click();
   await expect(page.getByTestId("confirm-sensitive-card")).toBeVisible();
   await page.getByTestId("confirm-sensitive-approve").click();
@@ -345,6 +367,7 @@ test("every screen passes WCAG 2.2 AA accessibility scan in light, dark, and loc
   for (const colorScheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
     await page.goto("/");
+    await go(page, "Hardening");
     await page.getByTestId("hardening-summary").click();
 
     const unlockedScan = await new AxeBuilder({ page })
@@ -371,10 +394,11 @@ test("settings app is navigable and operable using keyboard only", async ({ page
 
   // First Tab lands on skip link, Enter moves focus to main landmark
   await page.keyboard.press("Tab");
-  await expect(page.locator(".skip-link")).toBeFocused();
+  await expect(page.locator(".sl-skip")).toBeFocused();
   await page.keyboard.press("Enter");
 
   // Radio group navigation with ArrowDown switches Opaque -> Dimmed -> See-through
+  await go(page, "Lock screen");
   await page.getByTestId("display-opaque").focus();
   await page.keyboard.press("ArrowDown");
   await expect(page.getByTestId("display-dimmed")).toBeChecked();
@@ -393,6 +417,7 @@ test("settings app is navigable and operable using keyboard only", async ({ page
   await expect(page.locator("main")).toHaveAttribute("data-locked", "off");
 
   // Open Hardening disclosure with Enter and toggle a switch with Space
+  await go(page, "Hardening");
   await page.getByTestId("hardening-summary").focus();
   await page.keyboard.press("Enter");
   await expect(page.getByTestId("hardening-disclosure")).toHaveAttribute("open", "");
@@ -401,6 +426,7 @@ test("settings app is navigable and operable using keyboard only", async ({ page
   await expect(page.getByTestId("harden-touch-pen")).not.toBeChecked();
 
   // Save settings with Enter -> hardening change asks for confirmation -> approve with Enter
+  await go(page, "Lock screen");
   await page.getByTestId("save-settings").focus();
   await page.keyboard.press("Enter");
   await expect(page.getByTestId("confirm-sensitive-card")).toBeVisible();
@@ -415,6 +441,7 @@ test("unlock methods screen reorders methods, refuses removing the last method, 
   page,
 }) => {
   await page.goto("/");
+  await go(page, "Unlock methods");
 
   // Default: only Windows Hello is enabled. Trying to uncheck the last method shows a field error.
   await expect(page.locator("main")).toHaveAttribute("data-unlock-methods", "windows_hello");
@@ -460,6 +487,7 @@ test("pause picker defaults to Efficiency, shows Suspend warning, shows unpausab
   page,
 }) => {
   await page.goto("/");
+  await go(page, "Pause apps");
 
   // Off by default; suggested apps are not added until ticked; Teams shows unpausable reason.
   await expect(page.locator("main")).toHaveAttribute("data-pause-enabled", "off");
@@ -657,8 +685,8 @@ function normalizeText(text: string): string {
   return text.replace(/\s+/g, " ").trim();
 }
 
-async function expectUnsupported(browser: Browser, baseURL = origin) {
-  const context = await browser.newContext({ baseURL });
+async function expectUnsupported(browser: Browser) {
+  const context = await browser.newContext({ baseURL: origin });
   await context.addInitScript((message) => {
     window.__SOFTLOCK_PLATFORM_STATUS__ = { supported: false, message };
   }, platform.unsupported);

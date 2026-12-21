@@ -136,6 +136,7 @@ test.describe("SL-01B (D-8) and SL-02 (D-13) mocked Tauri adapter outcomes", () 
     await expect(page.getByTestId("status-line")).toContainText("is off");
 
     // Open wizard -> Step 4: first PIN succeeds, second PIN fails and MUST clear earlier saved state.
+    await page.locator("aside").getByRole("button", {name: "Status", exact: true}).click();
     await page.getByTestId("open-wizard").click();
     await expect(page.getByTestId("setup-wizard")).toBeVisible();
     await page.getByTestId("wizard-next").click(); // step 2
@@ -157,6 +158,7 @@ test.describe("SL-01B (D-8) and SL-02 (D-13) mocked Tauri adapter outcomes", () 
     // Reload fresh for Step 10 rejected vs accepted wizard save.
     await page.reload();
     await expect(page.getByTestId("status-line")).toContainText("is off");
+    await page.locator("aside").getByRole("button", {name: "Status", exact: true}).click();
     await page.getByTestId("open-wizard").click();
     for (let step = 1; step < 10; step++) {
       if (step === 3) {
@@ -253,7 +255,9 @@ test.describe("SL-01B (D-8) and SL-02 (D-13) mocked Tauri adapter outcomes", () 
     await expect(page.getByTestId("status-line")).toContainText("is off");
 
     // First make an unrelated dirty edit (uncheck show-clock), then disable auto-check & switch channel.
+    await page.locator("aside").getByRole("button", {name: "Lock screen", exact: true}).click();
     await page.getByTestId("show-clock").uncheck();
+    await page.locator("aside").getByRole("button", {name: "Updates", exact: true}).click();
     await page.getByTestId("update-auto-check").uncheck();
     await expect(page.locator("main")).toHaveAttribute("data-update-auto-check", "off");
     await page.getByTestId("update-channel").selectOption("dev");
@@ -351,9 +355,11 @@ test.describe("SL-01B (D-8) and SL-02 (D-13) mocked Tauri adapter outcomes", () 
     // 1. Edit while save pending -> newer edit (clock=true) MUST be preserved when older save resolves.
     const clock = page.getByTestId("show-clock");
     const save = page.getByTestId("save-settings");
+    await page.locator("aside").getByRole("button", {name: "Lock screen", exact: true}).click();
     await clock.uncheck();
     await save.click();
     await page.waitForFunction(() => (window as unknown as { __REPLIES__: unknown[] }).__REPLIES__.length === 1);
+    await page.locator("aside").getByRole("button", {name: "Lock screen", exact: true}).click();
     await clock.check();
     await expect(clock).toBeChecked();
     await page.evaluate(() => (window as unknown as { __REPLIES__: Array<() => void> }).__REPLIES__[0]());
@@ -364,14 +370,17 @@ test.describe("SL-01B (D-8) and SL-02 (D-13) mocked Tauri adapter outcomes", () 
     // 2. Overlapping update preference off during earlier save -> queued cleanly behind save, no deadlock, preference stays false and next save sends false.
     await page.reload();
     await expect(page.getByTestId("status-line")).toContainText("is off");
+    await page.locator("aside").getByRole("button", {name: "Lock screen", exact: true}).click();
     await clock.uncheck();
     await save.click();
     await page.waitForFunction(() => (window as unknown as { __REPLIES__: unknown[] }).__REPLIES__.length === 1);
+    await page.locator("aside").getByRole("button", {name: "Updates", exact: true}).click();
     await page.getByTestId("update-auto-check").uncheck();
     // Resolve the first save -> queued set_update_auto_check runs immediately after without deadlock.
     await page.evaluate(() => (window as unknown as { __REPLIES__: Array<() => void> }).__REPLIES__[0]());
     await expect(page.locator("main")).toHaveAttribute("data-update-auto-check", "off");
     await expect(page.getByTestId("update-auto-check")).not.toBeChecked();
+    await page.locator("aside").getByRole("button", {name: "Lock screen", exact: true}).click();
     await clock.check();
     await save.click();
     await page.waitForFunction(() => (window as unknown as { __REPLIES__: unknown[] }).__REPLIES__.length === 2);
@@ -383,6 +392,7 @@ test.describe("SL-01B (D-8) and SL-02 (D-13) mocked Tauri adapter outcomes", () 
     // 3. Two overlapping saves are serialized in FIFO order without deadlock; newer edit while queued is preserved.
     await page.reload();
     await expect(page.getByTestId("status-line")).toContainText("is off");
+    await page.locator("aside").getByRole("button", {name: "Lock screen", exact: true}).click();
     await clock.uncheck();
     await save.click();
     await page.waitForFunction(() => (window as unknown as { __REPLIES__: unknown[] }).__REPLIES__.length === 1);
@@ -390,6 +400,7 @@ test.describe("SL-01B (D-8) and SL-02 (D-13) mocked Tauri adapter outcomes", () 
     // Second save waits until first save completes (serialized queue).
     await page.evaluate(() => (window as unknown as { __REPLIES__: Array<() => void> }).__REPLIES__[0]());
     await page.waitForFunction(() => (window as unknown as { __REPLIES__: unknown[] }).__REPLIES__.length === 2);
+    await page.locator("aside").getByRole("button", {name: "Lock screen", exact: true}).click();
     await clock.check();
     await expect(clock).toBeChecked();
     await page.evaluate(() => (window as unknown as { __REPLIES__: Array<() => void> }).__REPLIES__[1]());
@@ -464,11 +475,13 @@ test.describe("SL-01B (D-8) and SL-02 (D-13) mocked Tauri adapter outcomes", () 
     await page.goto("/");
     await expect(page.getByTestId("status-line")).toContainText("is off");
 
+    await page.locator("aside").getByRole("button", {name: "Lock screen", exact: true}).click();
     await page.getByTestId("show-clock").uncheck();
     await page.getByTestId("save-settings").click();
     await expect(page.getByTestId("config-errors")).toContainText("service refused save");
 
     // Newly opened wizard MUST reflect authoritative effective show_clock=true, NOT rejected false.
+    await page.locator("aside").getByRole("button", {name: "Status", exact: true}).click();
     await page.getByTestId("open-wizard").click();
     for (let k = 1; k < 6; k++) {
       if (k === 3) await page.getByTestId("wizard-fail-closed-checkbox").check();
@@ -548,6 +561,7 @@ test.describe("SL-01B (D-8) and SL-02 (D-13) mocked Tauri adapter outcomes", () 
 
     await page.goto("/");
     await expect(page.getByTestId("status-line")).toContainText("is off");
+    await page.locator("aside").getByRole("button", {name: "Status", exact: true}).click();
     await page.getByTestId("open-wizard").click();
     for (let k = 1; k < 4; k++) {
       if (k === 3) await page.getByTestId("wizard-fail-closed-checkbox").check();
@@ -662,6 +676,7 @@ test.describe("SL-01B (D-8) and SL-02 (D-13) mocked Tauri adapter outcomes", () 
     await expect(page.getByTestId("update-auto-check")).toBeChecked();
 
     // First save returns verified readback with auto_check=false -> displayed checkbox MUST sync to false!
+    await page.locator("aside").getByRole("button", {name: "Lock screen", exact: true}).click();
     await page.getByTestId("show-clock").uncheck();
     await page.getByTestId("save-settings").click();
     await expect(page.getByTestId("settings-saved")).toBeVisible();
@@ -669,6 +684,7 @@ test.describe("SL-01B (D-8) and SL-02 (D-13) mocked Tauri adapter outcomes", () 
     await expect(page.locator("main")).toHaveAttribute("data-update-auto-check", "off");
 
     // Next unrelated save MUST submit auto_check=false too.
+    await page.locator("aside").getByRole("button", {name: "Lock screen", exact: true}).click();
     await page.getByTestId("show-clock").check();
     await page.getByTestId("save-settings").click();
     await expect(page.getByTestId("settings-saved")).toBeVisible();
@@ -676,6 +692,7 @@ test.describe("SL-01B (D-8) and SL-02 (D-13) mocked Tauri adapter outcomes", () 
     expect(sent).toEqual([true, false]);
 
     // Preference write returning explicit error MUST surface error without corrupting auto_check=false.
+    await page.locator("aside").getByRole("button", {name: "Updates", exact: true}).click();
     await page.getByTestId("update-auto-check").click();
     await expect(page.getByTestId("update-status")).toContainText("changed concurrently");
     await expect(page.getByTestId("update-auto-check")).not.toBeChecked();
@@ -767,6 +784,7 @@ test.describe("SL-01B (D-8) and SL-02 (D-13) mocked Tauri adapter outcomes", () 
     await expect(page.getByTestId("status-line")).toContainText("is off");
     await expect(page.getByTestId("update-auto-check")).toBeChecked();
 
+    await page.locator("aside").getByRole("button", {name: "Updates", exact: true}).click();
     await page.getByTestId("update-auto-check").uncheck();
     await page.waitForFunction(() => Boolean((window as unknown as { __COMMIT_PREF__: unknown }).__COMMIT_PREF__));
     await page.evaluate(() => (window as unknown as { __COMMIT_PREF__: () => void }).__COMMIT_PREF__());
@@ -777,6 +795,7 @@ test.describe("SL-01B (D-8) and SL-02 (D-13) mocked Tauri adapter outcomes", () 
     await expect(page.getByTestId("update-auto-check")).not.toBeChecked();
     await expect(page.locator("main")).toHaveAttribute("data-update-auto-check", "off");
 
+    await page.locator("aside").getByRole("button", {name: "Lock screen", exact: true}).click();
     await page.getByTestId("show-clock").uncheck();
     await page.getByTestId("save-settings").click();
     await expect(page.getByTestId("settings-saved")).toBeVisible();
@@ -862,11 +881,13 @@ test.describe("SL-01B (D-8) and SL-02 (D-13) mocked Tauri adapter outcomes", () 
     await page.goto("/");
     await expect(page.getByTestId("status-line")).toContainText("is off");
 
+    await page.locator("aside").getByRole("button", {name: "Lock screen", exact: true}).click();
     await page.getByTestId("show-clock").uncheck();
     await page.getByTestId("save-settings").click();
     await page.waitForFunction(() => Boolean((window as unknown as { __COMMIT_SAVE__: unknown }).__COMMIT_SAVE__));
 
     // Queue an update preference change while save_settings is in flight, then cycle Lock -> Unlock.
+    await page.locator("aside").getByRole("button", {name: "Updates", exact: true}).click();
     await page.getByTestId("update-auto-check").uncheck();
     await page.evaluate(() => {
       const w = window as unknown as {
@@ -979,6 +1000,7 @@ test.describe("SL-01B (D-8) and SL-02 (D-13) mocked Tauri adapter outcomes", () 
     await expect(page.getByTestId("update-auto-check")).not.toBeChecked();
     await expect(page.getByTestId("update-channel")).toHaveValue("dev");
 
+    await page.locator("aside").getByRole("button", {name: "Lock screen", exact: true}).click();
     await page.getByTestId("show-clock").uncheck();
     await page.getByTestId("save-settings").click();
     await expect(page.getByTestId("settings-saved")).toBeVisible();
@@ -1073,14 +1095,17 @@ test.describe("SL-01B (D-8) and SL-02 (D-13) mocked Tauri adapter outcomes", () 
     // Order 1: check_updates resolves BEFORE set_update_auto_check succeeds -> receipt MUST NOT be swallowed.
     await page.goto("/");
     await expect(page.getByTestId("status-line")).toContainText("is off");
+    await page.locator("aside").getByRole("button", {name: "Updates", exact: true}).click();
     await page.getByTestId("update-auto-check").uncheck();
     await page.waitForFunction(() => Boolean((window as unknown as { __COMMIT_PREF__: unknown }).__COMMIT_PREF__));
+    await page.locator("aside").getByRole("button", {name: "Updates", exact: true}).click();
     await page.getByTestId("check-updates").click();
     await page.waitForFunction(() => Boolean((window as unknown as { __COMMIT_CHECK__: unknown }).__COMMIT_CHECK__));
     await page.evaluate(() => (window as unknown as { __COMMIT_CHECK__: () => void }).__COMMIT_CHECK__());
     await page.evaluate(() => (window as unknown as { __COMMIT_PREF__: () => void }).__COMMIT_PREF__());
 
     await expect(page.getByTestId("update-auto-check")).not.toBeChecked();
+    await page.locator("aside").getByRole("button", {name: "Lock screen", exact: true}).click();
     await page.getByTestId("show-clock").uncheck();
     await page.getByTestId("save-settings").click();
     await expect(page.getByTestId("settings-saved")).toBeVisible();
@@ -1093,8 +1118,10 @@ test.describe("SL-01B (D-8) and SL-02 (D-13) mocked Tauri adapter outcomes", () 
     await page.evaluate(() => {
       (window as unknown as { __PREF_REJECT__: boolean }).__PREF_REJECT__ = true;
     });
+    await page.locator("aside").getByRole("button", {name: "Updates", exact: true}).click();
     await page.getByTestId("update-auto-check").uncheck();
     await page.waitForFunction(() => Boolean((window as unknown as { __COMMIT_PREF__: unknown }).__COMMIT_PREF__));
+    await page.locator("aside").getByRole("button", {name: "Updates", exact: true}).click();
     await page.getByTestId("check-updates").click();
     await page.waitForFunction(() => Boolean((window as unknown as { __COMMIT_CHECK__: unknown }).__COMMIT_CHECK__));
     await page.evaluate(() => (window as unknown as { __COMMIT_CHECK__: () => void }).__COMMIT_CHECK__());

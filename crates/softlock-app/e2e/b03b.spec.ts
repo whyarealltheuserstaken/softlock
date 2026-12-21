@@ -164,9 +164,9 @@ test.describe("B-03B production AppShell mount", () => {
     await page.goto("/");
 
     // Without Tauri IPC: status MUST be unknown (never "is on"), service stopped, controls conservatively disabled.
-    await expect(page.getByTestId("status-line")).toContainText("status unknown");
+    await expect(page.getByTestId("status-line")).toContainText("Protection unknown");
     await expect(page.getByTestId("status-line")).not.toContainText("is on");
-    await expect(page.getByTestId("service-line")).toContainText("Service not running");
+    await expect(page.getByTestId("service-line")).toContainText("Service unavailable");
     await expect(page.getByTestId("locked-banner")).toContainText("Protection status is unknown");
     await expect(page.getByTestId("pin")).toBeDisabled();
     await expect(page.getByTestId("lock")).toBeDisabled();
@@ -285,7 +285,7 @@ test.describe("B-03B production AppShell mount", () => {
       const w = window as unknown as { __PUSH_OWNER__: (v: Record<string, unknown>) => void };
       w.__PUSH_OWNER__({ service_running: false, locked: true, state: "Unknown" });
     });
-    await expect(page.getByTestId("status-line")).toContainText("status unknown");
+    await expect(page.getByTestId("status-line")).toContainText("Protection unknown");
     await expect(page.getByTestId("service-version")).toHaveText("Unavailable");
     await expect(page.getByTestId("lock")).toBeDisabled();
     await expect(page.getByTestId("autostart-toggle")).toBeDisabled();
@@ -296,7 +296,7 @@ test.describe("B-03B production AppShell mount", () => {
       w.__OLD__();
     });
     await page.waitForTimeout(200);
-    await expect(page.getByTestId("status-line")).toContainText("status unknown");
+    await expect(page.getByTestId("status-line")).toContainText("Protection unknown");
     await expect(page.getByTestId("status-line")).not.toContainText("is on");
     await expect(page.getByTestId("service-version")).toHaveText("Unavailable");
     await expect(page.getByTestId("lock")).toBeDisabled();
@@ -407,14 +407,14 @@ test.describe("B-03B production AppShell mount", () => {
 
     // seq 11: disconnect -> unknown, version cleared, lock & startup disabled
     await push({ seq: 11, service_running: false, locked: true, state: "Unknown" });
-    await expect(page.getByTestId("status-line")).toContainText("status unknown");
+    await expect(page.getByTestId("status-line")).toContainText("Protection unknown");
     await expect(page.getByTestId("service-version")).toHaveText("Unavailable");
     await expect(page.getByTestId("lock")).toBeDisabled();
     await expect(page.getByTestId("autostart-toggle")).toBeDisabled();
 
     // seq 9 (out-of-order stale): MUST NOT overwrite disconnect or restore OLD version
     await push({ seq: 9, service_version: "OLD", locked: true, state: "Locked" });
-    await expect(page.getByTestId("status-line")).toContainText("status unknown");
+    await expect(page.getByTestId("status-line")).toContainText("Protection unknown");
     await expect(page.getByTestId("service-version")).toHaveText("Unavailable");
     await expect(page.getByTestId("lock")).toBeDisabled();
 
@@ -426,32 +426,32 @@ test.describe("B-03B production AppShell mount", () => {
 
     // seq 13: confirmed Locked
     await push({ seq: 13, state: "Locked", locked: true });
-    await expect(page.getByTestId("status-line")).toContainText("is on");
+    await expect(page.getByTestId("status-line")).toContainText("coverage unverified");
     await expect(page.getByTestId("lock")).toBeDisabled();
     await expect(page.getByTestId("autostart-toggle")).toBeDisabled();
 
     // seq 14: contradictory (state=Locked, locked=false) -> MUST be unknown, editing=off
     await push({ seq: 14, state: "Locked", locked: false });
-    await expect(page.getByTestId("status-line")).toContainText("status unknown");
+    await expect(page.getByTestId("status-line")).toContainText("Protection unknown");
     await expect(page.locator("main")).toHaveAttribute("data-editing", "off");
     await expect(page.getByTestId("lock")).toBeDisabled();
     await expect(page.getByTestId("autostart-toggle")).toBeDisabled();
 
     // seq 15: unknown with locked=false -> MUST stay unknown, editing=off
     await push({ seq: 15, state: "Unknown", locked: false });
-    await expect(page.getByTestId("status-line")).toContainText("status unknown");
+    await expect(page.getByTestId("status-line")).toContainText("Protection unknown");
     await expect(page.locator("main")).toHaveAttribute("data-editing", "off");
     await expect(page.getByTestId("lock")).toBeDisabled();
 
     // seq 16: contradictory transitional (state=Arming, locked=false) -> MUST stay unknown, editing=off
     await push({ seq: 16, state: "Arming", locked: false });
-    await expect(page.getByTestId("status-line")).toContainText("status unknown");
+    await expect(page.getByTestId("status-line")).toContainText("Protection unknown");
     await expect(page.locator("main")).toHaveAttribute("data-editing", "off");
     await expect(page.getByTestId("lock")).toBeDisabled();
 
     // seq 17: offline -> unknown, lock & startup disabled
     await push({ seq: 17, service_running: false, locked: true, state: "Unknown" });
-    await expect(page.getByTestId("status-line")).toContainText("status unknown");
+    await expect(page.getByTestId("status-line")).toContainText("Protection unknown");
     await expect(page.getByTestId("lock")).toBeDisabled();
     await expect(page.getByTestId("autostart-toggle")).toBeDisabled();
   });
@@ -1144,20 +1144,20 @@ test.describe("B-03B production AppShell mount", () => {
     await page.getByTestId("lock").click();
     await page.waitForFunction(() => Boolean((window as unknown as { __LATE_LOCK__: unknown }).__LATE_LOCK__));
     await push({ seq: undefined, locked: true, service_running: false, state: "Unknown" });
-    await expect(page.getByTestId("status-line")).toContainText("status unknown");
+    await expect(page.getByTestId("status-line")).toContainText("Protection unknown");
     await page.evaluate(() => (window as unknown as { __LATE_LOCK__: () => void }).__LATE_LOCK__());
     await page.waitForTimeout(150);
-    await expect(page.getByTestId("status-line")).toContainText("status unknown");
+    await expect(page.getByTestId("status-line")).toContainText("Protection unknown");
     await expect(page.getByTestId("service-version")).toHaveText("Unavailable");
     await expect(page.getByTestId("lock")).toBeDisabled();
 
     // 2. Monotonic sequence across disconnect: lower seq=1 without new publisher epoch MUST stay suppressed.
     await push({ seq: 50, state: "Locked", locked: true, service_version: "prior" });
-    await expect(page.getByTestId("status-line")).toContainText("is on");
+    await expect(page.getByTestId("status-line")).toContainText("coverage unverified");
     await push({ seq: 51, state: "Unknown", locked: true, service_running: false });
-    await expect(page.getByTestId("status-line")).toContainText("status unknown");
+    await expect(page.getByTestId("status-line")).toContainText("Protection unknown");
     await push({ seq: 1, service_version: "restarted" });
-    await expect(page.getByTestId("status-line")).toContainText("status unknown");
+    await expect(page.getByTestId("status-line")).toContainText("Protection unknown");
     await expect(page.getByTestId("service-version")).toHaveText("Unavailable");
 
     // 3. Advancing seq=52 recovers, contradictory seq=53 fails closed, seq=54 recovers.
@@ -1165,20 +1165,20 @@ test.describe("B-03B production AppShell mount", () => {
     await expect(page.getByTestId("status-line")).toContainText("is off");
     await expect(page.getByTestId("service-version")).toHaveText("next");
     await push({ seq: 53, state: "Locked", locked: false });
-    await expect(page.getByTestId("status-line")).toContainText("status unknown");
+    await expect(page.getByTestId("status-line")).toContainText("Protection unknown");
     await push({ seq: 54, service_version: "recovered" });
     await expect(page.getByTestId("status-line")).toContainText("is off");
     await expect(page.getByTestId("service-version")).toHaveText("recovered");
 
     // 4. Contradictory duplicate at same seq=54 MUST fail closed instead of adopting duplicate Locked state.
     await push({ seq: 54, service_version: "duplicate", state: "Locked", locked: true });
-    await expect(page.getByTestId("status-line")).toContainText("status unknown");
+    await expect(page.getByTestId("status-line")).toContainText("Protection unknown");
     await expect(page.getByTestId("service-version")).toHaveText("Unavailable");
     await expect(page.getByTestId("lock")).toBeDisabled();
 
     // 5. Untagged channel rejects unsolicited tagged ordinary events (cannot hijack untagged contract).
     await push({ publisher_id: "unannounced", seq: 1, service_version: "hijack" });
-    await expect(page.getByTestId("status-line")).toContainText("status unknown");
+    await expect(page.getByTestId("status-line")).toContainText("Protection unknown");
     await expect(page.getByTestId("service-version")).toHaveText("Unavailable");
     await expect(page.getByTestId("lock")).toBeDisabled();
   });
@@ -1324,7 +1324,7 @@ test.describe("B-03B production AppShell mount", () => {
 
     // Malformed sequence (seq=-1) fails closed without retiring pub-B; valid pub-B seq=2 recovers.
     await push({ publisher_id: "pub-C", seq: -1, service_version: "malformed" });
-    await expect(page.getByTestId("status-line")).toContainText("status unknown");
+    await expect(page.getByTestId("status-line")).toContainText("Protection unknown");
     await expect(page.getByTestId("lock")).toBeDisabled();
     await push({ publisher_id: "pub-B", seq: 2, service_version: "valid-B2" });
     await expect(page.getByTestId("status-line")).toContainText("is off");
@@ -1340,7 +1340,7 @@ test.describe("B-03B production AppShell mount", () => {
     // D-56 (epochC1): active Locked pub-B MUST NOT be displaced by empty, whitespace, space-prefixed,
     // or canonical-but-unannounced publisher events; subsequent real pub-B Locked event MUST succeed.
     await push({ publisher_id: "pub-B", seq: 3, state: "Locked", locked: true, service_version: "current" });
-    await expect(page.getByTestId("status-line")).toContainText("is on");
+    await expect(page.getByTestId("status-line")).toContainText("coverage unverified");
     await expect(page.getByTestId("service-version")).toHaveText("current");
     await expect(page.getByTestId("lock")).toBeDisabled();
 
@@ -1351,13 +1351,13 @@ test.describe("B-03B production AppShell mount", () => {
       { publisher_id: "unannounced", seq: 1, service_version: "unannounced-blank" },
     ]) {
       await push(bad);
-      await expect(page.getByTestId("status-line")).toContainText("is on");
+      await expect(page.getByTestId("status-line")).toContainText("coverage unverified");
       await expect(page.getByTestId("service-version")).toHaveText("current");
       await expect(page.getByTestId("lock")).toBeDisabled();
     }
 
     await push({ publisher_id: "pub-B", seq: 4, state: "Locked", locked: true, service_version: "real" });
-    await expect(page.getByTestId("status-line")).toContainText("is on");
+    await expect(page.getByTestId("status-line")).toContainText("coverage unverified");
     await expect(page.getByTestId("service-version")).toHaveText("real");
     await expect(page.getByTestId("lock")).toBeDisabled();
   });
@@ -1513,7 +1513,7 @@ test.describe("B-03B production AppShell mount", () => {
       w.__Q__[3]("D");
     });
     await page.waitForTimeout(150);
-    await expect(page.getByTestId("status-line")).toContainText("status unknown");
+    await expect(page.getByTestId("status-line")).toContainText("Protection unknown");
     await expect(page.getByTestId("service-version")).toHaveText("Unavailable");
     await expect(page.getByTestId("lock")).toBeDisabled();
   });

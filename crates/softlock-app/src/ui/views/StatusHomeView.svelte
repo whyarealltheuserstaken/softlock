@@ -24,6 +24,7 @@
     onLock,
     onOpenWizard,
     onExportDiagnostics,
+    onPinEdit,
     onSavePin,
     onViewPin,
     onToggleAutostart,
@@ -43,6 +44,7 @@
     onLock: () => void;
     onOpenWizard: () => void;
     onExportDiagnostics: () => void;
+    onPinEdit: () => void;
     onSavePin: () => void;
     onViewPin: () => void;
     onToggleAutostart: (event: Event) => void;
@@ -290,7 +292,7 @@
           aria-label={ui.pinLabel}
           data-testid="pin"
           type="password"
-          bind:value={pin}
+          bind:value={pin} oninput={onPinEdit}
           autocomplete="off"
           disabled={controlsDisabled}
         />
@@ -319,7 +321,7 @@
         <p class="sl-muted" role="status">{ui.viewingPinPrompt}</p>
       {/if}
       {#if revealedPin !== null}
-        <div class="sl-revealed-pin" data-testid="revealed-pin" role="status">
+        <div class="sl-revealed-pin" data-testid="revealed-pin">
           <span class="sl-muted">{ui.revealedPinLabel}</span>
           <code class="sl-revealed-pin-value">{revealedPin}</code>
         </div>

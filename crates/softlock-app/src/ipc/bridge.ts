@@ -1146,7 +1146,9 @@ class TauriBridge implements IpcBridge {
     if (source !== "App" || !this.view.editing) {
       return this.view;
     }
-    const valid = this.guard();
+    const current = this.guard();
+    const epoch = this.ownerEventGen;
+    const valid = () => current() && epoch === this.ownerEventGen;
     try {
       const { invoke } = await import("@tauri-apps/api/core");
       if (!this.view.editing) return this.view;
@@ -1806,7 +1808,11 @@ class TauriBridge implements IpcBridge {
       const upd = await invoke<UpdateDto>("update_state");
       if (current() && telemetryId === this.telemetryGen) this.applyUpdateTelemetry(upd);
     } catch {
-      // Unreadable settings stay disabled. An update error cannot change protection.
+      if (current() && !this.view.settingsLoaded) {
+        ++this.validity;
+        this.view = failClosed(this.view);
+        this.emit();
+      }
     }
   }
 
