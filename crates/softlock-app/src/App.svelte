@@ -97,14 +97,21 @@
   let view: OwnerView = bridge.current();
   let draft: UserSettings = cloneSettings(view.settings);
   let draftDirty = false;
+  let draftGen = 0;
+  let latestFormSaveSeq = 0;
+  let saveSuccessVisible = false;
   let pin = "";
+  let pinInputGen = 0;
+  let latestPinSeq = 0;
   let pinSavedMessage = false;
   let revealedPin: string | null = null;
   let revealingPin = false;
   let revealPinError: string | null = null;
   let revealTimer: ReturnType<typeof setTimeout> | null = null;
+  let revealIntent = 0;
   let autostartEnabled: boolean | null = null;
   let startupPending = false;
+  let checking = false;
   let autostartError: string | null = null;
   let confirmDowngrade = false;
 
@@ -133,6 +140,8 @@
     return `rgba(${r}, ${g}, ${b}, ${alpha})`;
   }
   let unlockFieldError: string | null = null;
+  let wizardMounted = false;
+  $: if (wizardOpen && view.settingsLoaded) wizardMounted = true;
   let wizardOpen =
     typeof window !== "undefined" &&
     new URLSearchParams(window.location.search).get("wizard") === "1";
@@ -187,14 +196,28 @@
   }
 
   async function approveSensitiveChange() {
-    view = await bridge.confirmSensitiveChange(true);
-    if (view.settingsSaved) {
-      draft = cloneSettings(view.settings);
-      draftDirty = false;
+    const submitDraftGen = draftGen;
+    const seq = ++latestFormSaveSeq;
+    saveSuccessVisible = false;
+    const res = await bridge.confirmSensitiveChange(true);
+    view = bridge.current();
+    if (
+      seq === latestFormSaveSeq &&
+      res.settingsSaved &&
+      res.lastSaveOp?.kind === "succeeded"
+    ) {
+      if (draftGen === submitDraftGen) {
+        draft = cloneSettings(res.settings);
+        draftDirty = false;
+        saveSuccessVisible = true;
+      }
     }
   }
 
   function cancelSensitiveChange() {
+    latestFormSaveSeq++;
+    draftGen++;
+    saveSuccessVisible = false;
     view = bridge.cancelSensitiveConfirmation();
     draft = cloneSettings(view.settings);
     draftDirty = false;
@@ -226,7 +249,25 @@
     });
   }
 
-  $: controlsDisabled = !view.editing;
+  $: controlsDisabled = !view.editing || !supported;
+  $: lockIndicator = view.state === "Unlocked" ? "off" : view.state === "Locked" ? "on" : "unknown";
+
+  async function readStartup() {
+    startupPending = true;
+    autostartEnabled = await bridge.getAutostart();
+    autostartError = autostartEnabled === null ? ui.startupUnknown : null;
+    startupPending = false;
+  }
+
+  async function recheck() {
+    checking = true;
+    try {
+      if (autostartEnabled === null && !startupPending) void readStartup();
+      await bridge.recheck?.();
+    } finally {
+      checking = false;
+    }
+  }
   $: previewOpacity =
     draft.lock.display === "opaque"
       ? 1
@@ -239,18 +280,29 @@
       supported = status.supported;
       platformMessage = status.supported ? null : status.message;
     });
-    void bridge.getAutostart().then((enabled) => {
-      autostartEnabled = enabled;
-    });
+    void readStartup();
+    const blur = () => { if (revealedPin) hideRevealedPin(); };
+    const visibility = () => { if (document.hidden) hideRevealedPin(); };
+    const escape = (e: KeyboardEvent) => { if (e.key === "Escape") hideRevealedPin(); };
+    window.addEventListener("blur", blur);
+    window.addEventListener("pagehide", hideRevealedPin);
+    window.addEventListener("hashchange", hideRevealedPin);
+    window.addEventListener("keydown", escape);
+    document.addEventListener("visibilitychange", visibility);
     const unsub = bridge.subscribe((next) => {
-      const settingsChanged = JSON.stringify(next.settings) !== JSON.stringify(view.settings);
       view = next;
-      if (next.locked && revealedPin) {
+      if (!next.editing || next.quit) {
+        pin = "";
         hideRevealedPin();
       }
-      if (!draftDirty || settingsChanged) {
+      if (!draftDirty) {
         draft = cloneSettings(next.settings);
         draftDirty = false;
+      } else {
+        draft = {
+          ...draft,
+          updates: { ...next.settings.updates },
+        };
       }
     });
     const syncHash = () => {
@@ -264,11 +316,19 @@
     return () => {
       unsub();
       window.removeEventListener("hashchange", syncHash);
-      if (revealTimer) clearTimeout(revealTimer);
+      hideRevealedPin();
+      window.removeEventListener("blur", blur);
+      window.removeEventListener("pagehide", hideRevealedPin);
+      window.removeEventListener("hashchange", hideRevealedPin);
+      window.removeEventListener("keydown", escape);
+      document.removeEventListener("visibilitychange", visibility);
     };
   });
 
   function hideRevealedPin() {
+    revealIntent++;
+    revealingPin = false;
+    revealPinError = null;
     revealedPin = null;
     if (revealTimer) {
       clearTimeout(revealTimer);
@@ -281,10 +341,14 @@
       hideRevealedPin();
       return;
     }
+    if (revealingPin || !view.editing || document.hidden) return;
+    const intent = ++revealIntent;
     revealingPin = true;
     revealPinError = null;
     const res = await bridge.revealPin();
+    if (intent !== revealIntent) return;
     revealingPin = false;
+    if (!view.editing || document.hidden || !document.hasFocus()) return;
     if (res.pin !== null) {
       revealedPin = res.pin;
       if (revealTimer) clearTimeout(revealTimer);
@@ -312,26 +376,38 @@
   }
 
   async function lockFromApp() {
-    view = await bridge.lock("App");
+    await bridge.lock("App");
+    view = bridge.current();
   }
 
   async function lockFromTray() {
-    view = await bridge.lock("Tray");
+    await bridge.lock("Tray");
+    view = bridge.current();
   }
 
   async function lockForReal() {
-    view = await bridge.hardLock();
+    await bridge.hardLock();
+    view = bridge.current();
   }
 
   async function savePin() {
+    hideRevealedPin();
     pinSavedMessage = false;
+    const seq = ++latestPinSeq;
+    const inputGen = ++pinInputGen;
     const before = view.setPinCount;
-    view = await bridge.setPin(pin);
-    if (!view.fieldError) {
-      pin = "";
-      if (view.setPinCount > before) {
-        pinSavedMessage = true;
-      }
+    const candidate = pin;
+    pin = "";
+    const result = await bridge.setPin(candidate);
+    view = bridge.current();
+    if (
+      seq === latestPinSeq &&
+      inputGen === pinInputGen &&
+      result.lastPinOp?.kind === "succeeded" &&
+      result.fieldError === null &&
+      result.setPinCount > before
+    ) {
+      pinSavedMessage = true;
     }
   }
 
@@ -343,20 +419,34 @@
     const next = cloneSettings(draft);
     mutator(next);
     draft = next;
+    draftGen++;
     draftDirty = true;
+    saveSuccessVisible = false;
   }
 
   async function saveSettingsForm() {
-    const submittedDraft = cloneSettings(draft);
-    view = await bridge.saveSettings(submittedDraft);
-    if (view.settingsSaved && JSON.stringify(draft) === JSON.stringify(submittedDraft)) {
-      draft = cloneSettings(view.settings);
-      draftDirty = false;
+    const submitDraftGen = draftGen;
+    const seq = ++latestFormSaveSeq;
+    saveSuccessVisible = false;
+    const submitted = cloneSettings(draft);
+    const res = await bridge.saveSettings(submitted);
+    view = bridge.current();
+    if (
+      seq === latestFormSaveSeq &&
+      res.settingsSaved &&
+      res.lastSaveOp?.kind === "succeeded"
+    ) {
+      if (draftGen === submitDraftGen) {
+        draft = cloneSettings(res.settings);
+        draftDirty = false;
+        saveSuccessVisible = true;
+      }
     }
   }
 
   async function openPreviewWindow() {
-    view = await bridge.openPreview(draft.lock);
+    await bridge.openPreview(draft.lock);
+    view = bridge.current();
   }
 
   function onDisplayModeChange(mode: ScreenDisplayMode) {
@@ -388,23 +478,29 @@
 
   async function checkUpdates() {
     confirmDowngrade = false;
-    view = await bridge.checkUpdates();
+    await bridge.checkUpdates();
+    view = bridge.current();
   }
 
   async function installUpdate() {
-    view = await bridge.installUpdate(confirmDowngrade);
+    await bridge.installUpdate(confirmDowngrade);
+    view = bridge.current();
   }
 
   async function changeChannel(event: Event) {
     const target = event.currentTarget as HTMLSelectElement;
     const channel: UpdateChannelName = target.value === "dev" ? "dev" : "stable";
     confirmDowngrade = false;
-    view = await bridge.setUpdateChannel(channel);
+    await bridge.setUpdateChannel(channel);
+    view = bridge.current();
+    target.value = view.update.channel;
   }
 
   async function changeAutoCheck(event: Event) {
     const target = event.currentTarget as HTMLInputElement;
-    view = await bridge.setUpdateAutoCheck(target.checked);
+    await bridge.setUpdateAutoCheck(target.checked);
+    view = bridge.current();
+    target.checked = view.update.autoCheck;
   }
   $: builtAppVersion = typeof __APP_VERSION__ === "string" && __APP_VERSION__ ? __APP_VERSION__ : "";
   $: effectiveAppVersion = view.update.currentVersion || builtAppVersion || "Unavailable";
@@ -433,7 +529,7 @@
     "data-set-pin": view.setPinCount,
     "data-quit": view.quit ? "local" : "no",
     "data-service-stop": view.serviceStop ? "true" : "false",
-    "data-locked": view.locked ? "on" : "off",
+    "data-locked": lockIndicator,
     "data-notice": view.notice,
     "data-editing": view.editing ? "on" : "off",
     "data-config-offer": view.configOffer ? "pending" : "none",
@@ -473,12 +569,13 @@
   {#snippet headerActions()}
     <span class="service-pill" data-testid="service-line">{serviceLine(view)}</span>
   {/snippet}
-    {#if wizardOpen}
+    {#if wizardOpen && (view.settingsLoaded || bridge.kind === "fake" || wizardMounted)}
       <Wizard
         {bridge}
         {view}
         onFinish={() => {
           wizardOpen = false;
+          wizardMounted = false;
           view = bridge.current();
           draft = cloneSettings(view.settings);
           draftDirty = false;
@@ -491,9 +588,13 @@
 
     {#if controlsDisabled}
       <p class="banner locked-banner" data-testid="locked-banner" role="alert">
-        {statusUnknown
-          ? "Service unavailable. Protection status is unknown; settings are disabled until the service reconnects."
-          : ui.lockedBanner}
+        {#if view.state === "Locked"}
+          {ui.lockedBanner} {ui.stayHere}
+        {:else if view.state === "Unknown" && view.transport !== "connecting"}
+          {ui.stayHere}
+        {:else}
+          {ui.readOnly}
+        {/if}
       </p>
     {/if}
 
@@ -589,7 +690,7 @@
           <button
             type="button"
             class="btn primary"
-            data-testid="accept-config"
+            data-testid="accept-config" disabled={view.locked || !view.settingsLoaded}
             onclick={() => {
               view = bridge.acceptConfig();
             }}
@@ -599,7 +700,7 @@
           <button
             type="button"
             class="btn"
-            data-testid="decline-config"
+            data-testid="decline-config" disabled={view.locked || !view.settingsLoaded}
             onclick={() => {
               view = bridge.declineConfig();
             }}
@@ -615,10 +716,10 @@
         <p data-testid="tray-status">{statusLine(view)}</p>
         <p data-testid="tray-service">{serviceLine(view)}</p>
         <div class="actions">
-          <button type="button" class="btn" data-testid="tray-lock" onclick={lockFromTray}>
+          <button type="button" class="btn" data-testid="tray-lock" disabled={controlsDisabled} onclick={lockFromTray}>
             {ui.lockNow}
           </button>
-          <button type="button" class="btn" data-testid="tray-hard-lock" onclick={lockForReal}>
+          <button type="button" class="btn" data-testid="tray-hard-lock" disabled={!view.serviceRunning} onclick={lockForReal}>
             {ui.lockForReal}
           </button>
           <button type="button" class="btn" data-testid="tray-quit" onclick={quit}>
@@ -629,6 +730,9 @@
     {/if}
 
     <section id="status-section" class="route-view" aria-labelledby="status-heading" hidden={currentRoute !== ui.navStatus}>
+      {#if bridge.recheck && statusUnknown}
+        <button type="button" class="btn" data-testid="recheck" disabled={checking} onclick={recheck}>{ui.checkAgain}</button>
+      {/if}
       <StatusHomeView
         {view}
         {draftDirty}
