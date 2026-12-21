@@ -1,3 +1,5 @@
+> R11-C2 · 21 Dec 2026 · Freeze. 130 accepted with concerns. 134 D-14 confirmed, D-60 verified, D-61 journal blocked. 132 D-56 and 133 D-57 require changes. D-39 UI fixture failure. No combined SHA, MSI, personal use or release. Earlier summaries historical. [Neon](development/assignments/R11-C3.md) · [Review and log](development/logs/R11-C2-review.md)
+
 > R11-C1 · 16 December 2026 · Freeze. #130 201f8ca PASS WITH CONCERNS D-59 development only. #132 4207dbe D-56, #133 286b8f4 D-57, #134 06aca17 D-14 and new D-60 REQUIRED CHANGES. D-38 candidate pass, D-47 open. No combined build, personal or public approval. Prior gates remain. [Neon](development/assignments/R11-C2.md) · [Review and log](development/logs/R11-C1-review.md)
 
 > R11 · 16 Dec 2026 · Feature freeze. #130 d30303c D-59 partial, #132 7031066 D-56 reopened, #133 886c31f D-57 reopened. All REQUIRED CHANGES. D-55 verified, D-58 loaded draft verified. D-14 reproduced and bounded storage approved. Neon assigned R11-C1. No combined SHA, MSI, personal use or release. Older summaries historical. [Assignment](development/assignments/R11.md) · [Log and reviews](development/logs/R11-01.md)

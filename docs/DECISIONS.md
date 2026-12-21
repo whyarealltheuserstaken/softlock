@@ -27,3 +27,4 @@ Prefer separate service-free #133 visual evaluation until [R10 gates](testing/R1
 
 D-R11 · 2026-12-16 · Owner approved D-14 only under D4. Select service-controlled atomic non-secret settings and revision over volatile state to prevent acknowledged edits disappearing after restart. Preserve original file, permissions and rollback. No credential migration. Revisit if compatibility requires broader changes. [Implementation gate](development/assignments/R11.md).
 R11-C1 · 16 Dec 2026 · Reviewer retains D-14 scope but rejects independent JSON and TOML replacements without a recovery protocol. A failed second replacement permitted stale writes after restart. Reconsider on passing boundary11 and crash evidence. See testing/R11-C1.
+R11-C2 · 21 Dec 2026 · Preserve feature freeze and 130 acceptance. Withhold integration due to reproduced multiple-writer and stale-session failures. Reassess after R11-C3 evidence. No expansion of storage or policy approval.
