@@ -1,3 +1,5 @@
+> 2026-12-22 · ACTIVE DEVELOPMENT CLOSED · RELEASE HOLD · Draft #136 to main. Frozen source 30a1499, Neon RC-VERIFY PASS WITH CONCERNS for hosted CI only. No active implementation. Physical qualification blocked by owner. No install, merge, tag or publication. Read docs/RELEASE_HOLD.md from repository root first. Earlier status and assignments are historical.
+
 # SoftLock agent agreement
 Read this before development, then docs/START_HERE.md, PROJECT_STATE.md, HANDOFF.md and the assigned packet. Check git status, remote refs, baseline ancestry and open ownership first. Resume from the recorded candidate and tests. Never overwrite another writer's edits.
 

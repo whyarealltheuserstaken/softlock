@@ -1,3 +1,5 @@
+> 2026-12-22 · ACTIVE DEVELOPMENT CLOSED · RELEASE HOLD · Draft #136 to main. Frozen source 30a1499, Neon RC-VERIFY PASS WITH CONCERNS for hosted CI only. No active implementation. Physical qualification blocked by owner. No install, merge, tag or publication. Read docs/RELEASE_HOLD.md from repository root first. Earlier status and assignments are historical.
+
 # Signing and Publishing Releases
 
 SoftLock uses Ed25519 ([minisign](https://jedisct1.github.io/minisign/)) signatures on both the update manifest and the MSI installer. The background service verifies both signatures itself with embedded public keys before running `msiexec`.
@@ -34,7 +36,7 @@ Push-Location crates\softlock-app
 npm ci
 npm run build
 Pop-Location
-cargo build --release --locked -p softlock-service -p softlock-lockhost -p softlock-app
+cargo build --release --locked -p softlock-service -p softlock-lockhost -p softlock-broker -p softlock-app --features softlock-app/custom-protocol
 $env:SOFTLOCK_RELEASE_SCAN_DIR = "$PWD\target\release"
 cargo test --locked -p softlock-lockhost --test release_binary -- --nocapture product_release_binaries
 ```
@@ -42,7 +44,7 @@ cargo test --locked -p softlock-lockhost --test release_binary -- --nocapture pr
 2. Package the per-machine MSI:
 
 ```powershell
-$version = "1.0.0"
+$version = "0.2.0" # Future versioned build only, never relabel the lab build
 .\installer\windows\build-msi.ps1 -BinDir target\release -OutPath "target\release-stable\softlock-$version.msi" -Version "$version.0"
 ```
 
@@ -72,4 +74,4 @@ $manifest = [ordered]@{
 minisign -S -s stable.key -m target\release-stable\manifest-stable.json -t "channel:stable version:$version"
 ```
 
-5. Upload all four files (`softlock-$version.msi`, `softlock-$version.msi.minisig`, `manifest-stable.json`, `manifest-stable.json.minisig`) to the GitHub Release `v$version` marked as latest.
+5. Only after the verification, signing, rollback and authorization gates in [RELEASE_HOLD](RELEASE_HOLD.md), upload all four files (`softlock-$version.msi`, `softlock-$version.msi.minisig`, `manifest-stable.json`, `manifest-stable.json.minisig`) to the GitHub Release `v$version` marked as latest.

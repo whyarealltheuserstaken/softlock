@@ -1,3 +1,5 @@
+> 2026-12-22 · ACTIVE DEVELOPMENT CLOSED · RELEASE HOLD · Draft #136 to main. Frozen source 30a1499, Neon RC-VERIFY PASS WITH CONCERNS for hosted CI only. No active implementation. Physical qualification blocked by owner. No install, merge, tag or publication. Read docs/RELEASE_HOLD.md from repository root first. Earlier status and assignments are historical.
+
 # Decisions · 2026-12-12
 D1 Approved by owner. Main lacks two release commits. Use pinned release descendant instead of squash or cherry-pick to preserve feature and security history. Requires separate integration branch. Recheck on ref movement. See development/INDEX.md.
 D2 Approved direction. Prefer paired physical/software view and Windows controls over dashboard and macOS imitation. Keeps essential state prominent, costs preview space on narrow layouts. Semantic text, focus, opaque credential region and conservative guards mandatory. Styling is revisitable after usability feedback. See audits/R3/Design.md and B-01.
