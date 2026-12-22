@@ -34,11 +34,17 @@
     },
     "lock": {
       "default": {
+        "background_color": "#0F1726",
+        "clock_24h": true,
         "dim_percent": 50,
         "display": "opaque",
         "hotkey": "Ctrl+Alt+Shift+L",
         "message": "",
-        "show_clock": true
+        "show_clock": true,
+        "show_date": true,
+        "show_unlock_hint": true,
+        "text_color": "#FFFFFF",
+        "text_opacity": 100
       },
       "allOf": [
         {
@@ -201,6 +207,14 @@
     "LockSection": {
       "type": "object",
       "properties": {
+        "background_color": {
+          "default": "#0F1726",
+          "type": "string"
+        },
+        "clock_24h": {
+          "default": true,
+          "type": "boolean"
+        },
         "dim_percent": {
           "default": 50,
           "type": "integer",
@@ -226,6 +240,24 @@
         "show_clock": {
           "default": true,
           "type": "boolean"
+        },
+        "show_date": {
+          "default": true,
+          "type": "boolean"
+        },
+        "show_unlock_hint": {
+          "default": true,
+          "type": "boolean"
+        },
+        "text_color": {
+          "default": "#FFFFFF",
+          "type": "string"
+        },
+        "text_opacity": {
+          "default": 100,
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0.0
         }
       },
       "additionalProperties": false

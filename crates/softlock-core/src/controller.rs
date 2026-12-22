@@ -360,6 +360,18 @@ impl<P: Platform> LockController<P> {
         self.config.install_startup(toml)
     }
 
+    pub fn install_startup_config_with_revision(
+        &mut self,
+        toml: &str,
+        revision: u64,
+    ) -> Result<(), Vec<String>> {
+        self.config.install_startup_with_revision(toml, revision)
+    }
+
+    pub fn restore_config_state(&mut self, toml: &str, revision: u64) {
+        self.config.restore_state(toml, revision);
+    }
+
     /// The ONLOGON repair task already reverted the journal. Leave `OsLocked`.
     pub fn release_after_repair(&mut self) {
         if matches!(self.state, LockState::OsLocked { .. }) {
@@ -1140,6 +1152,7 @@ impl<P: Platform> LockController<P> {
             RequestKind::ConfirmSensitiveChange { .. }
             | RequestKind::SetPin { .. }
             | RequestKind::ClearPin
+            | RequestKind::RevealPin
             | RequestKind::CheckUpdate
             | RequestKind::InstallUpdate { .. } => {
                 self.reject(name);
@@ -1192,6 +1205,7 @@ fn request_name(kind: &RequestKind) -> &'static str {
         RequestKind::ConfirmSensitiveChange { .. } => "ConfirmSensitiveChange",
         RequestKind::SetPin { .. } => "SetPin",
         RequestKind::ClearPin => "ClearPin",
+        RequestKind::RevealPin => "RevealPin",
         RequestKind::Subscribe => "Subscribe",
         RequestKind::ListRunningApps => "ListRunningApps",
         RequestKind::AcknowledgeFailClosed => "AcknowledgeFailClosed",

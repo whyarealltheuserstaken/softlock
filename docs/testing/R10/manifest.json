@@ -1,0 +1,88 @@
+{
+  "scope": "R10 unsigned B-03C UI only. Visual.exe service-free QA host. Payload native startup unqualified.",
+  "source": "053cdbada29b2c5a1f29b994f71686b3e6900d09",
+  "tree": "2d3175c90c61750368d4bd3bae3941d63b85025e",
+  "implementation": "1186398d2a60018e446a914f4ea5dac5c1236696",
+  "base": "113db7295abd6844501393a2f481d5f8ab0a4792",
+  "release": "05dfb699e53a58efcfe9742944f1c212a36babc6",
+  "recorded": "2026-12-14T19:37:00.8764140-08:00",
+  "rust": "rustc 1.100.0 (0ef1bc386 2026-11-09)",
+  "node": "v26.13.1",
+  "npm": "11.20.0",
+  "os": "Microsoft Windows NT 10.0.26300.0",
+  "target": "x86_64-pc-windows-msvc",
+  "webview": "158.0.4370.61",
+  "command": "npm ci --prefer-offline --no-audit --no-fund then npm run build in crates/softlock-app. CARGO_INCREMENTAL=0 RUST_MIN_STACK=33554432 cargo build --locked -j1 -p softlock-app --features custom-protocol",
+  "files": [
+    {
+      "name": "softlock-app.exe",
+      "bytes": 16382464,
+      "sha256": "37A94AE75918D3475C46E442762F4BB86B87CDADDDAF585B0E5CCA7296796F46"
+    },
+    {
+      "name": "Review.html",
+      "bytes": 253801,
+      "sha256": "7C990D55E0D12421C41889209C24CD73152894C68938F67BAFEBE5E629566475"
+    },
+    {
+      "name": "Visual.cs",
+      "bytes": 2508,
+      "sha256": "C2F73DA39545B662A3B27718262A0E0F2542D9D59AE2891BAFCB3E98522134AB"
+    },
+    {
+      "name": "Visual.exe",
+      "bytes": 10752,
+      "sha256": "29E590A3B504D6530644A2DB7531B401CED8AC78FDD946E5666F2AB27EBEF5D8"
+    },
+    {
+      "name": "Microsoft.Web.WebView2.Core.dll",
+      "bytes": 562440,
+      "sha256": "98FE2F435D4A3AAAC4B96F4EF11915F12AAAC5BA702214ECA2154F575E3D9D10"
+    },
+    {
+      "name": "Microsoft.Web.WebView2.WinForms.dll",
+      "bytes": 51480,
+      "sha256": "449579558F62144F0E884324BDE96CA188C6FF2FBDBDC5AFF5B82BE0850D79F9"
+    },
+    {
+      "name": "WebView2Loader.dll",
+      "bytes": 173400,
+      "sha256": "95A001A77B41C642B63D2D5A583CD868C9782C806F9CC03FF55EE95E46601A23"
+    },
+    {
+      "name": "Cargo.lock",
+      "bytes": 117471,
+      "sha256": "F197B708E6AFC494321F850F5799CD806888810FDD43AB4E757221715794AE93"
+    },
+    {
+      "name": "package-lock.json",
+      "bytes": 58484,
+      "sha256": "55D7CDBF752E6960A8E7304E26EC4FB7CB8345A1FB44EB8EF23E57B4802CD0D8"
+    },
+    {
+      "name": "core-BUhCcD2K.js",
+      "bytes": 2695,
+      "sha256": "BD9612A6A3F9B04EB26FC2F333F1DDE54B6C0796CB515B6DFBC30AAC2DB7D176"
+    },
+    {
+      "name": "event-Cs6lN1fb.js",
+      "bytes": 1407,
+      "sha256": "E60634DDBF981CC8FFB7E36960744B3C73F7F59F1F7C46D0C5798708B99772B0"
+    },
+    {
+      "name": "index-8ucyEIKU.css",
+      "bytes": 27909,
+      "sha256": "04D285F288BB458FCDDA9D7BD83A5CD8A25366E5CB903910E2B74A59A6334420"
+    },
+    {
+      "name": "index-BQda1nsa.js",
+      "bytes": 158720,
+      "sha256": "1308C76A9D55A47D0C57FD92607B558F366100FDF99357947E2BD12B879E84BD"
+    },
+    {
+      "name": "index.html",
+      "bytes": 392,
+      "sha256": "8DD1846A04A360F8DBF0DA9DA8ED71F2EA85E9F35C1922F75A6560DDB4FC6E0A"
+    }
+  ]
+}

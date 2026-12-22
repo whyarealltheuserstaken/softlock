@@ -221,8 +221,8 @@
       </Feature>
       <Feature
         Id="AutoStartFeature"
-        Title="Start $(var.ProductDisplayName) at sign-in"
-        Description="Automatically launch the $(var.ProductDisplayName) tray app when you sign in to Windows."
+        Title="Auto open on startup (system tray)"
+        Description="Start $(var.ProductDisplayName) automatically in the system tray when you sign in to Windows without opening the main window."
         Level="1">
         <ComponentRef Id="AutoStartComponent" />
       </Feature>

@@ -1,0 +1,69 @@
+
+> softlock@0.1.0 test:e2e
+> playwright test --config=review.config.ts --workers=1
+
+
+[WebServer] (node:9008) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+
+Running 27 tests using 1 worker
+
+(node:27448) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+
+(Use `node --trace-warnings ...` to show where the warning was created)
+[1/27] e2e\smoke.spec.ts:11:1 › window title comes from the product name
+[2/27] e2e\smoke.spec.ts:19:1 › macOS shows the unsupported platform message
+[3/27] e2e\smoke.spec.ts:23:1 › Linux shows the unsupported platform message
+[4/27] e2e\smoke.spec.ts:27:1 › tray lock now and the app button record tray and app sources
+[5/27] e2e\smoke.spec.ts:37:1 › subscribe shows locked and returns to unlocked after the pin stream
+[6/27] e2e\smoke.spec.ts:51:1 › a pipe error does not show the unlocked state
+[7/27] e2e\smoke.spec.ts:60:1 › settings rejects a too-short pin and sets a long enough pin
+[8/27] e2e\smoke.spec.ts:72:1 › a missing hotkey is shown in the window
+[9/27] e2e\smoke.spec.ts:79:1 › a pin that needs confirmation is not treated as a lock failure
+[10/27] e2e\smoke.spec.ts:92:1 › lock for real is a separate tray action
+[11/27] e2e\smoke.spec.ts:100:1 › a fall-back event shows the local time and the reason after sign-in
+[12/27] e2e\smoke.spec.ts:116:1 › quitting the app does not stop the service
+  1) e2e\smoke.spec.ts:116:1 › quitting the app does not stop the service ──────────────────────────
+
+    Test timeout of 30000ms exceeded.
+
+    Error: locator.click: Test timeout of 30000ms exceeded.
+    Call log:
+      - waiting for getByTestId('tray-quit')
+
+
+      116 | test("quitting the app does not stop the service", async ({ page }) => {
+      117 |   await page.goto("/");
+    > 118 |   await page.getByTestId("tray-quit").click();
+          |                                       ^
+      119 |   await expect(page.locator("main")).toHaveAttribute("data-quit", "local");
+      120 |   await expect(page.locator("main")).toHaveAttribute("data-service-stop", "false");
+      121 |   await expect(page.getByTestId("service-line")).toHaveText("Service running");
+        at TEMP\r2\repo\crates\softlock-app\e2e\smoke.spec.ts:118:39
+
+    Error Context: test-results\smoke-quitting-the-app-does-not-stop-the-service\error-context.md
+
+
+
+(node:27420) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+[13/27] e2e\smoke.spec.ts:124:1 › an invalid edit shows the field error and keeps editing closed while locked
+[14/27] e2e\smoke.spec.ts:135:1 › a file edit made while locked waits for the apply prompt
+[15/27] e2e\smoke.spec.ts:158:1 › declining a locked file edit keeps the previous hotkey
+[16/27] e2e\smoke.spec.ts:173:1 › about the background service page matches the installer transparency RTF
+[17/27] e2e\smoke.spec.ts:191:1 › updater prompt shows release notes, supports channel switching, and requires downgrade confirmation
+[18/27] e2e\smoke.spec.ts:231:1 › status page shows service version and last self-check from GetStatus
+[19/27] e2e\smoke.spec.ts:250:1 › all settings controls are disabled with an explanation while locked
+[20/27] e2e\smoke.spec.ts:291:1 › display mode, live preview, battery floor, heat check, and hardening settings round-trip
+[21/27] e2e\smoke.spec.ts:339:1 › every screen passes WCAG 2.2 AA accessibility scan in light, dark, and locked states
+[22/27] e2e\smoke.spec.ts:366:1 › settings app is navigable and operable using keyboard only
+[23/27] e2e\smoke.spec.ts:411:1 › unlock methods screen reorders methods, refuses removing the last method, and shows confirmation step
+[24/27] e2e\smoke.spec.ts:456:1 › pause picker defaults to Efficiency, shows Suspend warning, shows unpausable reason, and renders post-unlock pause summary
+[25/27] e2e\smoke.spec.ts:506:1 › first-run wizard walks all 10 steps, enforces fail-closed checkbox, checks encryption, and applies config
+[26/27] e2e\smoke.spec.ts:599:1 › wizard step 7 displays reported thermal sources and preselects efficiency in pause picker
+[27/27] e2e\smoke.spec.ts:629:1 › export diagnostics button works from the App and passes accessibility scan
+  1 failed
+    e2e\smoke.spec.ts:116:1 › quitting the app does not stop the service ───────────────────────────
+  26 passed (1.1m)
+
+

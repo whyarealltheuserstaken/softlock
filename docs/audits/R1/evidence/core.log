@@ -1,0 +1,442 @@
+    Updating crates.io index
+ Downloading crates ...
+  Downloaded ed25519-compact v2.6.1
+  Downloaded ct-codecs v1.1.8
+  Downloaded minisign-verify v0.2.5
+  Downloaded serde v1.0.230
+  Downloaded serde_core v1.0.230
+  Downloaded serde_derive v1.0.230
+  Downloaded serde_json v1.0.157
+   Compiling proc-macro2 v1.0.107
+   Compiling unicode-ident v1.0.27
+   Compiling quote v1.0.47
+   Compiling cfg-if v1.0.5
+   Compiling serde_core v1.0.230
+   Compiling version_check v0.9.5
+   Compiling rand_core v0.10.1
+   Compiling serde v1.0.230
+   Compiling typenum v1.20.1
+   Compiling getrandom v0.4.3
+   Compiling subtle v2.6.1
+   Compiling zmij v1.0.23
+   Compiling windows-link v0.2.1
+   Compiling windows-sys v0.61.2
+   Compiling autocfg v1.5.1
+   Compiling equivalent v1.0.3
+   Compiling fastrand v2.5.0
+   Compiling hashbrown v0.17.1
+   Compiling generic-array v0.14.7
+   Compiling once_cell v1.21.4
+   Compiling serde_json v1.0.157
+   Compiling num-traits v0.2.19
+   Compiling indexmap v2.14.2
+   Compiling memchr v2.8.3
+   Compiling schemars v0.8.22
+   Compiling rand_core v0.6.4
+   Compiling tempfile v3.27.0
+   Compiling cpufeatures v0.2.17
+   Compiling winnow v0.5.40
+   Compiling itoa v1.0.19
+   Compiling base64ct v1.8.3
+   Compiling quick-error v1.2.3
+   Compiling softlock-core v0.1.10 (TEMP\source\crates\softlock-core)
+   Compiling cpufeatures v0.3.1
+   Compiling password-hash v0.5.0
+   Compiling fnv v1.0.7
+   Compiling dyn-clone v1.0.20
+   Compiling syn v3.0.10
+   Compiling syn v2.0.119
+   Compiling wait-timeout v0.2.1
+   Compiling bit-vec v0.10.2
+   Compiling chacha20 v0.10.2
+   Compiling crypto-common v0.1.7
+   Compiling block-buffer v0.10.4
+   Compiling bit-set v0.11.1
+   Compiling rusty-fork v0.3.1
+   Compiling rand v0.10.4
+   Compiling digest v0.10.7
+   Compiling rand_xorshift v0.5.0
+   Compiling getrandom v0.2.17
+   Compiling minisign-verify v0.2.5
+   Compiling regex-syntax v0.8.11
+   Compiling blake2 v0.10.6
+   Compiling sha2 v0.10.9
+   Compiling zeroize v1.9.1
+   Compiling ct-codecs v1.1.8
+   Compiling semver v1.0.28
+   Compiling argon2 v0.5.3
+   Compiling unarray v0.1.4
+   Compiling core_detect v1.0.0
+   Compiling similar v2.7.0
+   Compiling bitflags v2.13.2
+   Compiling ed25519-compact v2.6.1
+   Compiling base64 v0.22.1
+   Compiling serde_derive v1.0.230
+   Compiling serde_derive_internals v0.29.1
+   Compiling proptest v1.12.0
+   Compiling schemars_derive v0.8.22
+   Compiling serde_spanned v0.6.9
+   Compiling toml_datetime v0.6.3
+   Compiling insta v1.49.0
+   Compiling toml_edit v0.20.2
+   Compiling toml v0.8.2
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1m 09s
+     Running unittests src\lib.rs (target\debug\build\softlock-core/08575dc942558821\out\softlock_core-08575dc942558821.exe)
+
+running 48 tests
+test backoff::tests::a_forward_wall_clock_does_not_expire_the_delay ... ok
+test backoff::tests::a_password_budget_stays_under_the_lockout_threshold ... ok
+test backoff::tests::a_restart_keeps_the_remaining_delay ... ok
+test backoff::tests::a_password_failure_stays_until_both_clocks_leave_the_window ... ok
+test backoff::tests::a_wall_clock_rollback_restarts_the_full_delay ... ok
+test backoff::tests::disabled_lockout_uses_the_escalating_wait_without_a_cap ... ok
+test backoff::tests::password_waits_escalate_and_then_cap ... ok
+test backoff::tests::the_fifth_attempt_waits_thirty_seconds_and_the_delay_caps_at_fifteen_minutes ... ok
+test backoff::tests::a_tick_rollback_or_a_corrupt_deadline_restarts_the_full_delay ... ok
+test backoff::tests::an_expired_monotonic_deadline_with_a_steady_clock_clears ... ok
+test backoff::tests::the_window_resets_only_after_the_latest_failure_ages_out_on_both_clocks ... ok
+test backoff::tests::fewer_than_four_failures_have_no_wait_to_restore ... ok
+test settings_journal::tests::a_disallowed_dword_is_not_restored_or_applied ... ok
+test settings_journal::tests::a_different_boot_reverts_to_unlocked ... ok
+test settings_journal::tests::a_disconnect_does_not_count_as_a_new_logon ... ok
+test settings_journal::tests::a_failed_save_does_not_change_the_setting ... ok
+test settings_journal::tests::a_local_administrator_alias_loses_write ... ok
+test settings_journal::tests::a_real_reboot_reverts_to_unlocked ... ok
+test settings_journal::tests::a_planted_hive_link_is_refused_and_only_two_variables_expand ... ok
+test settings_journal::tests::a_lock_is_held_only_when_the_descriptor_says_so ... ok
+test settings_journal::tests::a_real_sign_in_clears_os_locked_by_the_repair_route ... ok
+test settings_journal::tests::a_second_restore_does_not_change_the_value ... ok
+test settings_journal::tests::a_service_account_is_not_the_console_user ... ok
+test settings_journal::tests::a_stale_absent_original_does_not_delete_a_newer_value ... ok
+test settings_journal::tests::a_wall_clock_change_on_the_same_boot_fails_closed ... ok
+test settings_journal::tests::a_wts_query_error_fails_closed ... ok
+test settings_journal::tests::absent_zero_and_admin_one_restore_exactly ... ok
+test settings_journal::tests::an_absent_value_is_deleted_after_a_restart_mid_lock ... ok
+test settings_journal::tests::an_active_console_with_a_dead_host_fails_closed ... ok
+test settings_journal::tests::an_os_lock_that_already_restored_stays_locked_until_the_console_returns ... ok
+test settings_journal::tests::an_inherited_console_user_ace_loses_write_when_system_owns_the_file ... ok
+test settings_journal::tests::directory_admission_covers_each_fault ... ok
+test settings_journal::tests::duplicate_entries_are_rejected ... ok
+test settings_journal::tests::every_fault_has_a_log_code ... ok
+test settings_journal::tests::inherited_group_write_aces_lose_write_with_the_owner ... ok
+test settings_journal::tests::reassert_starts_at_five_seconds ... ok
+test settings_journal::tests::repair_refuses_while_locked_and_reverts_otherwise ... ok
+test settings_journal::tests::restore_uses_the_locked_user_not_whoever_is_on_the_console ... ok
+test settings_journal::tests::startup_covers_each_session_and_host_branch ... ok
+test settings_journal::tests::password_attempts_survive_a_restore_and_an_owner_returned_rewrite ... ok
+test settings_journal::tests::system_does_not_run_an_executable_from_a_user_writable_path ... ok
+test settings_journal::tests::the_config_path_is_only_the_owner_profile_file ... ok
+test settings_journal::tests::the_journal_dacl_accepts_either_ace_order_and_refuses_anything_else ... ok
+test settings_journal::tests::the_same_boot_with_a_dead_host_fails_closed ... ok
+test settings_journal::tests::the_service_config_dir_can_be_locked ... ok
+test settings_journal::tests::the_document_rejects_unknown_targets_and_types ... ok
+test settings_journal::tests::unlocked_needs_a_confirmation_line_written_during_the_wait ... ok
+test settings_journal::tests::the_journal_job_covers_the_hosted_kill_and_every_crate ... ok
+
+test result: ok. 48 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests\display_change_ci.rs (target\debug\build\softlock-core/dd478912edeebd3d\out\display_change_ci-dd478912edeebd3d.exe)
+
+running 3 tests
+test the_display_step_runs_in_the_seam3_job_on_both_images ... ok
+test the_display_step_checks_every_case_or_its_unproven_line ... ok
+test the_seam3_job_installs_no_display_driver ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests\doc_lint.rs (target\debug\build\softlock-core/32a4a26538db7968\out\doc_lint-32a4a26538db7968.exe)
+
+running 4 tests
+test readme_states_fail_closed_and_the_unsigned_smartscreen_step ... ok
+test contributing_states_the_open_core_rule_and_the_dco_note ... ok
+test user_guide_has_what_it_doesnt_protect_section_and_recovery_and_service_docs_exist ... ok
+test terms_contains_fail_closed_sentence_and_required_disclaimers ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests\ipc_zeroize.rs (target\debug\build\softlock-core/65ab2b4f395472cb\out\ipc_zeroize-65ab2b4f395472cb.exe)
+
+running 3 tests
+test decode_request_zeroizes_a_pin_when_from_value_fails ... ok
+test decode_request_zeroizes_a_pin_when_the_request_parses ... ok
+test message_json_zeroizes_the_original_non_object_value ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\linux_hardware_suite.rs (target\debug\build\softlock-core/78f7e783f513b6dc\out\linux_hardware_suite-78f7e783f513b6dc.exe)
+
+running 5 tests
+test run_sh_builds_locked_release ... ok
+test the_ci_workflow_runs_ci_mode_on_ubuntu_and_pins_actions ... ok
+test linux_hardware_suite_is_excluded_from_the_product_workspace ... ok
+test suite_sources_do_not_record_serials_or_unlock ... ok
+test linux_hardware_suite_is_unpublished_and_product_crates_do_not_depend_on_it ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.25s
+
+     Running tests\macos_keep_awake_isolation.rs (target\debug\build\softlock-core/e6419ffb51c40e5e\out\macos_keep_awake_isolation-e6419ffb51c40e5e.exe)
+
+running 6 tests
+test macos_keep_awake_workflow_runs_the_runner_slice_and_pins_actions ... ok
+test the_finding_names_m16_and_idle_sleep_only ... ok
+test stop_handler_covers_hangup_and_the_overlay_follows_its_parent ... ok
+test macos_keep_awake_is_excluded_from_the_product_workspace ... ok
+test macos_keep_awake_does_not_record_a_serial_or_lock_the_session ... ok
+test macos_keep_awake_is_unpublished_and_product_crates_do_not_depend_on_it ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.17s
+
+     Running tests\macos_lock_kit.rs (target\debug\build\softlock-core/18444e985c0c9c64\out\macos_lock_kit-18444e985c0c9c64.exe)
+
+running 5 tests
+test the_read_only_workflow_does_not_lock ... ok
+test the_chooser_rows_do_not_call_the_live_symbol ... ok
+test macos_lock_kit_is_excluded_from_the_product_workspace ... ok
+test product_crates_do_not_depend_on_the_lock_kit ... ok
+test serial_markers_are_only_needles_and_the_kit_does_not_print_the_product_name ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.17s
+
+     Running tests\macos_overlay_isolation.rs (target\debug\build\softlock-core/c1e25574294c21ed\out\macos_overlay_isolation-c1e25574294c21ed.exe)
+
+running 6 tests
+test the_finding_tells_m14_which_capture_paths_it_may_claim ... ok
+test macos_overlay_workflow_runs_the_runner_slice_and_pins_actions ... ok
+test each_acceptance_checkbox_has_a_named_test_and_the_overlay_is_always_torn_down ... ok
+test macos_overlay_kit_is_excluded_from_the_product_workspace ... ok
+test macos_overlay_does_not_record_a_serial_or_lock_the_session ... ok
+test macos_overlay_kit_is_unpublished_and_product_crates_do_not_depend_on_it ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.16s
+
+     Running tests\macos_physical_input_isolation.rs (target\debug\build\softlock-core/580c867dc9909ac0\out\macos_physical_input_isolation-580c867dc9909ac0.exe)
+
+running 6 tests
+test the_finding_names_m14_and_the_draft_rule ... ok
+test macos_physical_input_workflow_runs_the_runner_slice_and_pins_actions ... ok
+test stop_handler_covers_hangup_and_the_tap_is_listen_only ... ok
+test macos_physical_input_is_excluded_from_the_product_workspace ... ok
+test macos_physical_input_does_not_record_a_serial_or_lock_the_session ... ok
+test macos_physical_input_is_unpublished_and_product_crates_do_not_depend_on_it ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.17s
+
+     Running tests\macos_spike_isolation.rs (target\debug\build\softlock-core/0c1be71e0eab99ff\out\macos_spike_isolation-0c1be71e0eab99ff.exe)
+
+running 4 tests
+test macos_desktop_proof_workflow_targets_arm64_and_pins_actions ... ok
+test macos_desktop_proof_is_excluded_from_the_product_workspace ... ok
+test macos_desktop_proof_is_unpublished_and_product_crates_do_not_depend_on_it ... ok
+test macos_desktop_proof_does_not_record_a_serial_or_lock_the_session ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.23s
+
+     Running tests\macos_x86_slice.rs (target\debug\build\softlock-core/88970416155a4208\out\macos_x86_slice-88970416155a4208.exe)
+
+running 3 tests
+test finding_says_native_intel_not_rosetta_and_keeps_<user>s_mac ... ok
+test ticket_keeps_<user>s_mac_as_an_optional_kit_checkbox ... ok
+test native_job_downloads_m01_fat_artifacts_on_github_intel ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests\name_guard.rs (target\debug\build\softlock-core/9677eb2ff0ec9635\out\name_guard-9677eb2ff0ec9635.exe)
+
+running 4 tests
+test display_name_constant_matches_the_working_name ... ok
+test service_pipe_and_registry_share_one_internal_id ... ok
+test string_resource_and_document_title_match_the_product_name ... ok
+test display_name_appears_only_in_the_name_constants_and_string_resources ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.07s
+
+     Running tests\os_lock.rs (target\debug\build\softlock-core/cfc58664dfd62ee4\out\os_lock-cfc58664dfd62ee4.exe)
+
+running 22 tests
+test a_confirmed_primary_does_not_fall_back ... ok
+test a_notification_at_one_second_is_a_timeout ... ok
+test another_sessions_notification_is_not_the_console ... ok
+test a_stale_lock_notice_does_not_mask_a_later_disconnect ... ok
+test an_unconfirmed_primary_uses_a_confirmed_fall_back ... ok
+test a_dead_or_silent_host_does_not_wait_on_the_workstation_lock ... ok
+test both_unconfirmed_steps_stay_guarded_and_are_logged ... ok
+test a_service_dead_host_does_not_spend_the_budget_on_a_blocked_workstation_lock ... ok
+test clippy_disallows_reconnecting_a_session ... ok
+test a_failed_closed_attempt_records_the_fault ... ok
+test a_panic_in_a_check_cannot_skip_the_lock_or_the_fall_back ... ok
+test session_state_confirms_without_a_notification ... ok
+test the_confirm_binary_is_not_a_default_product_binary ... ok
+test the_service_asks_the_host_before_it_disconnects_the_console ... ok
+test the_service_confirms_a_workstation_lock_on_the_console_session ... ok
+test the_service_disconnects_the_console_and_the_lock_host_does_not ... ok
+test ticket_17_can_plug_in_before_the_workstation_lock_only ... ok
+test the_lock_host_ui_thread_does_not_call_the_workstation_lock ... ok
+test seam3_selects_the_service_session_test_binary ... ok
+test release_universal_and_product_builds_leave_live_fail_closed_off ... ok
+test the_fail_closed_job_covers_each_hosted_case ... ok
+test product_code_does_not_reconnect_a_session ... ok
+
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.16s
+
+     Running tests\os_lock_isolation.rs (target\debug\build\softlock-core/fd9ce15b4b3e4617\out\os_lock_isolation-fd9ce15b4b3e4617.exe)
+
+running 4 tests
+test os_lock_workflow_is_last_isolated_and_pins_actions ... ok
+test os_lock_script_restores_and_does_not_record_a_serial ... ok
+test os_lock_proof_is_excluded_from_the_product_workspace ... ok
+test os_lock_proof_is_unpublished_and_product_crates_do_not_depend_on_it ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.16s
+
+     Running tests\pin.rs (target\debug\build\softlock-core/250bdc0371c32284\out\pin-250bdc0371c32284.exe)
+
+running 3 tests
+test the_pin_is_not_in_debug_output ... ok
+test a_hash_outside_the_spec_parameters_is_rejected ... ok
+test correct_pin_verifies_and_a_wrong_pin_does_not ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 11.82s
+
+     Running tests\publish_guard.rs (target\debug\build\softlock-core/cce565fda94d5d75\out\publish_guard-cce565fda94d5d75.exe)
+
+running 4 tests
+test settings_app_bundle_id_is_the_product_id ... ok
+test settings_app_package_is_private_and_named_for_the_product ... ok
+test dev_server_port_is_shared_with_tauri ... ok
+test workspace_crates_are_not_published ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+     Running tests\seam1.rs (target\debug\build\softlock-core/27cd4f74ea9568ed\out\seam1-27cd4f74ea9568ed.exe)
+
+running 73 tests
+test apply_before_journal_flush_fails_the_order_check ... ok
+test a_confirmed_os_lock_stays_locked_across_a_service_restart ... ok
+test a_stamped_wait_is_what_a_restart_enforces ... ok
+test a_registry_change_reasserts_without_waiting ... ok
+test an_external_clear_is_reasserted_at_five_seconds_and_not_before ... ok
+test a_reassert_failure_is_not_unlocked ... ok
+test disk_encryption_mapping_covers_bitlocker_and_manage_bde_outputs ... ok
+test backend_instance_ids_stay_in_the_controller_journal ... ok
+test a_sign_in_repair_lets_the_next_lock_start_and_unlock ... ok
+test adopt_uses_the_service_nonce_and_a_self_issued_one_is_not_required ... ok
+test a_matching_nonce_is_consumed_and_cannot_unlock_again ... ok
+test failed_revert_after_sign_in_disarms_and_asks_for_repair ... ok
+test broker_verdict_round_trips_on_private_channel_and_fails_public_decode ... ok
+test each_overlay_health_field_fails_closed ... ok
+test failing_closed_counts_wrong_secrets_and_applies_backoff ... ok
+test arming_or_locked_failure_ends_in_os_locked_never_unlocked ... ok
+test fake_remote_session_host_crash_or_failed_os_lock_never_ends_unlocked ... ok
+test config_writes_are_rejected_outside_unlocked_with_the_session_not_os_locked ... ok
+test flush_persists_failure_count_and_locked_flag_and_recovery_restores_backoff ... ok
+test hard_lock_from_the_app_while_locked_is_rejected ... ok
+test hard_lock_from_the_app_while_unlocked_calls_the_os_lock_and_stays_unlocked ... ok
+test failing_closed_unlocks_only_through_a_matching_nonce ... ok
+test hard_lock_from_the_lock_host_while_locked_fails_closed ... ok
+test hello_reported_as_not_enrolled_hides_the_option ... ok
+test hard_lock_while_locked_is_rejected_from_the_app_and_other_public_roles ... ok
+test host_loss_while_the_os_lock_is_down_retries_and_never_unlocks ... ok
+test hardening_changes_are_journaled_before_they_are_applied ... ok
+test ipc_rejects_an_oversized_length_prefix ... ok
+test ipc_unknown_fields_are_rejected ... ok
+test ipc_unknown_major_version_is_rejected_as_unsupported ... ok
+test length_prefix_above_64_kib_is_rejected_before_allocation ... ok
+test lock_is_refused_until_fail_closed_disclosure_is_acknowledged ... ok
+test note_failure_flushes_the_failure_count ... ok
+test pause_policy_excludes_every_protected_and_system_process_with_reason ... ok
+test backoff_attempts_one_through_four_have_no_delay_then_double_from_thirty_seconds_to_fifteen_minutes_and_reset_on_success ... ok
+test note_os_lock_held_clears_only_failing_closed_os_locked_or_unlocked ... ok
+test os_lock_uses_the_console_session_and_its_result ... ok
+test pin_and_confirmation_token_are_redacted_and_unsupported ... ok
+test pin_and_password_failures_use_separate_counters ... ok
+test pin_wire_kind_is_fixed ... ok
+test failure_events_and_notifications_stay_within_the_ring ... ok
+test prompt_events_do_not_clear_the_backoff_deadline ... ok
+test recovering_with_an_active_session_fails_closed ... ok
+test recovering_with_no_active_lock_reverts_the_journal_and_unlocks ... ok
+test remote_session_hook_reports_fake_session_and_policy_defaults_to_hide_desktop_disabled ... ok
+test repair_while_locked_does_not_revert_or_unlock ... ok
+test revert_failure_keeps_the_journal_and_does_not_unlock ... ok
+test removing_the_last_unlock_method_is_rejected_with_a_field_error ... ok
+test secret_equality_uses_the_constant_time_comparison ... ok
+test revert_failure_on_os_lock_confirmation_keeps_the_original_reason ... ok
+test ipc_decoder_rejects_every_oversized_prefix ... ok
+test service_stop_during_arming_fails_closed ... ok
+test service_stop_requested_while_locked_fails_closed ... ok
+test startup_recovery_recheck_reverts_when_logon_ended_and_stays_fail_closed_on_same_logon ... ok
+test sensitive_config_needs_confirmation_and_is_not_applied ... ok
+test status_response_carries_optional_service_version_and_last_self_check ... ok
+test submit_secret_without_a_verified_verdict_does_not_unlock ... ok
+test lock_screen_look_maps_every_display_mode_and_round_trips_toml ... ok
+test locked_leaves_only_on_a_verified_broker_verdict ... ok
+test trace_and_rejections_stay_within_the_ring ... ok
+test unlisted_transition_is_rejected_and_logged ... ok
+test verified_verdict_rejects_a_broker_nonce_flipped_only_in_the_first_byte ... ok
+test verified_verdict_rejects_a_broker_nonce_flipped_only_in_the_last_byte ... ok
+test unlocked_leaves_the_journal_empty_and_restores_pre_lock_settings ... ok
+test windows_keeps_every_failure_until_the_latest_one_leaves_the_window ... ok
+test unlock_restores_absent_zero_and_administrator_one ... ok
+test three_missed_heartbeats_or_an_unhealthy_guard_or_overlay_emits_a_failure ... ok
+test unsupported_platform_message_matches_the_string_resource ... ok
+test published_schema_accepts_the_default_and_rejects_an_unknown_field ... ok
+test ipc_decoder_does_not_panic_on_arbitrary_bytes ... ok
+test ipc_request_kinds_serialize_to_versioned_json_snapshots ... ok
+test ipc_response_kinds_serialize_to_versioned_json_snapshots ... ok
+test adversarial_events_from_any_reachable_state_need_a_genuine_verified_verdict_to_unlock ... ok
+
+test result: ok. 73 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.58s
+
+     Running tests\spike_isolation.rs (target\debug\build\softlock-core/6c31d03625734ae8\out\spike_isolation-6c31d03625734ae8.exe)
+
+running 4 tests
+test desktop_proof_workflow_covers_both_runner_images_and_pins_actions ... ok
+test desktop_proof_does_not_use_the_school_machine_name ... ok
+test desktop_proof_is_excluded_from_the_product_workspace ... ok
+test desktop_proof_is_unpublished_and_product_crates_do_not_depend_on_it ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.18s
+
+     Running tests\transparency.rs (target\debug\build\softlock-core/206e1ee443ba3ecf\out\transparency-206e1ee443ba3ecf.exe)
+
+running 3 tests
+test uninstall_is_refused_in_every_locked_state_or_with_a_locked_journal ... ok
+test transparency_copy_covers_required_topics_and_uses_name_constants ... ok
+test installer_rtf_matches_the_shared_transparency_source_byte_for_byte ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\universal_ci.rs (target\debug\build\softlock-core/faf466d346e66b77\out\universal_ci-faf466d346e66b77.exe)
+
+running 3 tests
+test universal_job_smoke_launches_only_the_arm64_slice ... ok
+test universal_job_builds_both_slices_on_macos_latest ... ok
+test universal_job_lipos_thins_and_scans_each_slice_and_the_app ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\updater.rs (target\debug\build\softlock-core/abc2b2faad75a2a8\out\updater-abc2b2faad75a2a8.exe)
+
+running 5 tests
+test manifest_urls_follow_channel_names ... ok
+test embedded_channel_public_keys_parse_and_are_distinct ... ok
+test valid_prehashed_and_legacy_minisign_signatures_verify ... ok
+test valid_signed_newer_bundle_verifies_and_tampering_is_refused ... ok
+test downgrade_is_refused_unless_confirmed_and_same_version_is_up_to_date ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests\windows_dep.rs (target\debug\build\softlock-core/2c6865433cb939cf\out\windows_dep-2c6865433cb939cf.exe)
+
+running 2 tests
+test core_windows_only_dependency_fails_the_build ... ok
+test dotted_windows_dependency_fails_the_guard_on_a_temp_crate ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+   Doc-tests softlock_core
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+

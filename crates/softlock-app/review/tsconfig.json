@@ -1,0 +1,1 @@
+{"extends":"../tsconfig.json","include":["*.ts","*.svelte","../src/ui/**/*.ts","../src/ui/**/*.svelte"]}

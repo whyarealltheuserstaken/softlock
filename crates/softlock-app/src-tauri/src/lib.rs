@@ -16,7 +16,7 @@ pub use owner::{
 use tauri::Manager;
 use zeroize::Zeroize;
 
-use actions::{pin_field_error, service_line, status_line};
+use actions::pin_field_error;
 use client::OwnerView;
 use softlock_core::Secret;
 
@@ -30,7 +30,9 @@ struct PlatformStatus {
 struct OwnerViewDto {
     service_running: bool,
     locked: bool,
-    state: String,
+    seq: u64,
+    transport: &'static str,
+    state: Option<String>,
     lock_source: Option<String>,
     status_line: String,
     service_line: String,
@@ -54,7 +56,35 @@ struct PreviewRequest {
     display: String,
     dim_percent: u8,
     show_clock: bool,
+    #[serde(default = "default_preview_true")]
+    clock_24h: bool,
+    #[serde(default = "default_preview_true")]
+    show_date: bool,
+    #[serde(default = "default_preview_true")]
+    show_unlock_hint: bool,
+    #[serde(default = "default_preview_bg")]
+    background_color: String,
+    #[serde(default = "default_preview_text")]
+    text_color: String,
+    #[serde(default = "default_preview_opacity")]
+    text_opacity: u8,
     message: String,
+}
+
+fn default_preview_true() -> bool {
+    true
+}
+
+fn default_preview_bg() -> String {
+    softlock_core::DEFAULT_LOCK_BG_COLOR.to_string()
+}
+
+fn default_preview_text() -> String {
+    softlock_core::DEFAULT_LOCK_TEXT_COLOR.to_string()
+}
+
+fn default_preview_opacity() -> u8 {
+    softlock_core::DEFAULT_LOCK_TEXT_OPACITY
 }
 
 #[derive(Clone, serde::Serialize)]
@@ -99,16 +129,15 @@ fn view_dto(view: &OwnerView) -> OwnerViewDto {
     OwnerViewDto {
         service_running: view.service_running,
         locked: view.locked(),
-        state: view
-            .state
-            .map(|state| format!("{state:?}"))
-            .unwrap_or_else(|| "Locked".to_string()),
+        seq: view.seq,
+        transport: view.transport(),
+        state: view.state.map(|state| format!("{state:?}")),
         lock_source: view
             .lock_source
             .map(client::lock_source_name)
             .map(str::to_string),
-        status_line: status_line(view.service_running, view.state),
-        service_line: service_line(view.service_running).to_string(),
+        status_line: view.status_line(),
+        service_line: view.service_line().to_string(),
         service_version: view.service_version.clone(),
         last_self_check_utc_ms: view.last_self_check_utc_ms,
         notice: shown_notice(),
@@ -180,6 +209,13 @@ fn platform_status() -> PlatformStatus {
 
 #[tauri::command]
 fn owner_view() -> OwnerViewDto {
+    view_dto(&shown_view())
+}
+
+#[tauri::command]
+async fn refresh_owner_view() -> OwnerViewDto {
+    #[cfg(windows)]
+    let _ = tauri::async_runtime::spawn_blocking(owner::refresh_from_service).await;
     view_dto(&shown_view())
 }
 
@@ -320,26 +356,31 @@ async fn install_update(confirm_downgrade: bool) -> updater::UpdateStateDto {
 
 #[tauri::command]
 async fn set_update_channel(channel: String) -> updater::UpdateStateDto {
+    let invalid_label = channel.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let parsed = updater::parse_channel(&channel);
+        let Some(ch) = updater::parse_channel(&channel) else {
+            let mut dto = updater::current_state();
+            dto.status = "error".to_string();
+            dto.error = Some(format!("Unsupported update channel: {channel}"));
+            return dto;
+        };
         #[cfg(windows)]
         {
-            if let Some(ch) = parsed {
-                return owner::set_update_settings(Some(ch), None);
-            }
-            owner::update_state()
+            owner::set_update_settings(Some(ch), None)
         }
         #[cfg(not(windows))]
         {
-            if let Some(ch) = parsed {
-                let cur = updater::current_state();
-                return updater::set_channel_state(ch, cur.auto_check);
-            }
-            updater::current_state()
+            let cur = updater::current_state();
+            updater::set_channel_state(ch, cur.auto_check)
         }
     })
     .await
-    .unwrap_or_else(|_| updater::current_state())
+    .unwrap_or_else(|_| {
+        let mut dto = updater::current_state();
+        dto.status = "error".to_string();
+        dto.error = Some(format!("Could not save update channel: {invalid_label}"));
+        dto
+    })
 }
 
 #[tauri::command]
@@ -358,23 +399,24 @@ async fn set_update_auto_check(auto_check: bool) -> updater::UpdateStateDto {
         }
     })
     .await
-    .unwrap_or_else(|_| updater::current_state())
+    .unwrap_or_else(|_| {
+        let mut dto = updater::current_state();
+        dto.status = "error".to_string();
+        dto.error = Some("Could not save automatic update setting".to_string());
+        dto
+    })
 }
 
 #[tauri::command]
-async fn get_settings() -> softlock_core::UserConfig {
-    tauri::async_runtime::spawn_blocking(|| {
-        #[cfg(windows)]
-        {
-            owner::get_settings()
-        }
-        #[cfg(not(windows))]
-        {
-            softlock_core::UserConfig::default()
-        }
-    })
-    .await
-    .unwrap_or_default()
+async fn get_settings() -> Result<softlock_core::UserConfig, String> {
+    #[cfg(windows)]
+    {
+        tauri::async_runtime::spawn_blocking(owner::get_settings)
+            .await
+            .map_err(|_| "Settings unavailable".to_string())?
+    }
+    #[cfg(not(windows))]
+    Err("Settings unavailable".into())
 }
 
 #[tauri::command]
@@ -390,7 +432,7 @@ async fn save_settings(settings: softlock_core::UserConfig) -> SettingsSaveOutco
                 },
                 Err(errors) => SettingsSaveOutcome {
                     applied: false,
-                    settings: owner::get_settings(),
+                    settings,
                     errors,
                 },
             }
@@ -436,6 +478,12 @@ fn open_preview(request: PreviewRequest) -> PreviewOutcome {
             Some(request.message)
         },
         show_clock: request.show_clock,
+        clock_24h: request.clock_24h,
+        show_date: request.show_date,
+        show_unlock_hint: request.show_unlock_hint,
+        background_color: request.background_color,
+        text_color: request.text_color,
+        text_opacity: request.text_opacity.clamp(30, 100),
     };
     #[cfg(windows)]
     {
@@ -467,6 +515,48 @@ fn export_diagnostics() -> Result<String, String> {
     let path = std::env::temp_dir().join("softlock-diagnostics.zip");
     std::fs::write(&path, zip).map_err(|err| err.to_string())?;
     Ok(path.display().to_string())
+}
+
+#[tauri::command]
+async fn get_autostart() -> Result<bool, String> {
+    #[cfg(windows)]
+    {
+        tauri::async_runtime::spawn_blocking(owner::autostart_enabled)
+            .await
+            .map_err(|_| "Startup setting unavailable".to_string())?
+    }
+    #[cfg(not(windows))]
+    {
+        Err("Startup setting unavailable".into())
+    }
+}
+
+#[tauri::command]
+async fn set_autostart(enabled: bool) -> Result<bool, String> {
+    #[cfg(windows)]
+    {
+        tauri::async_runtime::spawn_blocking(move || owner::set_autostart_enabled(enabled))
+            .await
+            .map_err(|_| "Failed to update startup setting".to_string())?
+    }
+    #[cfg(not(windows))]
+    {
+        Ok(enabled)
+    }
+}
+
+#[tauri::command]
+async fn reveal_pin() -> Result<String, String> {
+    #[cfg(windows)]
+    {
+        tauri::async_runtime::spawn_blocking(owner::reveal_pin)
+            .await
+            .map_err(|_| "Failed to verify Windows Hello".to_string())?
+    }
+    #[cfg(not(windows))]
+    {
+        Err("Viewing the saved PIN requires Windows Hello on Windows.".to_string())
+    }
 }
 
 #[tauri::command]
@@ -502,6 +592,8 @@ pub fn run() {
             window.set_title(softlock_core::PRODUCT_DISPLAY_NAME)?;
             if start_in_tray {
                 let _ = window.hide();
+            } else {
+                let _ = window.show();
             }
             #[cfg(windows)]
             {
@@ -524,6 +616,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             platform_status,
             owner_view,
+            refresh_owner_view,
             lock_from_app,
             lock_for_real,
             set_pin,
@@ -538,6 +631,9 @@ pub fn run() {
             save_settings,
             open_preview,
             export_diagnostics,
+            get_autostart,
+            set_autostart,
+            reveal_pin,
             quit_app
         ])
         .run(tauri::generate_context!())
@@ -570,6 +666,50 @@ mod tests {
         } else {
             assert!(status.supported);
             assert!(status.message.is_none());
+        }
+    }
+}
+
+#[cfg(test)]
+mod projection_tests {
+    use super::*;
+    use softlock_core::StateName::*;
+
+    #[test]
+    fn projection_separates_restriction_from_evidence() {
+        let boot = view_dto(&OwnerView::unknown());
+        assert_eq!(boot.transport, "connecting");
+        assert_eq!(boot.state, None);
+        assert!(boot.locked);
+        let busy = view_dto(&OwnerView::busy());
+        assert_eq!(busy.transport, "busy");
+        assert_eq!(busy.status_line, "Protection unknown");
+        assert!(busy.locked);
+        let name = softlock_core::PRODUCT_DISPLAY_NAME;
+        let off = format!("{name} is off");
+        let starting = format!("Turning on {name}…");
+        for (phase, expected) in [
+            (Unlocked, off.as_str()),
+            (Arming, starting.as_str()),
+            (Locked, "Service reports locked · coverage unverified"),
+            (Unlocking, "Unlocking…"),
+            (FailingClosed, "Switching to Windows lock…"),
+            (OsLocked, "Windows is locked"),
+            (Recovering, "Restoring settings…"),
+        ] {
+            let view = OwnerView {
+                service_running: true,
+                state: Some(phase),
+                seq: 9,
+                ..OwnerView::unknown()
+            };
+            let dto = view_dto(&view);
+            assert_eq!(dto.transport, "connected");
+            assert_eq!(dto.status_line, expected);
+            assert_eq!(dto.seq, 9);
+            assert_eq!(dto.locked, phase != Unlocked);
+            assert_eq!(dto.state, Some(format!("{phase:?}")));
+            assert_eq!(dto.service_version, None);
         }
     }
 }

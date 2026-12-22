@@ -20,6 +20,7 @@ static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OwnerView {
+    pub seq: u64,
     pub service_running: bool,
     pub state: Option<StateName>,
     pub lock_source: Option<LockSource>,
@@ -30,6 +31,7 @@ pub struct OwnerView {
 impl OwnerView {
     pub fn unknown() -> Self {
         Self {
+            seq: 0,
             service_running: false,
             state: None,
             lock_source: None,
@@ -43,11 +45,36 @@ impl OwnerView {
     #[cfg_attr(not(windows), allow(dead_code))]
     pub fn busy() -> Self {
         Self {
+            seq: 0,
             service_running: true,
             state: None,
             lock_source: None,
             service_version: None,
             last_self_check_utc_ms: None,
+        }
+    }
+
+    pub fn transport(&self) -> &'static str {
+        match (self.service_running, self.state) {
+            (true, None) => "busy",
+            (true, Some(_)) => "connected",
+            (false, _) if self.seq == 0 => "connecting",
+            _ => "unavailable",
+        }
+    }
+
+    pub fn status_line(&self) -> String {
+        if self.transport() == "connecting" {
+            return "Checking protection…".into();
+        }
+        crate::actions::status_line(self.service_running, self.state)
+    }
+
+    pub fn service_line(&self) -> &'static str {
+        match self.transport() {
+            "busy" => "Service busy",
+            "connecting" => "Connecting to service…",
+            _ => crate::actions::service_line(self.service_running),
         }
     }
 
@@ -109,6 +136,7 @@ pub fn view_from_status(response: &ResponseKind) -> OwnerView {
             last_self_check_utc_ms,
             ..
         } => OwnerView {
+            seq: 0,
             service_running: true,
             state: Some(*state),
             lock_source: *lock_source,
@@ -116,12 +144,14 @@ pub fn view_from_status(response: &ResponseKind) -> OwnerView {
             last_self_check_utc_ms: *last_self_check_utc_ms,
         },
         ResponseKind::StateChanged { state } => OwnerView {
+            seq: 0,
             service_running: true,
             state: Some(*state),
             lock_source: None,
             service_version: None,
             last_self_check_utc_ms: None,
         },
+        ResponseKind::Busy => OwnerView::busy(),
         _ => OwnerView::unknown(),
     }
 }
@@ -132,6 +162,7 @@ pub fn view_after(previous: &OwnerView, event: &Result<ResponseKind, IpcError>) 
     match event {
         Ok(response @ ResponseKind::Status { .. }) => view_from_status(response),
         Ok(ResponseKind::StateChanged { state }) => OwnerView {
+            seq: 0,
             service_running: true,
             state: Some(*state),
             lock_source: None,
@@ -182,10 +213,15 @@ pub fn status_text(view: &OwnerView) -> String {
         } else {
             "down"
         },
-        if view.locked() { "on" } else { "off" },
+        match view.state {
+            Some(StateName::Locked) => "on",
+            Some(StateName::Unlocked) if view.service_running => "off",
+            Some(_) => "transition",
+            None => "unknown",
+        },
         view.state
             .map(|state| format!("{state:?}"))
-            .unwrap_or_else(|| "Locked".to_string())
+            .unwrap_or_else(|| "Unknown".to_string())
     )
 }
 
@@ -252,6 +288,7 @@ mod tests {
         assert!(error.is_err());
         let failed = view_after(
             &OwnerView {
+                seq: 0,
                 service_running: true,
                 state: Some(StateName::Unlocked),
                 lock_source: None,
@@ -265,7 +302,7 @@ mod tests {
         assert!(!shows_unlocked(failed.service_running, failed.state));
         let text = status_text(&failed);
         assert!(text.contains("service=down"));
-        assert!(text.contains("tray=on"));
+        assert!(text.contains("tray=unknown"));
         assert!(!text.contains("tray=off"));
     }
 
@@ -332,6 +369,7 @@ mod tests {
 
         let busy = view_after(
             &OwnerView {
+                seq: 0,
                 service_running: true,
                 state: Some(StateName::Unlocked),
                 lock_source: None,
@@ -345,6 +383,6 @@ mod tests {
         assert!(!shows_unlocked(busy.service_running, busy.state));
         let text = status_text(&busy);
         assert!(text.contains("service=running"));
-        assert!(text.contains("tray=on"));
+        assert!(text.contains("tray=unknown"));
     }
 }

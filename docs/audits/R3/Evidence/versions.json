@@ -1,0 +1,34 @@
+[
+  {
+    "name": "softlock-app.exe",
+    "fileVersion": "0.1.11",
+    "productVersion": "0.1.11",
+    "installedSha": "1D0E0DB0998387E4B6CBF72704E049AE1A3CB5BA544B5C616F170C0EA062F805",
+    "signature": "NotSigned",
+    "matchesMSI": true
+  },
+  {
+    "name": "softlock-broker.exe",
+    "fileVersion": null,
+    "productVersion": null,
+    "installedSha": "ED36B2BE51B40FE3AB77BC032100576150D014E823025052E920D76092285051",
+    "signature": "NotSigned",
+    "matchesMSI": true
+  },
+  {
+    "name": "softlock-lockhost.exe",
+    "fileVersion": null,
+    "productVersion": null,
+    "installedSha": "0472903F39EEEA0518C1360C0F8139D1428E8F7F636030B0ED06A506D08FF36F",
+    "signature": "NotSigned",
+    "matchesMSI": true
+  },
+  {
+    "name": "softlock-service.exe",
+    "fileVersion": null,
+    "productVersion": null,
+    "installedSha": "6451F24A375C8D2331BCA854F786BA56CDFAD07F5091561748FD22BB08796C3A",
+    "signature": "NotSigned",
+    "matchesMSI": true
+  }
+]
