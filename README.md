@@ -58,3 +58,5 @@ cd crates/softlock-app
 npm ci
 npm run tauri dev
 ```
+
+Development entry points · [Agent instructions](AGENTS.md) · [Start here](docs/START_HERE.md)

@@ -1,0 +1,24 @@
+
+> softlock@0.1.0 check
+> svelte-check --tsconfig ./tsconfig.json
+
+Loading svelte-check in workspace: TEMP\source\crates\softlock-app
+Getting Svelte diagnostics...
+
+TEMP\source\crates\softlock-app\src\Wizard.svelte:22:50
+Warn: This reference only captures the initial value of `view`. Did you mean to reference it inside a derived instead?
+https://svelte.dev/e/state_referenced_locally (svelte)
+  let step = $state(1);
+  let draft = $state<UserSettings>(cloneSettings(view.settings));
+  let failClosedChecked = $state(view.failClosedAcknowledged);
+
+TEMP\source\crates\softlock-app\src\Wizard.svelte:23:34
+Warn: This reference only captures the initial value of `view`. Did you mean to reference it inside a derived instead?
+https://svelte.dev/e/state_referenced_locally (svelte)
+  let draft = $state<UserSettings>(cloneSettings(view.settings));
+  let failClosedChecked = $state(view.failClosedAcknowledged);
+  let pinInput = $state("");
+
+====================================
+svelte-check found 0 errors and 2 warnings in 1 file
+

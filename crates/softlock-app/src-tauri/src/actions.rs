@@ -386,7 +386,7 @@ pub fn autostart_value_name() -> &'static str {
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn autostart_command(exe: &Path) -> String {
     let text = exe.display().to_string().replace('"', "\\\"");
-    format!("\"{text}\"")
+    format!("\"{text}\" --tray")
 }
 
 /// `None` when the registry write succeeded. Any other code is surfaced.
@@ -402,10 +402,15 @@ pub fn autostart_failure_notice(code: u32) -> Option<String> {
 /// Tray and window copy. The product name comes from the name constant.
 pub fn status_line(service_running: bool, state: Option<StateName>) -> String {
     let name = softlock_core::PRODUCT_DISPLAY_NAME;
-    if shows_unlocked(service_running, state) {
-        format!("{name} is off")
-    } else {
-        format!("{name} is on")
+    match (service_running, state) {
+        (true, Some(StateName::Unlocked)) => format!("{name} is off"),
+        (true, Some(StateName::Arming)) => format!("Turning on {name}…"),
+        (true, Some(StateName::Locked)) => "Service reports locked · coverage unverified".into(),
+        (true, Some(StateName::Unlocking)) => "Unlocking…".into(),
+        (true, Some(StateName::FailingClosed)) => "Switching to Windows lock…".into(),
+        (true, Some(StateName::OsLocked)) => "Windows is locked".into(),
+        (true, Some(StateName::Recovering)) => "Restoring settings…".into(),
+        _ => "Protection unknown".into(),
     }
 }
 
@@ -413,7 +418,7 @@ pub fn service_line(service_running: bool) -> &'static str {
     if service_running {
         "Service running"
     } else {
-        "Service not running"
+        "Service unavailable"
     }
 }
 
@@ -494,16 +499,16 @@ mod tests {
         assert!(shows_unlocked(true, Some(StateName::Unlocked)));
         assert_eq!(
             status_line(false, Some(StateName::Unlocked)),
-            format!("{} is on", softlock_core::PRODUCT_DISPLAY_NAME)
+            "Protection unknown"
         );
-        assert_eq!(service_line(false), "Service not running");
+        assert_eq!(service_line(false), "Service unavailable");
     }
 
     #[test]
     fn sign_in_run_value_uses_the_product_name() {
         assert_eq!(autostart_value_name(), softlock_core::PRODUCT_DISPLAY_NAME);
         let command = autostart_command(Path::new(r"C:\Program Files\app.exe"));
-        assert_eq!(command, "\"C:\\Program Files\\app.exe\"");
+        assert_eq!(command, "\"C:\\Program Files\\app.exe\" --tray");
         assert!(!command.contains("stop"));
         assert_eq!(autostart_failure_notice(0), None);
         assert_eq!(

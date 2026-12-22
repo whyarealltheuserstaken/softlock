@@ -25,8 +25,14 @@ export interface UserSettings {
     hotkey: string;
     message: string;
     show_clock: boolean;
+    clock_24h: boolean;
+    show_date: boolean;
+    show_unlock_hint: boolean;
     display: ScreenDisplayMode;
     dim_percent: number;
+    background_color: string;
+    text_color: string;
+    text_opacity: number;
   };
   unlock: {
     methods: string[];
@@ -108,7 +114,25 @@ export interface PauseSummaryView {
   resumeFailures: string[];
 }
 
+export type OperationOutcomeKind =
+  | "succeeded"
+  | "rejected"
+  | "cancelled"
+  | "denied"
+  | "unavailable"
+  | "failed"
+  | "stale"
+  | "unconfirmed";
+
+export interface OperationReceipt {
+  opId: number;
+  kind: OperationOutcomeKind;
+  message: string | null;
+}
+
 export interface OwnerView {
+  transport: "connecting" | "busy" | "unavailable" | "connected";
+  settingsLoaded: boolean;
   serviceRunning: boolean;
   locked: boolean;
   state: string;
@@ -139,9 +163,11 @@ export interface OwnerView {
   pauseSummary: PauseSummaryView | null;
   diskEncryption: DiskEncryptionStatus;
   failClosedAcknowledged: boolean;
-  helloDetected: boolean;
+  helloDetected: boolean | null;
   lockError: string | null;
   diagnosticsPath: string | null;
+  lastPinOp: OperationReceipt | null;
+  lastSaveOp: OperationReceipt | null;
   update: UpdateView;
 }
 
@@ -156,6 +182,10 @@ export interface IpcBridge {
   lock(source: LockSourceName): Promise<OwnerView>;
   hardLock(): Promise<OwnerView>;
   setPin(pin: string): Promise<OwnerView>;
+  revealPin(): Promise<{ pin: string | null; error: string | null }>;
+  getAutostart(): Promise<boolean | null>;
+  recheck?(): Promise<void>;
+  setAutostart(enabled: boolean): Promise<{ enabled: boolean; error: string | null }>;
   subscribe(onChange: (view: OwnerView) => void): () => void;
   quit(): OwnerView;
   current(): OwnerView;
@@ -200,8 +230,14 @@ export function defaultSettings(): UserSettings {
       hotkey: "Ctrl+Alt+Shift+L",
       message: "",
       show_clock: true,
+      clock_24h: true,
+      show_date: true,
+      show_unlock_hint: true,
       display: "opaque",
       dim_percent: 50,
+      background_color: "#0F1726",
+      text_color: "#FFFFFF",
+      text_opacity: 100,
     },
     unlock: {
       methods: ["windows_hello"],
@@ -272,13 +308,28 @@ export function fallbackNotice(atUtcMs: number, reason: string): string {
   return `${product.productName} switched to the Windows lock at ${formatLocalClock(atUtcMs)} because ${reason}`;
 }
 
+const labels = {
+  Unlocked: `${product.productName} ${ui.statusOff}`,
+  Arming: ui.arming.replace("{product}", product.productName),
+  Locked: ui.lockReported,
+  Unlocking: ui.unlocking,
+  FailingClosed: ui.windowsPending,
+  OsLocked: ui.windowsLocked,
+  Recovering: ui.recovering,
+};
+
 export function statusLine(view: OwnerView): string {
-  const word = view.locked ? ui.statusOn : ui.statusOff;
-  return `${product.productName} ${word}`;
+  if (view.transport === "connecting") return ui.checkingProtection;
+  if (view.transport !== "connected" || !Object.hasOwn(labels, view.state)) {
+    return ui.unknownProtection;
+  }
+  return labels[view.state as keyof typeof labels];
 }
 
 export function serviceLine(view: OwnerView): string {
-  return view.serviceRunning ? ui.serviceRunning : ui.serviceStopped;
+  if (view.transport === "connecting") return ui.serviceChecking;
+  if (view.transport === "busy") return ui.serviceBusy;
+  return view.serviceRunning ? ui.serviceRunning : ui.serviceUnavailable;
 }
 
 export function pinErrorText(code: string | null): string | null {
@@ -333,13 +384,15 @@ function sensitiveChangedFields(current: UserSettings, next: UserSettings): stri
 
 function emptyView(): OwnerView {
   return {
-    serviceRunning: true,
-    locked: false,
-    state: "Unlocked",
+    transport: "connecting",
+    settingsLoaded: false,
+    serviceRunning: false,
+    locked: true,
+    state: "Unknown",
     lockSource: null,
     sources: "",
-    serviceVersion: "0.1.0",
-    lastSelfCheckUtcMs: Date.UTC(2026, 10, 20, 12, 0, 0),
+    serviceVersion: null,
+    lastSelfCheckUtcMs: null,
     thermalSources: [],
     powerFallbackNotice: "",
     setPinCount: 0,
@@ -354,11 +407,67 @@ function emptyView(): OwnerView {
     configOffer: false,
     configHotkey: "Ctrl+Alt+Shift+L",
     configResult: "",
-    editing: true,
+    editing: false,
     settings: defaultSettings(),
     settingsSaved: false,
     pendingConfirmation: null,
     confirmError: null,
+    runningApps: [],
+    pauseSummary: null,
+    diskEncryption: "unknown",
+    failClosedAcknowledged: false,
+    helloDetected: null,
+    lockError: null,
+    diagnosticsPath: null,
+    lastPinOp: null,
+    lastSaveOp: null,
+    update: {
+      channel: "stable",
+      autoCheck: true,
+      status: "idle",
+      currentVersion: ui.unknownValue,
+      availableVersion: null,
+      notes: "",
+      publishedAt: null,
+      lastCheckedUtcMs: null,
+      isDowngrade: false,
+      error: null,
+    },
+  };
+}
+
+function failClosed(previous: OwnerView): OwnerView {
+  return {
+    ...previous,
+    serviceRunning: false,
+    locked: true,
+    state: "Unknown",
+    transport: "unavailable",
+    settingsLoaded: false,
+    settingsSaved: false,
+    serviceVersion: null,
+    lastSelfCheckUtcMs: null,
+    editing: false,
+    fieldError: previous.fieldError,
+    serviceStop: false,
+  };
+}
+
+class FakeBridge implements IpcBridge {
+  readonly kind = FAKE_BRIDGE;
+  private view: OwnerView = {
+    ...emptyView(),
+    transport: "connected",
+    settingsLoaded: true,
+    serviceRunning: true,
+    locked: false,
+    state: "Unlocked",
+    editing: true,
+    serviceVersion: "0.1.0",
+    lastSelfCheckUtcMs: Date.UTC(2026, 10, 20, 12, 0, 0),
+    helloDetected: true,
+    failClosedAcknowledged: true,
+    update: { ...emptyView().update, currentVersion: "0.1.0" },
     runningApps: [
       {
         path: "C:\\Apps\\Chat\\chat.exe",
@@ -379,42 +488,7 @@ function emptyView(): OwnerView {
         skipReason: "call, recording, or remote-control app",
       },
     ],
-    pauseSummary: null,
-    diskEncryption: "unknown",
-    failClosedAcknowledged: true,
-    helloDetected: true,
-    lockError: null,
-    diagnosticsPath: null,
-    update: {
-      channel: "stable",
-      autoCheck: true,
-      status: "idle",
-      currentVersion: "0.1.0",
-      availableVersion: null,
-      notes: "",
-      publishedAt: null,
-      lastCheckedUtcMs: null,
-      isDowngrade: false,
-      error: null,
-    },
   };
-}
-
-function failClosed(previous: OwnerView): OwnerView {
-  return {
-    ...previous,
-    serviceRunning: false,
-    locked: true,
-    state: "Locked",
-    editing: false,
-    fieldError: previous.fieldError,
-    serviceStop: false,
-  };
-}
-
-class FakeBridge implements IpcBridge {
-  readonly kind = FAKE_BRIDGE;
-  private view = emptyView();
   private listeners = new Set<(view: OwnerView) => void>();
   private effective = 'hotkey = "Ctrl+Alt+Shift+L"\n';
   private pending: string | null = null;
@@ -425,6 +499,8 @@ class FakeBridge implements IpcBridge {
       this.view = {
         ...this.view,
         serviceRunning: true,
+        transport: "connected",
+        settingsLoaded: true,
         state,
         locked,
         editing: !locked && !this.view.configOffer,
@@ -581,48 +657,93 @@ class FakeBridge implements IpcBridge {
     return this.view;
   }
 
+  private savedFakePin: string | null = null;
+  private fakeAutostart = true;
+  private nextOpId = 0;
+
   async setPin(pin: string): Promise<OwnerView> {
+    const opId = ++this.nextOpId;
     if ([...pin].length < MIN_PIN_LEN) {
-      this.view = { ...this.view, fieldError: "too-short" };
+      this.view = {
+        ...this.view,
+        fieldError: "too-short",
+        lastPinOp: { opId, kind: "rejected", message: ui.pinTooShort },
+      };
       this.emit();
       return this.view;
     }
     if (window.__SOFTLOCK_PIN_RESULT__ === "needs-confirmation") {
-      this.view = { ...this.view, fieldError: "confirmation-needed" };
+      this.view = {
+        ...this.view,
+        fieldError: "confirmation-needed",
+        lastPinOp: { opId, kind: "denied", message: ui.confirmationNeeded },
+      };
       this.emit();
       return this.view;
     }
-    if (!this.view.serviceRunning) {
-      this.view = { ...failClosed(this.view), fieldError: null };
+    if (!this.view.serviceRunning || !this.view.editing) {
+      this.view = {
+        ...failClosed(this.view),
+        fieldError: null,
+        lastPinOp: { opId, kind: "unavailable", message: ui.serviceUnavailable },
+      };
       this.emit();
       return this.view;
     }
+    this.savedFakePin = pin;
     this.view = {
       ...this.view,
       fieldError: null,
       setPinCount: this.view.setPinCount + 1,
       serviceStop: false,
+      lastPinOp: { opId, kind: "succeeded", message: null },
     };
     this.emit();
     return this.view;
   }
 
+  async revealPin(): Promise<{ pin: string | null; error: string | null }> {
+    if (this.view.locked) {
+      return { pin: null, error: "Unlock the computer before viewing the PIN." };
+    }
+    if (!this.savedFakePin) {
+      return {
+        pin: null,
+        error: "No viewable PIN is saved yet. Set a new PIN to enable viewing it.",
+      };
+    }
+    return { pin: this.savedFakePin, error: null };
+  }
+
+  async getAutostart(): Promise<boolean> {
+    return this.fakeAutostart;
+  }
+
+  async setAutostart(enabled: boolean): Promise<{ enabled: boolean; error: string | null }> {
+    this.fakeAutostart = enabled;
+    return { enabled, error: null };
+  }
+
   async saveSettings(settings: UserSettings): Promise<OwnerView> {
+    const opId = ++this.nextOpId;
     if (this.view.locked || !this.view.serviceRunning) {
       this.view = {
         ...this.view,
         configErrors: ui.lockedBanner,
         settingsSaved: false,
+        lastSaveOp: { opId, kind: "unavailable", message: ui.lockedBanner },
       };
       this.emit();
       return this.view;
     }
     const errors = validateSettingsClient(settings);
     if (errors.length > 0) {
+      const message = errors.join("\n");
       this.view = {
         ...this.view,
-        configErrors: errors.join("\n"),
+        configErrors: message,
         settingsSaved: false,
+        lastSaveOp: { opId, kind: "rejected", message },
       };
       this.emit();
       return this.view;
@@ -637,6 +758,7 @@ class FakeBridge implements IpcBridge {
         settingsSaved: false,
         pendingConfirmation: { fields: sensitive, settings: next },
         confirmError: null,
+        lastSaveOp: { opId, kind: "unconfirmed", message: ui.confirmationNeeded },
       };
       this.emit();
       return this.view;
@@ -651,6 +773,7 @@ class FakeBridge implements IpcBridge {
       settingsSaved: true,
       pendingConfirmation: null,
       confirmError: null,
+      lastSaveOp: { opId, kind: "succeeded", message: null },
       update: {
         ...this.view.update,
         channel: next.updates.channel,
@@ -662,6 +785,7 @@ class FakeBridge implements IpcBridge {
   }
 
   async confirmSensitiveChange(approved = true): Promise<OwnerView> {
+    const opId = ++this.nextOpId;
     const pending = this.view.pendingConfirmation;
     if (!pending) {
       return this.view;
@@ -674,6 +798,7 @@ class FakeBridge implements IpcBridge {
         confirmError: ui.confirmSensitiveFailed,
         configResult: "NeedsConfirmation",
         settingsSaved: false,
+        lastSaveOp: { opId, kind: "cancelled", message: ui.confirmSensitiveFailed },
       };
       this.emit();
       return this.view;
@@ -689,6 +814,7 @@ class FakeBridge implements IpcBridge {
       settingsSaved: true,
       pendingConfirmation: null,
       confirmError: null,
+      lastSaveOp: { opId, kind: "succeeded", message: null },
       update: {
         ...this.view.update,
         channel: next.updates.channel,
@@ -950,12 +1076,56 @@ class FakeBridge implements IpcBridge {
   }
 }
 
+function canonicalPublisherId(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (
+    trimmed.length === 0 ||
+    trimmed !== raw ||
+    /\s/.test(raw) ||
+    /[\u0000-\u001f\u007f]/.test(raw)
+  ) {
+    return null;
+  }
+  return trimmed;
+}
+
 class TauriBridge implements IpcBridge {
   readonly kind = TAURI_BRIDGE;
-  private view: OwnerView = {
-    ...failClosed(emptyView()),
-    lastSelfCheckUtcMs: null,
-  };
+  private view = emptyView();
+  private generation = 0;
+  private seq = -1;
+  private publisherId: string | null = null;
+  private supersededPublishers = new Set<string>();
+  private lastSeqDtoKey: string | null = null;
+  private ownerEventGen = 0;
+  private settingsReadId = 0;
+  private telemetryGen = 0;
+  private prefCmdGen = 0;
+  private stop: Array<() => void> = [];
+  private checking = false;
+  private validity = 0;
+  private nextOpId = 0;
+  private latestPinOpId = 0;
+  private latestSaveOpId = 0;
+  private updatePrefGen = 0;
+  private writeQueue: Promise<unknown> = Promise.resolve();
+
+  private enqueueWrite<T>(task: () => Promise<T>): Promise<T> {
+    const run = this.writeQueue.then(task, task);
+    this.writeQueue = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+
+  // A response from a previous idle interval cannot authorize work in this one.
+  private guard() {
+    const { generation, validity } = this;
+    return () => generation === this.generation && validity === this.validity && !this.view.quit;
+  }
+
   private listeners = new Set<(view: OwnerView) => void>();
 
   current(): OwnerView {
@@ -965,22 +1135,29 @@ class TauriBridge implements IpcBridge {
   subscribe(onChange: (view: OwnerView) => void): () => void {
     this.listeners.add(onChange);
     onChange(this.view);
-    void this.refresh();
-    void this.listen();
+    if (this.listeners.size === 1) void this.listen(++this.generation);
     return () => {
       this.listeners.delete(onChange);
+      if (!this.listeners.size) this.dispose();
     };
   }
 
   async lock(source: LockSourceName): Promise<OwnerView> {
-    if (source !== "App") {
+    if (source !== "App" || !this.view.editing) {
       return this.view;
     }
+    const current = this.guard();
+    const epoch = this.ownerEventGen;
+    const valid = () => current() && epoch === this.ownerEventGen;
     try {
       const { invoke } = await import("@tauri-apps/api/core");
+      if (!this.view.editing) return this.view;
+      this.view = { ...this.view, editing: false, locked: true, state: "Unknown" };
+      this.emit();
       const dto = await invoke<ViewDto>("lock_from_app");
-      this.apply(dto);
+      if (valid()) this.apply(dto);
     } catch {
+      if (!valid()) return this.view;
       this.view = failClosed(this.view);
       this.emit();
     }
@@ -988,12 +1165,14 @@ class TauriBridge implements IpcBridge {
   }
 
   async hardLock(): Promise<OwnerView> {
+    const valid = this.guard();
     try {
       const { invoke } = await import("@tauri-apps/api/core");
       const dto = await invoke<ViewDto>("lock_for_real");
-      this.apply(dto);
+      if (valid()) this.apply(dto);
       this.view = { ...this.view, hardLockCount: this.view.hardLockCount + 1 };
     } catch {
+      if (!valid()) return this.view;
       this.view = failClosed(this.view);
       this.emit();
     }
@@ -1001,48 +1180,169 @@ class TauriBridge implements IpcBridge {
   }
 
   async setPin(pin: string): Promise<OwnerView> {
+    const opId = ++this.nextOpId;
+    this.latestPinOpId = opId;
     if ([...pin].length < MIN_PIN_LEN) {
-      this.view = { ...this.view, fieldError: "too-short" };
+      this.view = {
+        ...this.view,
+        fieldError: "too-short",
+        lastPinOp: { opId, kind: "rejected", message: ui.pinTooShort },
+      };
       this.emit();
       return this.view;
     }
+    if (!this.view.editing) {
+      this.view = {
+        ...this.view,
+        lastPinOp: { opId, kind: "unavailable", message: ui.lockedBanner },
+      };
+      this.emit();
+      return this.view;
+    }
+    const valid = this.guard();
     try {
       const { invoke } = await import("@tauri-apps/api/core");
       const outcome = await invoke<{ accepted: boolean; field_error: string | null }>("set_pin", {
         pin,
       });
-      this.view = {
-        ...this.view,
-        fieldError: outcome.field_error,
-        setPinCount: outcome.accepted ? this.view.setPinCount + 1 : this.view.setPinCount,
-      };
-      if (!outcome.accepted && outcome.field_error === null) {
-        this.view = failClosed(this.view);
+      if (!valid() || !this.view.editing || this.latestPinOpId !== opId) {
+        return {
+          ...this.view,
+          lastPinOp: { opId, kind: "stale", message: "PIN result superseded or session changed." },
+        };
+      }
+      if (outcome.accepted && outcome.field_error === null) {
+        this.view = {
+          ...this.view,
+          fieldError: null,
+          setPinCount: this.view.setPinCount + 1,
+          lastPinOp: { opId, kind: "succeeded", message: null },
+        };
+      } else if (outcome.field_error === "confirmation-needed") {
+        this.view = {
+          ...this.view,
+          fieldError: outcome.field_error,
+          lastPinOp: { opId, kind: "denied", message: ui.confirmationNeeded },
+        };
+      } else if (outcome.field_error !== null) {
+        this.view = {
+          ...this.view,
+          fieldError: outcome.field_error,
+          lastPinOp: {
+            opId,
+            kind: "rejected",
+            message: pinErrorText(outcome.field_error) ?? outcome.field_error,
+          },
+        };
+      } else {
+        this.view = {
+          ...failClosed(this.view),
+          fieldError: null,
+          lastPinOp: { opId, kind: "failed", message: ui.serviceUnavailable },
+        };
       }
     } catch {
-      this.view = failClosed({ ...this.view, fieldError: null });
+      if (!valid() || this.latestPinOpId !== opId) {
+        return {
+          ...this.view,
+          lastPinOp: { opId, kind: "stale", message: "PIN result superseded or session changed." },
+        };
+      }
+      this.view = {
+        ...failClosed({ ...this.view, fieldError: null }),
+        lastPinOp: { opId, kind: "failed", message: ui.serviceUnavailable },
+      };
     }
     this.emit();
     return this.view;
   }
 
   async saveSettings(settings: UserSettings): Promise<OwnerView> {
-    try {
-      const { invoke } = await import("@tauri-apps/api/core");
-      const outcome = await invoke<SettingsSaveDto>("save_settings", { settings });
-      this.view = {
-        ...this.view,
-        settings: outcome.settings,
-        configHotkey: outcome.settings.lock.hotkey,
-        configErrors: outcome.errors.join("\n"),
-        configResult: outcome.applied ? "Applied" : "",
-        settingsSaved: outcome.applied,
-      };
-    } catch {
-      this.view = failClosed(this.view);
-    }
-    this.emit();
-    return this.view;
+    const opId = ++this.nextOpId;
+    this.latestSaveOpId = opId;
+    const valid = this.guard();
+    return this.enqueueWrite(async () => {
+      if (!valid() || this.latestSaveOpId !== opId) {
+        return {
+          ...this.view,
+          settingsSaved: false,
+          lastSaveOp: {
+            opId,
+            kind: "stale",
+            message: "Save result superseded or session changed.",
+          },
+        };
+      }
+      if (!this.view.editing) {
+        this.view = {
+          ...this.view,
+          settingsSaved: false,
+          lastSaveOp: { opId, kind: "unavailable", message: ui.lockedBanner },
+        };
+        this.emit();
+        return this.view;
+      }
+      const startUpdatePrefGen = this.updatePrefGen;
+      // Merge the latest confirmed update preferences right before sending on the serialized boundary.
+      const payload = cloneSettings(settings);
+      payload.updates = { ...this.view.settings.updates };
+      try {
+        const { invoke } = await import("@tauri-apps/api/core");
+        const outcome = await invoke<SettingsSaveDto>("save_settings", { settings: payload });
+        if (!valid() || !this.view.editing || this.latestSaveOpId !== opId) {
+          return {
+            ...this.view,
+            settingsSaved: false,
+            lastSaveOp: {
+              opId,
+              kind: "stale",
+              message: "Save result superseded or session changed.",
+            },
+          };
+        }
+        const errText = outcome.errors.join("\n");
+        if (outcome.applied) {
+          const appliedSettings = cloneSettings(outcome.settings);
+          if (this.updatePrefGen !== startUpdatePrefGen) {
+            appliedSettings.updates = { ...this.view.settings.updates };
+          }
+          this.adoptAuthoritativeSettings(appliedSettings, {
+            configErrors: errText,
+            configResult: "Applied",
+            settingsSaved: true,
+            lastSaveOp: { opId, kind: "succeeded", message: null },
+          });
+        } else {
+          // D-41: Rejected save must never replace effective settings or hotkey.
+          this.view = {
+            ...this.view,
+            configErrors: errText,
+            configResult: "",
+            settingsSaved: false,
+            lastSaveOp: { opId, kind: "rejected", message: errText || ui.configErrors },
+          };
+        }
+      } catch {
+        if (!valid() || this.latestSaveOpId !== opId) {
+          return {
+            ...this.view,
+            settingsSaved: false,
+            lastSaveOp: {
+              opId,
+              kind: "stale",
+              message: "Save result superseded or session changed.",
+            },
+          };
+        }
+        this.view = {
+          ...failClosed(this.view),
+          settingsSaved: false,
+          lastSaveOp: { opId, kind: "failed", message: ui.serviceUnavailable },
+        };
+      }
+      this.emit();
+      return this.view;
+    });
   }
 
   async openPreview(look: UserSettings["lock"]): Promise<OwnerView> {
@@ -1053,6 +1353,12 @@ class TauriBridge implements IpcBridge {
           display: look.display,
           dim_percent: look.dim_percent,
           show_clock: look.show_clock,
+          clock_24h: look.clock_24h,
+          show_date: look.show_date,
+          show_unlock_hint: look.show_unlock_hint,
+          background_color: look.background_color,
+          text_color: look.text_color,
+          text_opacity: look.text_opacity,
           message: look.message,
         },
       });
@@ -1087,31 +1393,98 @@ class TauriBridge implements IpcBridge {
   }
 
   async confirmSensitiveChange(approved = true): Promise<OwnerView> {
-    const pending = this.view.pendingConfirmation;
-    if (!pending || !approved) {
-      return this.cancelSensitiveConfirmation();
-    }
-    try {
-      const { invoke } = await import("@tauri-apps/api/core");
-      await invoke("save_settings", { settings: pending.settings });
-      this.view = {
-        ...this.view,
-        settings: cloneSettings(pending.settings),
-        pendingConfirmation: null,
-        confirmError: null,
-        settingsSaved: true,
-      };
-      this.emit();
-    } catch {
-      this.view = {
-        ...this.view,
-        pendingConfirmation: null,
-        confirmError: ui.confirmSensitiveFailed,
-        settingsSaved: false,
-      };
-      this.emit();
-    }
-    return this.view;
+    const opId = ++this.nextOpId;
+    this.latestSaveOpId = opId;
+    const valid = this.guard();
+    return this.enqueueWrite(async () => {
+      if (!valid() || this.latestSaveOpId !== opId) {
+        return {
+          ...this.view,
+          settingsSaved: false,
+          lastSaveOp: {
+            opId,
+            kind: "stale",
+            message: "Confirmation result superseded or session changed.",
+          },
+        };
+      }
+      const pending = this.view.pendingConfirmation;
+      if (!pending || !approved) {
+        return this.cancelSensitiveConfirmation();
+      }
+      if (!this.view.editing) {
+        return {
+          ...this.view,
+          settingsSaved: false,
+          lastSaveOp: { opId, kind: "unavailable", message: ui.lockedBanner },
+        };
+      }
+      const startUpdatePrefGen = this.updatePrefGen;
+      const payload = cloneSettings(pending.settings);
+      payload.updates = { ...this.view.settings.updates };
+      try {
+        const { invoke } = await import("@tauri-apps/api/core");
+        const outcome = await invoke<SettingsSaveDto>("save_settings", {
+          settings: payload,
+        });
+        if (!valid() || !this.view.editing || this.latestSaveOpId !== opId) {
+          return {
+            ...this.view,
+            settingsSaved: false,
+            lastSaveOp: {
+              opId,
+              kind: "stale",
+              message: "Confirmation result superseded or session changed.",
+            },
+          };
+        }
+        const errText = outcome.errors.join("\n");
+        if (outcome.applied) {
+          const appliedSettings = cloneSettings(outcome.settings);
+          if (this.updatePrefGen !== startUpdatePrefGen) {
+            appliedSettings.updates = { ...this.view.settings.updates };
+          }
+          this.adoptAuthoritativeSettings(appliedSettings, {
+            pendingConfirmation: null,
+            confirmError: null,
+            configErrors: "",
+            settingsSaved: true,
+            lastSaveOp: { opId, kind: "succeeded", message: null },
+          });
+        } else {
+          this.view = {
+            ...this.view,
+            pendingConfirmation: null,
+            confirmError: errText || ui.confirmSensitiveFailed,
+            configErrors: errText,
+            settingsSaved: false,
+            lastSaveOp: { opId, kind: "rejected", message: errText || ui.confirmSensitiveFailed },
+          };
+        }
+        this.emit();
+      } catch {
+        if (!valid() || this.latestSaveOpId !== opId) {
+          return {
+            ...this.view,
+            settingsSaved: false,
+            lastSaveOp: {
+              opId,
+              kind: "stale",
+              message: "Confirmation result superseded or session changed.",
+            },
+          };
+        }
+        this.view = {
+          ...this.view,
+          pendingConfirmation: null,
+          confirmError: ui.confirmSensitiveFailed,
+          settingsSaved: false,
+          lastSaveOp: { opId, kind: "failed", message: ui.confirmSensitiveFailed },
+        };
+        this.emit();
+      }
+      return this.view;
+    });
   }
 
   cancelSensitiveConfirmation(): OwnerView {
@@ -1126,29 +1499,42 @@ class TauriBridge implements IpcBridge {
   }
 
   private async acceptOnService() {
+    const valid = this.guard();
     try {
       const { invoke } = await import("@tauri-apps/api/core");
       const dto = await invoke<ViewDto>("accept_config");
+      if (!valid() || dto.seq < this.seq) return;
       this.apply(dto);
+      const startPrefGen = this.updatePrefGen;
       const settings = await invoke<UserSettings>("get_settings");
-      if (!this.view.locked && !this.view.configOffer) {
-        this.view = { ...this.view, settings, configResult: "Applied" };
+      if (
+        valid() &&
+        this.seq === dto.seq &&
+        this.updatePrefGen === startPrefGen &&
+        !this.view.locked &&
+        !this.view.configOffer
+      ) {
+        this.adoptAuthoritativeSettings(settings, { configResult: "Applied" });
         this.emit();
       }
     } catch {
+      if (!valid()) return;
       this.view = failClosed(this.view);
       this.emit();
     }
   }
 
   private async declineOnService() {
+    const valid = this.guard();
     try {
       const { invoke } = await import("@tauri-apps/api/core");
       const dto = await invoke<ViewDto>("decline_config");
+      if (!valid() || dto.seq < this.seq) return;
       this.apply(dto);
       this.view = { ...this.view, configResult: "Kept" };
       this.emit();
     } catch {
+      if (!valid()) return;
       this.view = failClosed(this.view);
       this.emit();
     }
@@ -1157,6 +1543,7 @@ class TauriBridge implements IpcBridge {
   quit(): OwnerView {
     this.view = { ...this.view, quit: true, serviceStop: false };
     this.emit();
+    this.dispose();
     void import("@tauri-apps/api/core").then(({ invoke }) => invoke("quit_app"));
     return this.view;
   }
@@ -1165,6 +1552,41 @@ class TauriBridge implements IpcBridge {
     this.view = { ...this.view, failClosedAcknowledged: true, lockError: null };
     this.emit();
     return this.view;
+  }
+
+  async revealPin(): Promise<{ pin: string | null; error: string | null }> {
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      const pin = await invoke<string>("reveal_pin");
+      return { pin, error: null };
+    } catch (err) {
+      return {
+        pin: null,
+        error: typeof err === "string" ? err : "Could not retrieve the saved PIN.",
+      };
+    }
+  }
+
+  async getAutostart(): Promise<boolean | null> {
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      return await invoke<boolean>("get_autostart");
+    } catch {
+      return null;
+    }
+  }
+
+  async setAutostart(enabled: boolean): Promise<{ enabled: boolean; error: string | null }> {
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      const actual = await invoke<boolean>("set_autostart", { enabled });
+      return { enabled: actual, error: null };
+    } catch (err) {
+      return {
+        enabled: !enabled,
+        error: typeof err === "string" ? err : "Could not update startup setting.",
+      };
+    }
   }
 
   async exportDiagnostics(): Promise<OwnerView> {
@@ -1186,11 +1608,15 @@ class TauriBridge implements IpcBridge {
       update: { ...this.view.update, status: "checking", error: null },
     };
     this.emit();
+    const valid = this.guard();
+    const telemetryId = ++this.telemetryGen;
     try {
       const { invoke } = await import("@tauri-apps/api/core");
       const dto = await invoke<UpdateDto>("check_updates");
-      this.applyUpdate(dto);
+      if (!valid() || telemetryId !== this.telemetryGen) return this.view;
+      this.applyUpdateTelemetry(dto);
     } catch {
+      if (!valid()) return this.view;
       this.view = failClosed(this.view);
       this.emit();
     }
@@ -1198,13 +1624,17 @@ class TauriBridge implements IpcBridge {
   }
 
   async installUpdate(confirmDowngrade: boolean): Promise<OwnerView> {
+    const valid = this.guard();
+    const telemetryId = ++this.telemetryGen;
     try {
       const { invoke } = await import("@tauri-apps/api/core");
       const dto = await invoke<UpdateDto>("install_update", {
         confirmDowngrade,
       });
-      this.applyUpdate(dto);
+      if (!valid() || telemetryId !== this.telemetryGen) return this.view;
+      this.applyUpdateTelemetry(dto);
     } catch {
+      if (!valid()) return this.view;
       this.view = failClosed(this.view);
       this.emit();
     }
@@ -1212,38 +1642,72 @@ class TauriBridge implements IpcBridge {
   }
 
   async setUpdateChannel(channel: UpdateChannelName): Promise<OwnerView> {
-    try {
-      const { invoke } = await import("@tauri-apps/api/core");
-      const dto = await invoke<UpdateDto>("set_update_channel", { channel });
-      this.applyUpdate(dto);
-    } catch {
-      this.view = failClosed(this.view);
-      this.emit();
-    }
-    return this.view;
+    const valid = this.guard();
+    return this.enqueueWrite(async () => {
+      if (!valid() || !this.view.editing) return this.view;
+      const prefId = ++this.prefCmdGen;
+      try {
+        const { invoke } = await import("@tauri-apps/api/core");
+        const dto = await invoke<UpdateDto>("set_update_channel", { channel });
+        if (!valid() || prefId !== this.prefCmdGen) return this.view;
+        this.applyUpdatePreferences(dto);
+      } catch {
+        if (!valid()) return this.view;
+        this.view = failClosed(this.view);
+        this.emit();
+      }
+      return this.view;
+    });
   }
 
   async setUpdateAutoCheck(autoCheck: boolean): Promise<OwnerView> {
-    try {
-      const { invoke } = await import("@tauri-apps/api/core");
-      const dto = await invoke<UpdateDto>("set_update_auto_check", { autoCheck });
-      this.applyUpdate(dto);
-    } catch {
-      this.view = failClosed(this.view);
-      this.emit();
-    }
-    return this.view;
+    const valid = this.guard();
+    return this.enqueueWrite(async () => {
+      if (!valid() || !this.view.editing) return this.view;
+      const prefId = ++this.prefCmdGen;
+      try {
+        const { invoke } = await import("@tauri-apps/api/core");
+        const dto = await invoke<UpdateDto>("set_update_auto_check", { autoCheck });
+        if (!valid() || prefId !== this.prefCmdGen) return this.view;
+        this.applyUpdatePreferences(dto);
+      } catch {
+        if (!valid()) return this.view;
+        this.view = failClosed(this.view);
+        this.emit();
+      }
+      return this.view;
+    });
   }
 
-  private applyUpdate(dto: UpdateDto) {
-    const channel: UpdateChannelName = dto.channel === "dev" ? "dev" : "stable";
+  // D-51: Centralize authoritative settings adoption so initial load, accepted external offers,
+  // reconnects, and verified saves always project channel/auto_check atomically into both models.
+  private adoptAuthoritativeSettings(settings: UserSettings, extra: Partial<OwnerView> = {}) {
+    const cloned = cloneSettings(settings);
+    const syncedChannel: UpdateChannelName =
+      cloned.updates.channel === "dev" ? "dev" : "stable";
+    ++this.updatePrefGen;
+    this.view = {
+      ...this.view,
+      ...extra,
+      settings: cloned,
+      configHotkey: cloned.lock.hotkey,
+      update: {
+        ...this.view.update,
+        channel: syncedChannel,
+        autoCheck: cloned.updates.auto_check,
+      },
+    };
+  }
+
+  // D-51: Telemetry events and check/install responses NEVER mutate committed update preferences
+  // or supersede active preference commands.
+  private applyUpdateTelemetry(dto: UpdateDto) {
     this.view = {
       ...this.view,
       update: {
-        channel,
-        autoCheck: dto.auto_check,
+        ...this.view.update,
         status: dto.status as UpdateView["status"],
-        currentVersion: dto.current_version,
+        currentVersion: dto.current_version || this.view.update.currentVersion,
         availableVersion: dto.available_version,
         notes: dto.notes,
         publishedAt: dto.published_at ?? null,
@@ -1255,38 +1719,221 @@ class TauriBridge implements IpcBridge {
     this.emit();
   }
 
-  private async refresh() {
+  private applyUpdatePreferences(dto: UpdateDto) {
+    const isError = dto.status === "error" && Boolean(dto.error);
+    if (isError) {
+      this.view = {
+        ...this.view,
+        update: {
+          ...this.view.update,
+          status: "error",
+          error: dto.error,
+        },
+      };
+      this.emit();
+      return;
+    }
+    ++this.updatePrefGen;
+    const channel: UpdateChannelName = dto.channel === "dev" ? "dev" : "stable";
+    this.view = {
+      ...this.view,
+      settings: {
+        ...this.view.settings,
+        updates: {
+          channel,
+          auto_check: dto.auto_check,
+        },
+      },
+      update: {
+        ...this.view.update,
+        channel,
+        autoCheck: dto.auto_check,
+        status: dto.status as UpdateView["status"],
+        currentVersion: dto.current_version || this.view.update.currentVersion,
+        availableVersion: dto.available_version,
+        notes: dto.notes,
+        publishedAt: dto.published_at ?? null,
+        lastCheckedUtcMs: dto.last_checked_utc_ms ?? null,
+        isDowngrade: dto.is_downgrade,
+        error: dto.error,
+      },
+    };
+    this.emit();
+  }
+
+  private dispose() {
+    ++this.generation;
+    for (const cancel of this.stop.splice(0)) cancel();
+    this.view = failClosed(this.view);
+  }
+
+  async recheck() {
+    if (this.checking || this.view.quit) return;
+    if (!this.stop.length) return this.listen(++this.generation);
+    await this.refresh(this.generation, true);
+  }
+
+  private async refresh(generation: number, explicit: boolean) {
+    const eventId = ++this.ownerEventGen;
+    this.checking = true;
     try {
       const { invoke } = await import("@tauri-apps/api/core");
-      const dto = await invoke<ViewDto>("owner_view");
-      this.apply(dto);
-      const settings = await invoke<UserSettings>("get_settings");
-      this.view = { ...this.view, settings };
-      this.emit();
-      const upd = await invoke<UpdateDto>("update_state");
-      this.applyUpdate(upd);
+      const dto = await invoke<ViewDto>(explicit ? "refresh_owner_view" : "owner_view");
+      if (generation !== this.generation || this.ownerEventGen !== eventId) return;
+      this.apply(dto, { trustedEstablish: !explicit });
     } catch {
+      if (generation !== this.generation || this.ownerEventGen !== eventId) return;
       this.view = failClosed(this.view);
       this.emit();
+    } finally {
+      this.checking = false;
     }
   }
 
-  private async listen() {
+  private async loadSettings(generation: number, seq: number) {
+    const readId = ++this.settingsReadId;
+    const current = () => readId === this.settingsReadId && generation === this.generation && seq === this.seq && !this.view.locked;
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      if (!current()) return;
+      const startPrefGen = this.updatePrefGen;
+      const settings = cloneSettings(await invoke<UserSettings>("get_settings"));
+      if (!current() || this.updatePrefGen !== startPrefGen) return;
+      this.adoptAuthoritativeSettings(settings, {
+        settingsLoaded: true,
+        editing: !this.view.configOffer,
+      });
+      this.emit();
+      const telemetryId = this.telemetryGen;
+      const upd = await invoke<UpdateDto>("update_state");
+      if (current() && telemetryId === this.telemetryGen) this.applyUpdateTelemetry(upd);
+    } catch {
+      if (current() && !this.view.settingsLoaded) {
+        ++this.validity;
+        this.view = failClosed(this.view);
+        this.emit();
+      }
+    }
+  }
+
+  private async listen(generation: number) {
+    const pending: Array<() => void> = [];
+    this.checking = true;
     try {
       const { listen } = await import("@tauri-apps/api/event");
-      await listen<ViewDto>("owner-view", (event) => {
-        this.apply(event.payload);
-      });
-      await listen<UpdateDto>("update-state", (event) => {
-        this.applyUpdate(event.payload);
-      });
+      pending.push(await listen<ViewDto>("owner-view", (event) => {
+        if (generation === this.generation) this.apply(event.payload, { fromEvent: true });
+      }));
+      pending.push(await listen<void>("owner-session", () => {
+        if (generation !== this.generation) return;
+        ++this.validity;
+        ++this.settingsReadId;
+        this.view = failClosed(this.view);
+        this.emit();
+        void this.refresh(generation, false);
+      }));
+      pending.push(await listen<UpdateDto>("update-state", (event) => {
+        if (generation === this.generation) this.applyUpdateTelemetry(event.payload);
+      }));
+      if (generation !== this.generation) return;
+      this.stop = pending.splice(0);
+      await this.refresh(generation, false);
     } catch {
+      if (generation !== this.generation) return;
       this.view = failClosed(this.view);
       this.emit();
+    } finally {
+      for (const cancel of pending) cancel();
+      this.checking = false;
     }
   }
 
-  private apply(dto: ViewDto) {
+  private apply(dto: ViewDto, options: { trustedEstablish?: boolean; fromEvent?: boolean } = {}) {
+    if (this.view.quit) return;
+    // D-56: Validate canonical publisher identity, sequence, and transport BEFORE
+    // mutating active publisher state or advancing ownerEventGen. Only trusted
+    // session/subscription initialization (owner_view) may establish or replace a
+    // publisher identity; rejected unrelated events MUST NOT invalidate in-flight
+    // trusted establishment.
+    const rawPubProvided = dto?.publisher_id !== undefined;
+    const validPub = rawPubProvided ? canonicalPublisherId(dto.publisher_id) : null;
+    if (rawPubProvided && validPub === null) {
+      // Malformed / whitespace / blank publisher_id MUST NOT retire or displace active publisher.
+      return;
+    }
+    if (!Number.isSafeInteger(dto?.seq) || dto.seq < 0) {
+      if (options.fromEvent) {
+        ++this.ownerEventGen;
+      }
+      ++this.validity; this.view = failClosed(this.view);
+      this.emit();
+      return;
+    }
+    if (this.publisherId !== null && validPub === null) {
+      return;
+    }
+    const transportOk =
+      dto.transport === undefined ? dto.service_running === true : dto.transport === "connected";
+    const connected = transportOk && dto.service_running === true;
+    const known =
+      connected &&
+      typeof dto.state === "string" &&
+      Object.hasOwn(labels, dto.state) &&
+      dto.locked === (dto.state !== "Unlocked");
+    if (validPub !== null) {
+      if (this.supersededPublishers.has(validPub)) return;
+      if (this.publisherId !== validPub) {
+        if (!options.trustedEstablish) {
+          // Ordinary events or non-establishing responses MUST NOT establish or replace a publisher
+          // and MUST NOT advance ownerEventGen to invalidate an in-flight trusted establishment.
+          return;
+        }
+        if (this.publisherId !== null) {
+          // Require a valid non-negative integer sequence and valid connected/known payload
+          // before retiring the active publisher epoch.
+          if (dto?.seq === undefined || !known) {
+            ++this.validity; this.view = failClosed(this.view);
+            this.emit();
+            return;
+          }
+          this.supersededPublishers.add(this.publisherId);
+        }
+        this.seq = 0;
+        this.lastSeqDtoKey = null;
+        this.publisherId = validPub;
+      }
+    }
+    if (dto?.seq !== undefined) {
+      const dtoKey = JSON.stringify({
+        transport: dto.transport ?? null,
+        service_running: dto.service_running,
+        locked: dto.locked,
+        state: dto.state,
+        service_version: dto.service_version ?? null,
+        lock_source: dto.lock_source ?? null,
+      });
+      if (dto.seq < this.seq) return;
+      const trustedRetry = options.trustedEstablish && known && this.view.state === "Unknown"
+        && dtoKey === this.lastSeqDtoKey;
+      if (dto.seq === this.seq && this.lastSeqDtoKey !== null && !trustedRetry) {
+        if (dtoKey === this.lastSeqDtoKey) return;
+        // Contradictory duplicate sequence: fail closed instead of overwriting with unverified state.
+        if (options.fromEvent) {
+          ++this.ownerEventGen;
+        }
+        ++this.validity; this.view = failClosed(this.view);
+        this.emit();
+        return;
+      }
+      this.seq = dto.seq;
+      this.lastSeqDtoKey = dtoKey;
+    }
+    if (options.fromEvent) {
+      ++this.ownerEventGen;
+    }
+    const state = known ? dto.state! : "Unknown";
+    if (state !== "Unlocked") ++this.validity;
+    const loaded = state === "Unlocked" && this.view.settingsLoaded && !this.view.locked;
     const source = dto.lock_source;
     const sources =
       source && !this.view.sources.split(",").includes(source)
@@ -1296,24 +1943,29 @@ class TauriBridge implements IpcBridge {
         : this.view.sources;
     this.view = {
       ...this.view,
-      serviceRunning: dto.service_running,
-      locked: dto.locked || !dto.service_running,
-      state: dto.service_running ? dto.state : "Locked",
-      lockSource: source,
+      serviceRunning: connected,
+      transport: dto.transport,
+      locked: state !== "Unlocked",
+      state,
+      settingsLoaded: loaded,
+      settingsSaved: false,
+      lockSource: known ? source : null,
       sources,
-      serviceVersion: dto.service_version ?? this.view.serviceVersion,
-      lastSelfCheckUtcMs: dto.last_self_check_utc_ms ?? this.view.lastSelfCheckUtcMs,
+      serviceVersion: known ? dto.service_version ?? null : null,
+      lastSelfCheckUtcMs: known ? dto.last_self_check_utc_ms ?? null : null,
       serviceStop: false,
       notice: dto.notice ?? this.view.notice,
       configErrors: dto.config_errors ?? this.view.configErrors,
       configOffer: dto.config_offer ?? this.view.configOffer,
       configHotkey: dto.config_hotkey ?? this.view.configHotkey,
-      editing: dto.service_running && !dto.locked && !(dto.config_offer ?? this.view.configOffer),
+      editing: loaded && !(dto.config_offer ?? this.view.configOffer),
     };
     this.emit();
+    if (!loaded && state === "Unlocked") void this.loadSettings(this.generation, this.seq);
   }
 
   private emit() {
+    if (this.view.transport === "unavailable") ++this.validity;
     for (const listener of this.listeners) {
       listener(this.view);
     }
@@ -1321,9 +1973,12 @@ class TauriBridge implements IpcBridge {
 }
 
 interface ViewDto {
+  publisher_id?: string;
+  seq: number;
+  transport: OwnerView["transport"];
   service_running: boolean;
   locked: boolean;
-  state: string;
+  state: string | null;
   lock_source: string | null;
   status_line: string;
   service_line: string;

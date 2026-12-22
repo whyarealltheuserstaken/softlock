@@ -1,0 +1,1059 @@
+{
+  "scope": "main Vite production build, mocked Tauri IPC, no Windows actions",
+  "edge": "159.0.4402.55",
+  "errors": [],
+  "initial": {
+    "ipcBridge": "tauri",
+    "platformSupport": "ready",
+    "lockSource": "",
+    "sources": "",
+    "setPin": "0",
+    "quit": "no",
+    "serviceStop": "false",
+    "locked": "off",
+    "notice": "",
+    "editing": "on",
+    "configOffer": "none",
+    "configHotkey": "Ctrl+Alt+Shift+L",
+    "configResult": "",
+    "hardLock": "0",
+    "displayMode": "opaque",
+    "dimPercent": "50",
+    "showClock": "on",
+    "batteryFloor": "15",
+    "heatCheck": "auto",
+    "previewCount": "0",
+    "serviceVersion": "0.1.0",
+    "updateChannel": "stable",
+    "updateStatus": "idle",
+    "updateAutoCheck": "on",
+    "unlockMethods": "windows_hello",
+    "confirmPending": "no",
+    "pauseEnabled": "off",
+    "pauseCount": "0",
+    "failClosedAck": "yes",
+    "diskEncryption": "unknown"
+  },
+  "sections": [
+    "Status",
+    "Lock screen",
+    "Unlock methods",
+    "Keep awake & online",
+    "Pause apps",
+    "Hardening",
+    "Updates",
+    "About service"
+  ],
+  "startupReadFailureShowsOff": true,
+  "matrix": [
+    {
+      "width": 320,
+      "mode": "light",
+      "state": "Unlocked",
+      "label": "SoftLock is off",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 320,
+      "mode": "light",
+      "state": "Arming",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 320,
+      "mode": "light",
+      "state": "Locked",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 320,
+      "mode": "light",
+      "state": "Unlocking",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 320,
+      "mode": "light",
+      "state": "FailingClosed",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 320,
+      "mode": "light",
+      "state": "OsLocked",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 320,
+      "mode": "light",
+      "state": "Recovering",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 320,
+      "mode": "light",
+      "state": "Unknown",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 320,
+      "mode": "dark",
+      "state": "Unlocked",
+      "label": "SoftLock is off",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 320,
+      "mode": "dark",
+      "state": "Arming",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 320,
+      "mode": "dark",
+      "state": "Locked",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 320,
+      "mode": "dark",
+      "state": "Unlocking",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 320,
+      "mode": "dark",
+      "state": "FailingClosed",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 320,
+      "mode": "dark",
+      "state": "OsLocked",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 320,
+      "mode": "dark",
+      "state": "Recovering",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 320,
+      "mode": "dark",
+      "state": "Unknown",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 400,
+      "mode": "light",
+      "state": "Unlocked",
+      "label": "SoftLock is off",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 400,
+      "mode": "light",
+      "state": "Arming",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 400,
+      "mode": "light",
+      "state": "Locked",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 400,
+      "mode": "light",
+      "state": "Unlocking",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 400,
+      "mode": "light",
+      "state": "FailingClosed",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 400,
+      "mode": "light",
+      "state": "OsLocked",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 400,
+      "mode": "light",
+      "state": "Recovering",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 400,
+      "mode": "light",
+      "state": "Unknown",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 400,
+      "mode": "dark",
+      "state": "Unlocked",
+      "label": "SoftLock is off",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 400,
+      "mode": "dark",
+      "state": "Arming",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 400,
+      "mode": "dark",
+      "state": "Locked",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 400,
+      "mode": "dark",
+      "state": "Unlocking",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 400,
+      "mode": "dark",
+      "state": "FailingClosed",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 400,
+      "mode": "dark",
+      "state": "OsLocked",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 400,
+      "mode": "dark",
+      "state": "Recovering",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 400,
+      "mode": "dark",
+      "state": "Unknown",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 600,
+      "mode": "light",
+      "state": "Unlocked",
+      "label": "SoftLock is off",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 600,
+      "mode": "light",
+      "state": "Arming",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 600,
+      "mode": "light",
+      "state": "Locked",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 600,
+      "mode": "light",
+      "state": "Unlocking",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 600,
+      "mode": "light",
+      "state": "FailingClosed",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 600,
+      "mode": "light",
+      "state": "OsLocked",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 600,
+      "mode": "light",
+      "state": "Recovering",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 600,
+      "mode": "light",
+      "state": "Unknown",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 600,
+      "mode": "dark",
+      "state": "Unlocked",
+      "label": "SoftLock is off",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 600,
+      "mode": "dark",
+      "state": "Arming",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 600,
+      "mode": "dark",
+      "state": "Locked",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 600,
+      "mode": "dark",
+      "state": "Unlocking",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 600,
+      "mode": "dark",
+      "state": "FailingClosed",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 600,
+      "mode": "dark",
+      "state": "OsLocked",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 600,
+      "mode": "dark",
+      "state": "Recovering",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 600,
+      "mode": "dark",
+      "state": "Unknown",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 720,
+      "mode": "light",
+      "state": "Unlocked",
+      "label": "SoftLock is off",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 720,
+      "mode": "light",
+      "state": "Arming",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 720,
+      "mode": "light",
+      "state": "Locked",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 720,
+      "mode": "light",
+      "state": "Unlocking",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 720,
+      "mode": "light",
+      "state": "FailingClosed",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 720,
+      "mode": "light",
+      "state": "OsLocked",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 720,
+      "mode": "light",
+      "state": "Recovering",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 720,
+      "mode": "light",
+      "state": "Unknown",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 720,
+      "mode": "dark",
+      "state": "Unlocked",
+      "label": "SoftLock is off",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 720,
+      "mode": "dark",
+      "state": "Arming",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 720,
+      "mode": "dark",
+      "state": "Locked",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 720,
+      "mode": "dark",
+      "state": "Unlocking",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 720,
+      "mode": "dark",
+      "state": "FailingClosed",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 720,
+      "mode": "dark",
+      "state": "OsLocked",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 720,
+      "mode": "dark",
+      "state": "Recovering",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 720,
+      "mode": "dark",
+      "state": "Unknown",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 800,
+      "mode": "light",
+      "state": "Unlocked",
+      "label": "SoftLock is off",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 800,
+      "mode": "light",
+      "state": "Arming",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 800,
+      "mode": "light",
+      "state": "Locked",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 800,
+      "mode": "light",
+      "state": "Unlocking",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 800,
+      "mode": "light",
+      "state": "FailingClosed",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 800,
+      "mode": "light",
+      "state": "OsLocked",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 800,
+      "mode": "light",
+      "state": "Recovering",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 800,
+      "mode": "light",
+      "state": "Unknown",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 800,
+      "mode": "dark",
+      "state": "Unlocked",
+      "label": "SoftLock is off",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 800,
+      "mode": "dark",
+      "state": "Arming",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 800,
+      "mode": "dark",
+      "state": "Locked",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 800,
+      "mode": "dark",
+      "state": "Unlocking",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 800,
+      "mode": "dark",
+      "state": "FailingClosed",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 800,
+      "mode": "dark",
+      "state": "OsLocked",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 800,
+      "mode": "dark",
+      "state": "Recovering",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 800,
+      "mode": "dark",
+      "state": "Unknown",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 1024,
+      "mode": "light",
+      "state": "Unlocked",
+      "label": "SoftLock is off",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 1024,
+      "mode": "light",
+      "state": "Arming",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 1024,
+      "mode": "light",
+      "state": "Locked",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 1024,
+      "mode": "light",
+      "state": "Unlocking",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 1024,
+      "mode": "light",
+      "state": "FailingClosed",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 1024,
+      "mode": "light",
+      "state": "OsLocked",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 1024,
+      "mode": "light",
+      "state": "Recovering",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 1024,
+      "mode": "light",
+      "state": "Unknown",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 1024,
+      "mode": "dark",
+      "state": "Unlocked",
+      "label": "SoftLock is off",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 1024,
+      "mode": "dark",
+      "state": "Arming",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 1024,
+      "mode": "dark",
+      "state": "Locked",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 1024,
+      "mode": "dark",
+      "state": "Unlocking",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 1024,
+      "mode": "dark",
+      "state": "FailingClosed",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 1024,
+      "mode": "dark",
+      "state": "OsLocked",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 1024,
+      "mode": "dark",
+      "state": "Recovering",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    },
+    {
+      "width": 1024,
+      "mode": "dark",
+      "state": "Unknown",
+      "label": "SoftLock is on",
+      "lockEnabled": true,
+      "startupEnabled": true,
+      "overflow": false
+    }
+  ],
+  "lateDisplay": 1,
+  "visibleBefore": 1,
+  "visibleAfter": 0,
+  "preview": {
+    "request": {
+      "display": "opaque",
+      "dim_percent": 50,
+      "show_clock": true,
+      "clock_24h": true,
+      "show_date": true,
+      "show_unlock_hint": true,
+      "background_color": "#FFFFFF",
+      "text_color": "#FFFFFF",
+      "text_opacity": 30,
+      "message": ""
+    }
+  },
+  "sizes": [
+    {
+      "width": 1280,
+      "scrollWidth": 1280,
+      "scrollHeight": 4588,
+      "lockY": 145.890625
+    },
+    {
+      "width": 800,
+      "scrollWidth": 800,
+      "scrollHeight": 5098,
+      "lockY": 145.890625
+    },
+    {
+      "width": 720,
+      "scrollWidth": 720,
+      "scrollHeight": 5191,
+      "lockY": 652.890625
+    },
+    {
+      "width": 600,
+      "scrollWidth": 600,
+      "scrollHeight": 5467,
+      "lockY": 652.890625
+    },
+    {
+      "width": 400,
+      "scrollWidth": 400,
+      "scrollHeight": 6596,
+      "lockY": 710.78125
+    },
+    {
+      "width": 320,
+      "scrollWidth": 320,
+      "scrollHeight": 7846,
+      "lockY": 710.78125
+    }
+  ],
+  "failedExportMessages": 0,
+  "staleAutoCheck": {
+    "displayed": false,
+    "sent": true
+  },
+  "wizard": [
+    {
+      "step": 1,
+      "heading": "Welcome",
+      "focus": "open-wizard"
+    },
+    {
+      "step": 2,
+      "heading": "Background service and admin rights",
+      "focus": "wizard-next"
+    },
+    {
+      "step": 3,
+      "heading": "Fail-closed disclosure",
+      "focus": "wizard-next"
+    },
+    {
+      "step": 4,
+      "heading": "Unlock methods",
+      "focus": "wizard-next"
+    },
+    {
+      "step": 5,
+      "heading": "Lock hotkey",
+      "focus": "wizard-next"
+    },
+    {
+      "step": 6,
+      "heading": "Display mode and live preview",
+      "focus": "wizard-next"
+    },
+    {
+      "step": 7,
+      "heading": "Keep awake, online, and background apps",
+      "focus": "wizard-next"
+    },
+    {
+      "step": 8,
+      "heading": "Takeover options",
+      "focus": "wizard-next"
+    },
+    {
+      "step": 9,
+      "heading": "Disk-encryption check",
+      "focus": "wizard-next"
+    },
+    {
+      "step": 10,
+      "heading": "Guided 10-second test lock"
+    }
+  ],
+  "prechecked": true,
+  "hello": "Windows Hello is detected and ready on this computer.",
+  "testResult": [
+    "Test lock completed and returned cleanly."
+  ],
+  "stateAtTest": "off",
+  "callTrace": [
+    "owner_view",
+    "get_settings",
+    "update_state",
+    "platform_status",
+    "get_autostart",
+    "plugin:event|listen",
+    "plugin:event|listen",
+    "lock_from_app"
+  ],
+  "rejectedSaveWizardCount": 0,
+  "rejection": [
+    "Review mock • service refused save"
+  ],
+  "failedPin": [
+    "Settings saved"
+  ],
+  "states": {
+    "Unlocked": "SoftLock is off",
+    "Arming": "SoftLock is on",
+    "Locked": "SoftLock is on",
+    "Unlocking": "SoftLock is on",
+    "FailingClosed": "SoftLock is on",
+    "OsLocked": "SoftLock is on",
+    "Recovering": "SoftLock is on"
+  },
+  "lightAxe": [],
+  "darkAxe": []
+}

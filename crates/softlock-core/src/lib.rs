@@ -88,7 +88,8 @@ pub use pin::{
     hash_softlock_pin, verify_softlock_pin,
 };
 pub use platform::{
-    AwakeGuard, AwakeRequest, CapabilityReport, Credentials, DiskEncryption, DisplayMode,
+    AwakeGuard, AwakeRequest, CapabilityReport, Credentials, DEFAULT_LOCK_BG_COLOR,
+    DEFAULT_LOCK_TEXT_COLOR, DEFAULT_LOCK_TEXT_OPACITY, DiskEncryption, DisplayMode,
     EncryptionStatus, GuardError, GuardHealth, HardenError, Hardening, HardeningConfig,
     HardeningPlan, InputGuard, LockScreenLook, OsLockError, Overlay, OverlayError, OverlayHealth,
     PassthroughTarget, PhysicalInputSink, PlannedChange, Platform, PolicySetting, PolicySettings,

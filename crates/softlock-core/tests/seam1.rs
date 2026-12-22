@@ -2930,6 +2930,7 @@ fn lock_screen_look_maps_every_display_mode_and_round_trips_toml() {
                 display: expected_mode,
                 message: Some("Agent build running".to_string()),
                 show_clock: false,
+                ..LockScreenLook::default()
             }
         );
     }

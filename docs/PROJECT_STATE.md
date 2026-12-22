@@ -1,0 +1,31 @@
+> 2026-12-22 · ACTIVE DEVELOPMENT CLOSED · RELEASE HOLD · Draft #136 to main. Frozen source 30a1499, Neon RC-VERIFY PASS WITH CONCERNS for hosted CI only. No active implementation. Physical qualification blocked by owner. No install, merge, tag or publication. Read docs/RELEASE_HOLD.md from repository root first. Earlier status and assignments are historical.
+
+> Closure update 16:28 PST · #135 30a1499 all six hosted workflows passed. D-38 hosted fixture passed, D-47 hosted 41–103 ms, D-61 hosted journal passed. See docs/testing/Closure/README.md. RC-VERIFY and physical qualification remain open. No installation approval.
+
+> Release closure · 21 Dec 2026. Draft #135 codex/closure-rehearsal 30a1499f7907cf407a3cfda0253cfc26876d97bf. Local unsigned rehearsal MSI verified. No acceptance, personal installation, main or publication. Owner directs hosted CI only. Physical tests blocked. 130/132/133 accepted with concerns. 134 D-14 first migration required changes, implemented at 9adc6b6 awaiting independent review. D-56/57 author tests green. D-39/60 retested. D-38/47/61 require qualification disposition. Earlier entries historical. [Review](development/reviews/Closure.md) · [Log and next action](development/logs/Closure.md)
+
+> R11-C2 · 21 Dec 2026 · Freeze. 130 accepted with concerns. 134 D-14 confirmed, D-60 verified, D-61 journal blocked. 132 D-56 and 133 D-57 require changes. D-39 UI fixture failure. No combined SHA, MSI, personal use or release. Earlier summaries historical. [Neon](development/assignments/R11-C3.md) · [Review and log](development/logs/R11-C2-review.md)
+
+> R11-C1 · 16 December 2026 · Freeze. #130 201f8ca PASS WITH CONCERNS D-59 development only. #132 4207dbe D-56, #133 286b8f4 D-57, #134 06aca17 D-14 and new D-60 REQUIRED CHANGES. D-38 candidate pass, D-47 open. No combined build, personal or public approval. Prior gates remain. [Neon](development/assignments/R11-C2.md) · [Review and log](development/logs/R11-C1-review.md)
+
+> R11 · 16 Dec 2026 · Feature freeze. #130 d30303c D-59 partial, #132 7031066 D-56 reopened, #133 886c31f D-57 reopened. All REQUIRED CHANGES. D-55 verified, D-58 loaded draft verified. D-14 reproduced and bounded storage approved. Neon assigned R11-C1. No combined SHA, MSI, personal use or release. Older summaries historical. [Assignment](development/assignments/R11.md) · [Log and reviews](development/logs/R11-01.md)
+
+> **R10 · 14 Dec 2026 · Current** — [Neon corrections](development/assignments/R10.md) · [Qualification](testing/R10/ALPHA.md) · [Evidence](testing/R10/README.md). #130 276a7c8, #132 eb9b961 and #133 053cdba REQUIRED CHANGES. Service-free visual review only. No combined candidate, private alpha or release. Prior intake historical.
+
+> **R9 · 13 Dec 2026 · Current** — [Neon corrections](development/assignments/R9.md) and [B-03C authorized](development/assignments/B-03C.md) · [Evidence](testing/R9/README.md). #130 4c6e823 and #132 a5196b9 REQUIRED CHANGES. Combined merge held. UI-only viewer tested. No physical or release approval. Earlier intake historical.
+
+> **R8 · 13 Dec 2026 · Current** — [Neon correction and integration gates](development/assignments/R8.md) · [Evidence](testing/R8/README.md). #130 456c745 and #132 eb12b5b REQUIRED CHANGES despite green workflows. UI-only Windows viewer tested. No combined build or release. Prior intake historical.
+
+> **R7 · 13 Dec 2026 · Current** — [Neon C3 and B-03B.1](development/assignments/R7.md) · [Evidence](testing/R7/README.md). #130 60aed8c and #132 27c8eb6 REQUIRED CHANGES. Separate UI-only visual review available. App.svelte conflict, no combined branch or release. Prior intake below historical.
+
+> **R6-C1 · 13 Dec 2026 · Current** — [Neon assignment](development/assignments/B-03B.md) · [matrix](development/R6-MATRIX.md). #131 91663cd PASS WITH CONCERNS for static mount on codex/r6-b03b. #130 6514c31 REQUIRED CHANGES on D-13. Neon owns production App.svelte exclusively for B-03B. Neon must address D-48 error duplication and D-49 resize focus in B-03B. Engineering continues separately. No combined build, physical qualification or release. Earlier snapshots below are historical.
+
+> **R6 · 13 Dec 2026 · [PR 130](development/reviews/PR130-01.md) 85e2417 and [PR 131](development/reviews/PR131-01.md) e94bbcb both REQUIRED CHANGES. Reviewed bases 3d8d3cb and 0b0260c respectively. Integration remains codex/r4-integration at 0b0260c663b03d64611bdcfbe8a04dbac3221bc4 plus R6 docs. No accepted combined code or physical qualification. D-39 verified. D-13 reopened. D-38/47 blocked. [Next coding work](development/assignments/R6-Neon.md). Older snapshots below are historical.**
+
+# R5 · 13 December 2026 · Neon implementation handoff
+GitHub whyarealltheuserstaken/softlock. Current release v0.1.11 and feat/apple-hig-ui-revamp 05dfb699e53a58efcfe9742944f1c212a36babc6, parent f9fd6c4a3d6377e5844a201c952d795efd58b917. Main 26178c7ba1d819e74dd8e300b025796d2f3ba266, two commits behind. PR [129](https://github.com/whyarealltheuserstaken/softlock/pull/129) open to main at release, no R4 implementation PR. Do not duplicate it or assume merged. Development version unchanged.
+
+- codex/r4-integration at R5 intake 172683ae34a7ed5d1a8b41b70cb98e822c752268 plus subsequent documentation. Contains R1–R3 materials and isolated B-01/B-02 through 5a5f60921518cb6be75149629dc609ceff8d4910. PASS WITH CONCERNS isolated only. All production paths unchanged from v0.1.11. No SL-01 here.
+- codex/r4-qa-sl01 3d8d3cb6cb8040fd54e2d900c0d3c4c53c2b3d90 carries SL-01 including D-36. BLOCKED for complete acceptance. Separate from UI. Common ancestor ffcdb65f6449679a51fcf352137ae16a4c685ee1. Historic ac03ce6 combined smoke is obsolete. No approved combined installer.
+- [R5 evidence](testing/R5.md) confirms partial protection/PIN fixes and reproduces D-8, D-13 and D-39. D-38 needs a disposable Windows runner. No new physical qualification, commercial signoff or R4 release. Source ancestry does not prove runtime parity.
+- Neon owns next engineering and UI slices. Codex reviews independently. No Neon changes reviewed yet. [Prompt](HANDOFF.md) · [assignment gates](development/INDEX.md) · [39 findings](development/R5-MATRIX.md) · [decisions](DECISIONS.md). Next isolate test fault, correct false outcomes and save drift, begin B-03A independently.

@@ -923,6 +923,7 @@ fn display_mode_battery_floor_and_heat_check_round_trip_to_toml() {
                 display: expected,
                 message: Some("Work in progress".to_string()),
                 show_clock: display != ScreenDisplay::Transparent,
+                ..LockScreenLook::default()
             }
         );
     }

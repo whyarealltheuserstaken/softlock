@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onDestroy } from "svelte";
   import product from "./strings/product-name.json";
   import ui from "./strings/ui.json";
   import { serviceTransparency } from "./strings/transparency";
@@ -23,11 +24,44 @@
   let failClosedChecked = $state(view.failClosedAcknowledged);
   let pinInput = $state("");
   let pinSaved = $state(false);
+  let pinPending = $state(false);
+  let pinError = $state<string | null>(null);
+  let pinAttemptSeq = 0;
+  let pinInputGen = 0;
+  let savePending = $state(false);
+  let saveError = $state<string | null>(null);
+  let saveAttemptSeq = 0;
   let testLockStarted = $state(false);
   let testLockCompleted = $state(false);
+  let observedLock = $state(false);
+
+  onDestroy(() => {
+    pinAttemptSeq++;
+    saveAttemptSeq++;
+  });
+
+  function goStep(next: number) {
+    pinAttemptSeq++;
+    saveAttemptSeq++;
+    pinPending = false;
+    savePending = false;
+    pinError = null;
+    saveError = null;
+    step = Math.max(1, Math.min(TOTAL_STEPS, next));
+  }
 
   $effect(() => {
-    if (testLockStarted && !view.locked && view.state === "Unlocked") {
+    if (!view.editing) {
+      pinInput = "";
+      pinSaved = false;
+    }
+    if (view.state === "Unknown") {
+      testLockStarted = false;
+      testLockCompleted = false;
+      observedLock = false;
+    }
+    if (testLockStarted && view.state === "Locked") observedLock = true;
+    if (testLockStarted && observedLock && bridge.kind === "fake" && !view.locked && view.state === "Unlocked") {
       testLockCompleted = true;
     }
   });
@@ -68,29 +102,86 @@
   }
 
   async function onSetWizardPin() {
-    const result = await bridge.setPin(pinInput);
-    if (!result.fieldError) {
-      pinSaved = true;
-      pinInput = "";
-      draft.unlock.softlock_pin_enabled = true;
-      if (!draft.unlock.methods.includes("softlock_pin")) {
-        draft.unlock.methods = [...draft.unlock.methods, "softlock_pin"];
+    if (pinPending || !view.editing) return;
+    const attempt = ++pinAttemptSeq;
+    const inputGen = ++pinInputGen;
+    const beforeCount = view.setPinCount;
+    const candidate = pinInput;
+    pinInput = "";
+    pinSaved = false;
+    pinError = null;
+    pinPending = true;
+    try {
+      const result = await bridge.setPin(candidate);
+      if (attempt !== pinAttemptSeq || step !== 4) {
+        return;
+      }
+      if (
+        inputGen === pinInputGen &&
+        view.editing &&
+        result.lastPinOp?.kind === "succeeded" &&
+        result.fieldError === null &&
+        result.setPinCount > beforeCount
+      ) {
+        pinSaved = true;
+        pinError = null;
+        draft.unlock.softlock_pin_enabled = true;
+        if (!draft.unlock.methods.includes("softlock_pin")) {
+          draft.unlock.methods = [...draft.unlock.methods, "softlock_pin"];
+        }
+      } else if (result.lastPinOp?.kind !== "stale") {
+        pinSaved = false;
+        pinError =
+          result.lastPinOp?.message ??
+          (result.fieldError === "too-short"
+            ? ui.pinTooShort
+            : result.fieldError === "confirmation-needed"
+              ? ui.confirmationNeeded
+              : ui.serviceUnavailable);
+      }
+    } finally {
+      if (attempt === pinAttemptSeq) {
+        pinPending = false;
       }
     }
   }
 
   async function onStartTestLock() {
+    observedLock = false;
     testLockStarted = true;
     testLockCompleted = false;
     await bridge.lock("App");
   }
 
   async function onCompleteWizard() {
-    const res = await bridge.saveSettings(draft);
-    if (res.pendingConfirmation) {
-      await bridge.confirmSensitiveChange(true);
+    if (savePending || !view.editing) return;
+    const attempt = ++saveAttemptSeq;
+    saveError = null;
+    savePending = true;
+    try {
+      const payload = cloneSettings(draft);
+      payload.updates = { ...view.settings.updates };
+      let res = await bridge.saveSettings(payload);
+      if (attempt !== saveAttemptSeq || step !== TOTAL_STEPS || !view.editing) return;
+      if (res.pendingConfirmation) {
+        res = await bridge.confirmSensitiveChange(true);
+        if (attempt !== saveAttemptSeq || step !== TOTAL_STEPS || !view.editing) return;
+      }
+      if (res.settingsSaved && res.lastSaveOp?.kind === "succeeded") {
+        saveError = null;
+        onFinish();
+      } else {
+        saveError =
+          res.lastSaveOp?.message ||
+          res.configErrors ||
+          res.confirmError ||
+          ui.configErrors;
+      }
+    } finally {
+      if (attempt === saveAttemptSeq) {
+        savePending = false;
+      }
     }
-    onFinish();
   }
 
   function canAdvance(): boolean {
@@ -148,7 +239,7 @@
     {:else if step === 4}
       <h3>{ui.wizardUnlockHeading}</h3>
       <p data-testid="wizard-hello-status">
-        {view.helloDetected ? ui.wizardHelloDetected : ui.wizardHelloNotDetected}
+        {view.helloDetected === null ? ui.helloUnknown : view.helloDetected ? ui.wizardHelloDetected : ui.wizardHelloNotDetected}
       </p>
       <div class="field">
         <label for="wizard-pin">{ui.wizardOptionalPin}</label>
@@ -157,18 +248,27 @@
             id="wizard-pin"
             type="password"
             bind:value={pinInput}
+            oninput={() => {
+              pinInputGen++;
+              pinSaved = false;
+              pinError = null;
+            }}
+            disabled={!view.editing || pinPending}
             data-testid="wizard-pin-input"
           />
           <button
             type="button"
             onclick={() => void onSetWizardPin()}
+            disabled={!view.editing || pinPending}
             data-testid="wizard-set-pin"
           >
             {ui.setPin}
           </button>
         </div>
-        {#if view.fieldError === "too-short"}
-          <p class="error" role="alert">{ui.pinTooShort}</p>
+        {#if pinError}
+          <p class="error" role="alert" data-testid="wizard-pin-error">{pinError}</p>
+        {:else if view.fieldError === "too-short"}
+          <p class="error" role="alert" data-testid="wizard-pin-error">{ui.pinTooShort}</p>
         {/if}
         {#if pinSaved}
           <p class="ok" role="status" data-testid="wizard-pin-saved">{ui.settingsSaved}</p>
@@ -289,7 +389,7 @@
             {/each}
           </ul>
         {:else}
-          <p>{ui.heatNoSensors}</p>
+          <p>{bridge.kind === "fake" ? ui.heatNoSensors : ui.sensorUnknown}</p>
         {/if}
       </div>
 
@@ -394,7 +494,7 @@
     {:else if step === 10}
       <h3>{ui.wizardTestLockHeading}</h3>
       <p>{ui.wizardTestLockIntro}</p>
-      {#if view.locked}
+      {#if view.state === "Locked"}
         <p class="warn" role="status" data-testid="wizard-test-lock-status">
           {ui.wizardTestLockActive}
         </p>
@@ -405,7 +505,7 @@
       {/if}
       <button
         type="button"
-        disabled={view.locked}
+        disabled={!view.editing}
         onclick={() => void onStartTestLock()}
         data-testid="wizard-test-lock"
       >
@@ -417,8 +517,8 @@
   <footer class="wizard-footer">
     <button
       type="button"
-      disabled={step === 1}
-      onclick={() => (step = Math.max(1, step - 1))}
+      disabled={step === 1 || savePending || pinPending}
+      onclick={() => goStep(step - 1)}
       data-testid="wizard-back"
     >
       {ui.wizardBack}
@@ -426,16 +526,19 @@
     {#if step < TOTAL_STEPS}
       <button
         type="button"
-        disabled={!canAdvance()}
-        onclick={() => (step = Math.min(TOTAL_STEPS, step + 1))}
+        disabled={!canAdvance() || savePending || pinPending}
+        onclick={() => goStep(step + 1)}
         data-testid="wizard-next"
       >
         {ui.wizardNext}
       </button>
     {:else}
+      {#if saveError}
+        <p class="error" role="alert" data-testid="wizard-save-error">{saveError}</p>
+      {/if}
       <button
         type="button"
-        disabled={view.locked}
+        disabled={!view.editing || savePending}
         onclick={() => void onCompleteWizard()}
         data-testid="wizard-finish"
       >

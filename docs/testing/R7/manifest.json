@@ -1,0 +1,60 @@
+{
+  "classification": "UI-only development / unsigned / native launch unverified",
+  "source": "27c8eb67de3b8172bc12132e0c950e3ceae219d5",
+  "tree": "292ee9567586ae22f0ad416ccdaec4dab72f820c",
+  "implementation": "02b398a8630d81fbce61f689276d0d1831854f49",
+  "recorded": "2026-12-13T15:03:27.2716166-08:00",
+  "rust": "rustc 1.100.0 (0ef1bc386 2026-11-09)",
+  "node": "v26.13.1",
+  "npm": "11.20.0",
+  "os": "Microsoft Windows NT 10.0.26300.0",
+  "target": "x86_64-pc-windows-msvc",
+  "command": "npm ci --prefer-offline --no-audit --no-fund then npm run build in crates/softlock-app. CARGO_INCREMENTAL=0 RUST_MIN_STACK=33554432 cargo build --locked -j1 -p softlock-app --features custom-protocol",
+  "files": [
+    {
+      "name": "softlock-app.exe",
+      "bytes": 16376832,
+      "sha256": "2EAA946308A4E21C0BA83A2DAA9D8ADCE3C832A31B595B3463EF53B1D2734344"
+    },
+    {
+      "name": "Review.html",
+      "bytes": 223187,
+      "sha256": "DF5A4A9E0F25A24532BF7398877979DAC873673602587F2DA31E82F410456F88"
+    },
+    {
+      "name": "Cargo.lock",
+      "bytes": 117471,
+      "sha256": "F197B708E6AFC494321F850F5799CD806888810FDD43AB4E757221715794AE93"
+    },
+    {
+      "name": "package-lock.json",
+      "bytes": 58484,
+      "sha256": "55D7CDBF752E6960A8E7304E26EC4FB7CB8345A1FB44EB8EF23E57B4802CD0D8"
+    },
+    {
+      "name": "core-BUhCcD2K.js",
+      "bytes": 2695,
+      "sha256": "BD9612A6A3F9B04EB26FC2F333F1DDE54B6C0796CB515B6DFBC30AAC2DB7D176"
+    },
+    {
+      "name": "event-Cs6lN1fb.js",
+      "bytes": 1407,
+      "sha256": "E60634DDBF981CC8FFB7E36960744B3C73F7F59F1F7C46D0C5798708B99772B0"
+    },
+    {
+      "name": "index-BRd6yMcK.css",
+      "bytes": 18082,
+      "sha256": "5D54E0508C16F9C36D82FF0C446812A3F284A92FFB27FA7873FA2FBDC1F50DF0"
+    },
+    {
+      "name": "index-qMaaF4a1.js",
+      "bytes": 144140,
+      "sha256": "A8962581F356A315F4E476B53BD8003EB5CEFFD5EF70413CCF57F7DA5900EA4E"
+    },
+    {
+      "name": "index.html",
+      "bytes": 392,
+      "sha256": "080DDF92036DC196BECFFC3F7A89B382A7A50124A30E24549C3BB39C2240D7F6"
+    }
+  ]
+}

@@ -46,11 +46,43 @@ pub enum DisplayMode {
     Transparent,
 }
 
+pub const DEFAULT_LOCK_BG_COLOR: &str = "#0F1726";
+pub const DEFAULT_LOCK_TEXT_COLOR: &str = "#FFFFFF";
+pub const DEFAULT_LOCK_TEXT_OPACITY: u8 = 100;
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_bg_color() -> String {
+    DEFAULT_LOCK_BG_COLOR.to_string()
+}
+
+fn default_text_color() -> String {
+    DEFAULT_LOCK_TEXT_COLOR.to_string()
+}
+
+fn default_text_opacity() -> u8 {
+    DEFAULT_LOCK_TEXT_OPACITY
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LockScreenLook {
     pub display: DisplayMode,
     pub message: Option<String>,
     pub show_clock: bool,
+    #[serde(default = "default_true")]
+    pub clock_24h: bool,
+    #[serde(default = "default_true")]
+    pub show_date: bool,
+    #[serde(default = "default_true")]
+    pub show_unlock_hint: bool,
+    #[serde(default = "default_bg_color")]
+    pub background_color: String,
+    #[serde(default = "default_text_color")]
+    pub text_color: String,
+    #[serde(default = "default_text_opacity")]
+    pub text_opacity: u8,
 }
 
 impl Default for LockScreenLook {
@@ -59,6 +91,12 @@ impl Default for LockScreenLook {
             display: DisplayMode::Opaque,
             message: None,
             show_clock: true,
+            clock_24h: true,
+            show_date: true,
+            show_unlock_hint: true,
+            background_color: default_bg_color(),
+            text_color: default_text_color(),
+            text_opacity: DEFAULT_LOCK_TEXT_OPACITY,
         }
     }
 }
