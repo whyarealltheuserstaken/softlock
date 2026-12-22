@@ -1,3 +1,5 @@
+> PQ020 · 22 Dec 2026. Owner permitted physical qualification only on the designated test machine. Independent unsigned package review PASS WITH CONCERNS. Read docs/testing/RC020/Preflight.md before continuing. Pre-install hold for recovery verification and administrator access. No physical cycle, reboot, merge or release. Earlier authorization statements superseded only for that test machine.
+
 > 2026-12-22 14:14 PST · Packaging only completed. Unsigned 0.2.0 candidate 91239ab on draft #137 descends from #136. Both 6/6 hosted workflows successful at final attempt. RC020-01 restore drill failure retained after retry. See docs/testing/RC020/README.md for hashes, signing and future qualification. Active development closed. Physical hold and installation, merge and publication restrictions unchanged.
 
 > 2026-12-22 · ACTIVE DEVELOPMENT CLOSED · RELEASE HOLD · Draft #136 to main. Frozen source 30a1499, Neon RC-VERIFY PASS WITH CONCERNS for hosted CI only. No active implementation. Physical qualification blocked by owner. No install, merge, tag or publication. Read docs/RELEASE_HOLD.md from repository root first. Earlier status and assignments are historical.
