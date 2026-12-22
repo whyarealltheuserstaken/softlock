@@ -1,3 +1,5 @@
+> 2026-12-22 14:14 PST · Packaging only completed. Unsigned 0.2.0 candidate 91239ab on draft #137 descends from #136. Both 6/6 hosted workflows successful at final attempt. RC020-01 restore drill failure retained after retry. See docs/testing/RC020/README.md for hashes, signing and future qualification. Active development closed. Physical hold and installation, merge and publication restrictions unchanged.
+
 > 2026-12-22 · ACTIVE DEVELOPMENT CLOSED · RELEASE HOLD · Draft #136 to main. Frozen source 30a1499, Neon RC-VERIFY PASS WITH CONCERNS for hosted CI only. No active implementation. Physical qualification blocked by owner. No install, merge, tag or publication. Read docs/RELEASE_HOLD.md from repository root first. Earlier status and assignments are historical.
 
 > Closure update 16:28 PST · #135 30a1499 all six hosted workflows passed. D-38 hosted fixture passed, D-47 hosted 41–103 ms, D-61 hosted journal passed. See docs/testing/Closure/README.md. RC-VERIFY and physical qualification remain open. No installation approval.

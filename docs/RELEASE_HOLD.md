@@ -1,3 +1,5 @@
+> 2026-12-22 14:14 PST · Packaging only completed. Unsigned 0.2.0 candidate 91239ab on draft #137 descends from #136. Both 6/6 hosted workflows successful at final attempt. RC020-01 restore drill failure retained after retry. See docs/testing/RC020/README.md for hashes, signing and future qualification. Active development closed. Physical hold and installation, merge and publication restrictions unchanged.
+
 # SoftLock 0.2.0 · draft release notes
 
 SoftLock keeps a signed-in Windows desktop available to trusted automation while restricting walk-up interaction. This update reorganizes Home and Settings, improves keyboard navigation and makes unavailable protection information explicit. It preserves newer drafts when replies arrive late, reports rejected saves more accurately and improves settings recovery after interrupted writes. SoftLock is distinct from the Windows secure lock screen. Physical protection and recovery on this build remain unqualified.
