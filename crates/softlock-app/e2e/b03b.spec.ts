@@ -172,9 +172,9 @@ test.describe("B-03B production AppShell mount", () => {
     await expect(page.getByTestId("lock")).toBeDisabled();
     await expect(page.getByTestId("autostart-toggle")).toBeDisabled();
 
-    // About metadata MUST show real built package version (0.1.11), NEVER fictional 0.1.0, and service Unavailable.
+    // About metadata MUST show real built package version (0.2.0), NEVER fictional 0.1.0, and service Unavailable.
     await page.locator("aside").getByRole("button", { name: "About service", exact: true }).click();
-    await expect(page.getByTestId("about-app-version")).toHaveText("0.1.11");
+    await expect(page.getByTestId("about-app-version")).toHaveText("0.2.0");
     await expect(page.getByTestId("about-service-version")).toHaveText("Unavailable");
 
     if (captureDir) {
