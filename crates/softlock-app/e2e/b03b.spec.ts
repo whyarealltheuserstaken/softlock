@@ -6,37 +6,39 @@ import path from "node:path";
 const captureDir = process.env.CAPTURE_DIR || "";
 
 test.describe("B-03B production AppShell mount", () => {
-  test("preserves unsaved draft across route round-trips and supports explicit Discard/Apply via DraftBar", async ({
+  test("Discord-style unsaved changes bar blocks route switches, shakes on attempt, and supports Reset/Save Changes", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1150, height: 820 });
     await page.goto("/");
 
-    // Navigate to Lock screen, edit show-clock -> DraftBar appears.
+    // Navigate to Lock screen, edit show-clock -> floating DraftBar appears.
     await page.locator("aside").getByRole("button", { name: "Lock screen", exact: true }).click();
     await expect(page.locator("h1")).toHaveText("Lock screen");
     await page.getByTestId("show-clock").uncheck();
-    await expect(page.getByRole("region", { name: "Unsaved changes" })).toBeVisible();
+    const unsavedBar = page.getByTestId("unsaved-bar");
+    await expect(unsavedBar).toBeVisible();
+    await expect(unsavedBar).toContainText("Careful — you have unsaved changes!");
 
-    // Round-trip through About service -> draft and DraftBar MUST stay preserved!
+    // Attempting to switch to About service while dirty MUST block navigation and shake/nudge DraftBar!
+    await page.locator("aside").getByRole("button", { name: "About service", exact: true }).click();
+    await expect(page.locator("h1")).toHaveText("Lock screen");
+    await expect(unsavedBar).toContainText("Save or reset your changes before switching pages.");
+    await expect(page.getByTestId("show-clock")).not.toBeChecked();
+
+    // Reset restores effective state, hides DraftBar, and unlocks navigation to About service.
+    await page.getByRole("button", { name: "Reset", exact: true }).click();
+    await expect(page.getByTestId("show-clock")).toBeChecked();
+    await expect(unsavedBar).toHaveCount(0);
     await page.locator("aside").getByRole("button", { name: "About service", exact: true }).click();
     await expect(page.locator("h1")).toHaveText("About service");
     await expect(page.getByTestId("about-metadata")).toBeVisible();
     await expect(page.getByTestId("about-app-version")).not.toBeEmpty();
-    await expect(page.getByRole("region", { name: "Unsaved changes" })).toBeVisible();
 
-    // Return to Lock screen -> unchecked show-clock edit is still intact.
+    // Edit again on Lock screen and Save Changes via DraftBar -> persists cleanly.
     await page.locator("aside").getByRole("button", { name: "Lock screen", exact: true }).click();
-    await expect(page.getByTestId("show-clock")).not.toBeChecked();
-
-    // Discard restores effective state and hides DraftBar.
-    await page.getByRole("button", { name: "Discard", exact: true }).click();
-    await expect(page.getByTestId("show-clock")).toBeChecked();
-    await expect(page.getByRole("region", { name: "Unsaved changes" })).toHaveCount(0);
-
-    // Edit again and Apply via DraftBar -> persists cleanly.
     await page.getByTestId("show-clock").uncheck();
-    await page.getByRole("button", { name: "Apply changes", exact: true }).click();
+    await page.getByRole("button", { name: "Save Changes", exact: true }).click();
     await expect(page.getByTestId("settings-saved")).toBeVisible();
     await expect(page.locator("main")).toHaveAttribute("data-show-clock", "off");
   });
@@ -624,16 +626,17 @@ test.describe("B-03B production AppShell mount", () => {
     await page.getByTestId("display-transparent").check();
     await page.getByTestId("lock-hotkey").fill("Ctrl+Alt+Shift+K");
 
-    // Return to Status: Home MUST still show effective Opaque & Ctrl+Alt+Shift+L, explicit unsaved notice, and Lock disabled!
+    // Attempting to return to Status with unsaved changes is blocked and nudges DraftBar.
+    await page.locator("aside").getByRole("button", { name: "Status", exact: true }).click();
+    await expect(page.locator("h1")).toHaveText("Lock screen");
+    await expect(page.getByTestId("unsaved-bar")).toContainText("Save or reset your changes before switching pages.");
+
+    // Resetting restores clean effective state, allows returning to Status, and shows Ready & Lock enabled.
+    await page.getByRole("button", { name: "Reset", exact: true }).click();
     await page.locator("aside").getByRole("button", { name: "Status", exact: true }).click();
     await expect(page.locator(".sl-scene-plate")).toHaveText("Opaque");
     await expect(page.locator(".sl-home-sentence")).toContainText("Ctrl+Alt+Shift+L");
     await expect(page.locator(".sl-home-sentence")).not.toContainText("Ctrl+Alt+Shift+K");
-    await expect(page.locator(".sl-home-title-row")).toContainText("Unsaved changes");
-    await expect(page.getByTestId("lock")).toBeDisabled();
-
-    // Discarding restores Ready & enables Lock
-    await page.getByRole("button", { name: "Discard" }).click();
     await expect(page.locator(".sl-home-title-row")).toContainText("Ready");
     await expect(page.getByTestId("lock")).toBeEnabled();
   });

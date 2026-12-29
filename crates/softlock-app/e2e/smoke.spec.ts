@@ -260,6 +260,7 @@ test("all settings controls are disabled with an explanation while locked", asyn
   await page.goto("/");
   await go(page, "Lock screen");
   await page.getByTestId("display-dimmed").check();
+  await page.getByRole("button", { name: "Save Changes", exact: true }).click();
   await go(page, "Hardening");
   await page.getByTestId("hardening-summary").click();
   await page.evaluate(() => window.__SOFTLOCK_PUSH_STATE__?.("Locked"));
@@ -340,17 +341,20 @@ test("display mode, live preview, battery floor, heat check, and hardening setti
   await page.getByTestId("preview-lock-screen").click();
   await expect(page.locator("main")).toHaveAttribute("data-preview-count", "1");
   await expect(page.locator("main")).toHaveAttribute("data-locked", "off");
+  await page.getByRole("button", { name: "Save Changes", exact: true }).click();
+  await expect(page.getByTestId("settings-saved")).toBeVisible();
 
   await go(page, "Keep awake & online");
   await page.getByTestId("battery-floor").fill("25");
   await expect(page.getByTestId("battery-floor-value")).toHaveText("25%");
   await page.getByTestId("heat-check").selectOption("off");
+  await page.getByRole("button", { name: "Save Changes", exact: true }).click();
+  await expect(page.getByTestId("settings-saved")).toBeVisible();
+
   await go(page, "Hardening");
   await page.getByTestId("hardening-summary").click();
   await page.getByTestId("harden-power-button").selectOption("default");
-
-  await go(page, "Lock screen");
-  await page.getByTestId("save-settings").click();
+  await page.getByRole("button", { name: "Save Changes", exact: true }).click();
   await expect(page.getByTestId("confirm-sensitive-card")).toBeVisible();
   await page.getByTestId("confirm-sensitive-approve").click();
   await expect(page.getByTestId("settings-saved")).toBeVisible();
@@ -410,11 +414,14 @@ test("settings app is navigable and operable using keyboard only", async ({ page
   await page.keyboard.press("Space");
   await expect(page.getByTestId("show-clock")).not.toBeChecked();
 
-  // Trigger Preview with Enter without locking
+  // Trigger Preview with Enter without locking, then save Lock screen changes before switching tabs
   await page.getByTestId("preview-lock-screen").focus();
   await page.keyboard.press("Enter");
   await expect(page.locator("main")).toHaveAttribute("data-preview-count", "1");
   await expect(page.locator("main")).toHaveAttribute("data-locked", "off");
+  await page.getByTestId("save-settings").focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("settings-saved")).toBeVisible();
 
   // Open Hardening disclosure with Enter and toggle a switch with Space
   await go(page, "Hardening");
@@ -425,9 +432,8 @@ test("settings app is navigable and operable using keyboard only", async ({ page
   await page.keyboard.press("Space");
   await expect(page.getByTestId("harden-touch-pen")).not.toBeChecked();
 
-  // Save settings with Enter -> hardening change asks for confirmation -> approve with Enter
-  await go(page, "Lock screen");
-  await page.getByTestId("save-settings").focus();
+  // Save settings with Enter via DraftBar -> hardening change asks for confirmation -> approve with Enter
+  await page.getByRole("button", { name: "Save Changes", exact: true }).focus();
   await page.keyboard.press("Enter");
   await expect(page.getByTestId("confirm-sensitive-card")).toBeVisible();
   await page.getByTestId("confirm-sensitive-approve").focus();

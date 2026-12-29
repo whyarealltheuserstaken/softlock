@@ -254,19 +254,17 @@ test.describe("SL-01B (D-8) and SL-02 (D-13) mocked Tauri adapter outcomes", () 
     await page.goto("/");
     await expect(page.getByTestId("status-line")).toContainText("is off");
 
-    // First make an unrelated dirty edit (uncheck show-clock), then disable auto-check & switch channel.
-    await page.locator("aside").getByRole("button", {name: "Lock screen", exact: true}).click();
-    await page.getByTestId("show-clock").uncheck();
+    // Disable auto-check & switch channel on Updates, then make an unrelated edit on Lock screen and save.
     await page.locator("aside").getByRole("button", {name: "Updates", exact: true}).click();
     await page.getByTestId("update-auto-check").uncheck();
     await expect(page.locator("main")).toHaveAttribute("data-update-auto-check", "off");
     await page.getByTestId("update-channel").selectOption("dev");
     await expect(page.locator("main")).toHaveAttribute("data-update-channel", "dev");
 
-    // Unrelated dirty draft edit (show-clock unchecked) must still be preserved!
+    await page.locator("aside").getByRole("button", { name: "Lock screen", exact: true }).click();
+    await page.getByTestId("show-clock").uncheck();
     await expect(page.getByTestId("show-clock")).not.toBeChecked();
 
-    await page.locator("aside").getByRole("button", { name: "Lock screen", exact: true }).click();
     // Save settings -> submitted payload must carry BOTH auto_check=false, channel="dev", and show_clock=false.
     await page.getByTestId("save-settings").click();
     await expect(page.getByTestId("settings-saved")).toBeVisible();
@@ -481,7 +479,8 @@ test.describe("SL-01B (D-8) and SL-02 (D-13) mocked Tauri adapter outcomes", () 
     await page.getByTestId("save-settings").click();
     await expect(page.getByTestId("config-errors")).toContainText("service refused save");
 
-    // Newly opened wizard MUST reflect authoritative effective show_clock=true, NOT rejected false.
+    // Reset draft and open wizard -> MUST reflect authoritative effective show_clock=true, NOT rejected false.
+    await page.getByRole("button", { name: "Reset", exact: true }).click();
     await page.locator("aside").getByRole("button", {name: "Status", exact: true}).click();
     await page.getByTestId("open-wizard").click();
     for (let k = 1; k < 6; k++) {

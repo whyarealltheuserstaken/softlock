@@ -75,7 +75,11 @@
   let currentRoute: AppRoute = routeFromHash();
   let appShell: AppShell<AppRoute> | undefined;
 
-  function navigateRoute(next: AppRoute) {
+  function navigateRoute(next: AppRoute): boolean {
+    if (next !== currentRoute && draftDirty && !draftSaving && !controlsDisabled) {
+      draftAttention += 1;
+      return false;
+    }
     currentRoute = next;
     hideRevealedPin();
     if (typeof window !== "undefined") {
@@ -84,11 +88,13 @@
         window.history.replaceState(null, "", targetHash);
       }
     }
+    return true;
   }
 
   function discardDraft() {
     draft = cloneSettings(view.settings);
     draftDirty = false;
+    draftAttention = 0;
   }
 
   const bridge = createIpcBridge();
@@ -97,6 +103,8 @@
   let view: OwnerView = bridge.current();
   let draft: UserSettings = cloneSettings(view.settings);
   let draftDirty = false;
+  let draftAttention = 0;
+  let draftSaving = false;
   let draftGen = 0;
   let latestFormSaveSeq = 0;
   let saveSuccessVisible = false;
@@ -308,14 +316,27 @@
     const syncHash = () => {
       const next = routeFromHash();
       if (next !== currentRoute) {
+        if (draftDirty && !draftSaving && !controlsDisabled) {
+          draftAttention += 1;
+          window.history.replaceState(null, "", ROUTE_TO_HASH[currentRoute]);
+          return;
+        }
         currentRoute = next;
         void appShell?.focusHeading();
       }
     };
+    const warnBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (draftDirty) {
+        event.preventDefault();
+        event.returnValue = "";
+      }
+    };
     window.addEventListener("hashchange", syncHash);
+    window.addEventListener("beforeunload", warnBeforeUnload);
     return () => {
       unsub();
       window.removeEventListener("hashchange", syncHash);
+      window.removeEventListener("beforeunload", warnBeforeUnload);
       hideRevealedPin();
       window.removeEventListener("blur", blur);
       window.removeEventListener("pagehide", hideRevealedPin);
@@ -428,18 +449,26 @@
     const submitDraftGen = draftGen;
     const seq = ++latestFormSaveSeq;
     saveSuccessVisible = false;
-    const submitted = cloneSettings(draft);
-    const res = await bridge.saveSettings(submitted);
-    view = bridge.current();
-    if (
-      seq === latestFormSaveSeq &&
-      res.settingsSaved &&
-      res.lastSaveOp?.kind === "succeeded"
-    ) {
-      if (draftGen === submitDraftGen) {
-        draft = cloneSettings(res.settings);
-        draftDirty = false;
-        saveSuccessVisible = true;
+    draftSaving = true;
+    try {
+      const submitted = cloneSettings(draft);
+      const res = await bridge.saveSettings(submitted);
+      view = bridge.current();
+      if (
+        seq === latestFormSaveSeq &&
+        res.settingsSaved &&
+        res.lastSaveOp?.kind === "succeeded"
+      ) {
+        if (draftGen === submitDraftGen) {
+          draft = cloneSettings(res.settings);
+          draftDirty = false;
+          draftAttention = 0;
+          saveSuccessVisible = true;
+        }
+      }
+    } finally {
+      if (seq === latestFormSaveSeq) {
+        draftSaving = false;
       }
     }
   }
@@ -893,6 +922,8 @@
         discard={discardDraft}
         apply={() => void saveSettingsForm()}
         blocked={controlsDisabled ? ui.lockedBanner : ""}
+        pending={draftSaving}
+        attention={draftAttention}
       />
     {/if}
   {/snippet}

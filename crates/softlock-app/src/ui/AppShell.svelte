@@ -30,7 +30,7 @@
     statusLive?: boolean;
     statusTestId?: string;
     mainData?: Record<string, string | number | undefined>;
-    onNavigate: (route: T) => void;
+    onNavigate: (route: T) => boolean | void;
     headerActions?: Snippet;
     children: Snippet;
     footer?: Snippet;
@@ -101,7 +101,11 @@
   }
 
   function navigateTo(route: T) {
-    onNavigate(route);
+    const allowed = onNavigate(route);
+    if (allowed === false) {
+      menuModal.close({ restoreFocus: false });
+      return;
+    }
     menuModal.close({
       restoreFocus: false,
       onClosed: () => {
