@@ -121,48 +121,52 @@
 <div class="sl-ui sl-shell-root" bind:this={shellRootEl}>
   <a href="#sl-content" class="sl-skip">Skip to content</a>
 
-  <div class="sl-shell">
-    <aside class="sl-rail" bind:this={railEl} aria-label={product.productName}>
-      <div class="sl-brand">
-        <img class="sl-brand-icon" src={appIconUrl} alt="" width="24" height="24" />
-        <strong>{product.productName}</strong>
-      </div>
-      <Navigation items={routes} {current} meta={navMeta} go={navigateTo} />
-    </aside>
-
-    <main id="sl-content" class="sl-main" tabindex="-1" {...mainData}>
-      <div class="sl-topbar">
-        <div class="sl-mobile-menu" bind:this={menuContainerEl}>
-          <Button onclick={() => menuModal.show()} ariaLabel="Open navigation menu">
-            <Icon name="menu" size={16} />
-            <span>Menu</span>
-          </Button>
+  <div class="sl-shell-frame">
+    <div class="sl-shell">
+      <aside class="sl-rail" bind:this={railEl} aria-label={product.productName}>
+        <div class="sl-brand">
+          <img class="sl-brand-icon" src={appIconUrl} alt="" width="24" height="24" />
+          <strong>{product.productName}</strong>
         </div>
-        <span data-testid={statusTestId}>
-          <Status label={statusLabel} tone={statusTone} live={statusLive} />
-        </span>
-        {#if headerActions}
-          <div class="sl-topbar-actions">
-            {@render headerActions()}
+        <Navigation items={routes} {current} meta={navMeta} go={navigateTo} />
+      </aside>
+
+      <main id="sl-content" class="sl-main" tabindex="-1" {...mainData}>
+        <div class="sl-topbar">
+          <div class="sl-mobile-menu" bind:this={menuContainerEl}>
+            <Button onclick={() => menuModal.show()} ariaLabel="Open navigation menu">
+              <Icon name="menu" size={16} />
+              <span>Menu</span>
+            </Button>
           </div>
-        {/if}
-      </div>
-
-      <h1 class="sl-page-title" bind:this={headingEl} tabindex="-1">
-        {headingTitle ?? current}
-      </h1>
-
-      <div class="sl-content">
-        {@render children()}
-      </div>
-
-      {#if footer}
-        <div class="sl-footer">
-          {@render footer()}
+          <span data-testid={statusTestId}>
+            <Status label={statusLabel} tone={statusTone} live={statusLive} />
+          </span>
+          {#if headerActions}
+            <div class="sl-topbar-actions">
+              {@render headerActions()}
+            </div>
+          {/if}
         </div>
-      {/if}
-    </main>
+
+        <h1 class="sl-page-title" bind:this={headingEl} tabindex="-1">
+          {headingTitle ?? current}
+        </h1>
+
+        <div class="sl-content">
+          {@render children()}
+        </div>
+      </main>
+    </div>
   </div>
+
+  {#if footer}
+    <div class="sl-footer-dock">
+      <div class="sl-footer-slot">
+        {@render footer()}
+      </div>
+    </div>
+  {/if}
 
   <Prompt bind:this={menuModal} title="Menu" cancelLabel="Close">
     <Navigation items={routes} {current} meta={navMeta} go={navigateTo} ariaLabel="Compact navigation" />
@@ -174,6 +178,10 @@
     min-height: 100vh;
     background: var(--bg-cell);
     color: var(--label);
+  }
+
+  .sl-shell-frame {
+    min-height: 100vh;
     container-type: inline-size;
   }
 
@@ -227,7 +235,7 @@
   }
 
   .sl-main {
-    padding: 30px 36px;
+    padding: 30px 36px 96px;
     max-width: 912px;
     width: 100%;
     min-width: 0;
@@ -263,8 +271,23 @@
     min-width: 0;
   }
 
-  .sl-footer {
-    margin-top: 24px;
+  .sl-footer-dock {
+    position: fixed;
+    inset-inline: 0;
+    bottom: 0;
+    z-index: 40;
+    display: grid;
+    grid-template-columns: 15.25rem 1fr;
+    pointer-events: none;
+  }
+
+  .sl-footer-slot {
+    grid-column: 2;
+    max-width: 912px;
+    width: 100%;
+    min-width: 0;
+    padding: 0 36px 20px;
+    box-sizing: border-box;
   }
 
   /* Adapt to text scale as well as available inline width (60em = 900px at 100%, 1800px at 200%) */
@@ -273,7 +296,16 @@
       grid-template-columns: 10.875rem 1fr;
     }
     .sl-main {
-      padding: 20px 22px;
+      padding: 20px 22px 96px;
+    }
+  }
+
+  @media (max-width: 59.9375em) {
+    .sl-footer-dock {
+      grid-template-columns: 10.875rem 1fr;
+    }
+    .sl-footer-slot {
+      padding: 0 22px 16px;
     }
   }
 
@@ -289,7 +321,17 @@
       display: block;
     }
     .sl-main {
-      padding: 18px 16px;
+      padding: 18px 16px 96px;
+    }
+  }
+
+  @media (max-width: 47.9375em) {
+    .sl-footer-dock {
+      display: block;
+    }
+    .sl-footer-slot {
+      grid-column: auto;
+      padding: 0 16px 14px;
     }
   }
 </style>

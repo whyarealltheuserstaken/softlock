@@ -32,7 +32,6 @@
       shaking = false;
       requestAnimationFrame(() => {
         shaking = true;
-        barEl?.scrollIntoView({ block: "nearest", behavior: "smooth" });
       });
       if (shakeTimer) clearTimeout(shakeTimer);
       shakeTimer = setTimeout(() => {
@@ -80,15 +79,13 @@
 
 <style>
   .sl-draft {
-    position: sticky;
-    bottom: 16px;
-    z-index: 40;
+    pointer-events: auto;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 10px 14px;
     padding: 12px 16px;
-    margin-top: 24px;
+    margin: 0;
     background: var(--bg-grouped);
     background: color-mix(in srgb, var(--bg-grouped) 94%, var(--bg-cell));
     border: 1px solid var(--edge);

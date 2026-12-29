@@ -20,6 +20,13 @@ test.describe("B-03B production AppShell mount", () => {
     await expect(unsavedBar).toBeVisible();
     await expect(unsavedBar).toContainText("Careful — you have unsaved changes!");
 
+    // DraftBar must float pinned near the bottom of the viewport frame (Discord-style),
+    // not buried at the bottom of the document.
+    const box = await unsavedBar.boundingBox();
+    expect(box).not.toBeNull();
+    expect(box!.y + box!.height).toBeGreaterThan(760);
+    expect(box!.y + box!.height).toBeLessThanOrEqual(820);
+
     // Attempting to switch to About service while dirty MUST block navigation and shake/nudge DraftBar!
     await page.locator("aside").getByRole("button", { name: "About service", exact: true }).click();
     await expect(page.locator("h1")).toHaveText("Lock screen");
