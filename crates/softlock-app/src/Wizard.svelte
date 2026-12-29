@@ -449,23 +449,25 @@
         <label class="checkbox-row">
           <input
             type="checkbox"
-            bind:checked={draft.takeover.win_l}
-            data-testid="wizard-takeover-winl"
-          />
-          <span><strong>{ui.wizardTakeoverWinL}</strong></span>
-        </label>
-        <p class="hint">{ui.wizardTakeoverWinLTradeoff}</p>
-      </div>
-      <div class="takeover-item">
-        <label class="checkbox-row">
-          <input
-            type="checkbox"
             bind:checked={draft.takeover.idle_lock}
             data-testid="wizard-takeover-idle"
           />
           <span><strong>{ui.wizardTakeoverIdle}</strong></span>
         </label>
         <p class="hint">{ui.wizardTakeoverIdleTradeoff}</p>
+        {#if draft.takeover.idle_lock}
+          <label class="field" style="margin-top: 0.4rem;">
+            <span>Inactivity timeout (minutes)</span>
+            <input
+              type="number"
+              min="1"
+              max="240"
+              bind:value={draft.takeover.idle_minutes}
+              data-testid="wizard-takeover-idle-minutes"
+              style="width: 6rem;"
+            />
+          </label>
+        {/if}
       </div>
       <div class="takeover-item">
         <label class="checkbox-row">
@@ -477,6 +479,21 @@
           <span><strong>{ui.wizardTakeoverLid}</strong></span>
         </label>
         <p class="hint">{ui.wizardTakeoverLidTradeoff}</p>
+      </div>
+      <div class="takeover-item">
+        <label class="checkbox-row">
+          <input
+            type="checkbox"
+            checked={false}
+            disabled
+            data-testid="wizard-takeover-winl"
+          />
+          <span><strong>{ui.wizardTakeoverWinL}</strong> (Reserved by Windows)</span>
+        </label>
+        <p class="hint">
+          Windows reserves Win+L at the system level while unlocked. Use your custom global shortcut
+          ({draft.lock.hotkey}) to lock instantly instead.
+        </p>
       </div>
     {:else if step === 9}
       <h3>{ui.wizardEncryptionHeading}</h3>

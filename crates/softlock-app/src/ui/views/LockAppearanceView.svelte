@@ -445,6 +445,68 @@
       </Row>
     </Section>
 
+    <Section
+      title="Auto-lock triggers"
+      description={`Automatically activate ${product.productName} after inactivity or when closing your laptop lid. Windows reserves Win+L at the system level while unlocked, so use the custom shortcut above for instant manual locking.`}
+    >
+      <Row label={ui.wizardTakeoverIdle} description={ui.wizardTakeoverIdleTradeoff}>
+        <input
+          type="checkbox"
+          class="sl-check"
+          aria-label={ui.wizardTakeoverIdle}
+          data-testid="takeover-idle-lock"
+          checked={draft.takeover.idle_lock}
+          disabled={controlsDisabled}
+          onchange={(event) => {
+            const checked = (event.currentTarget as HTMLInputElement).checked;
+            onUpdateDraft((s) => {
+              s.takeover.idle_lock = checked;
+            });
+          }}
+        />
+      </Row>
+
+      {#if draft.takeover.idle_lock}
+        <Row label="Inactivity timeout (minutes)" description="Wait between 1 and 240 minutes before locking.">
+          <input
+            type="number"
+            class="sl-input sl-tabular"
+            style="width: 6rem;"
+            min="1"
+            max="240"
+            aria-label="Inactivity timeout (minutes)"
+            data-testid="takeover-idle-minutes"
+            value={draft.takeover.idle_minutes}
+            disabled={controlsDisabled}
+            oninput={(event) => {
+              const raw = Number((event.currentTarget as HTMLInputElement).value);
+              const clamped = Number.isFinite(raw) ? Math.min(240, Math.max(1, Math.round(raw))) : 10;
+              onUpdateDraft((s) => {
+                s.takeover.idle_minutes = clamped;
+              });
+            }}
+          />
+        </Row>
+      {/if}
+
+      <Row label={ui.wizardTakeoverLid} description={ui.wizardTakeoverLidTradeoff}>
+        <input
+          type="checkbox"
+          class="sl-check"
+          aria-label={ui.wizardTakeoverLid}
+          data-testid="takeover-lid-close"
+          checked={draft.takeover.lid_close}
+          disabled={controlsDisabled}
+          onchange={(event) => {
+            const checked = (event.currentTarget as HTMLInputElement).checked;
+            onUpdateDraft((s) => {
+              s.takeover.lid_close = checked;
+            });
+          }}
+        />
+      </Row>
+    </Section>
+
     <div class="sl-actions-bar">
       <Button
         disabled={controlsDisabled}

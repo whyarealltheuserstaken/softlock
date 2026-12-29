@@ -52,6 +52,7 @@ test("real adapter rejects delayed snapshots and PIN display across reconnects",
   await expect(page.getByTestId("service-version")).toHaveText("Unavailable");
   await expect(page.getByText("Chat App")).toHaveCount(0);
   await page.evaluate(() => (window as any).push(3, "Unlocked"));
+  await page.locator("aside").getByRole("button", { name: "Unlock methods", exact: true }).click();
   const reveal = page.getByTestId("view-pin");
   await reveal.click();
   await page.waitForFunction(() => !!(window as any).complete);

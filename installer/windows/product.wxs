@@ -19,6 +19,9 @@
       DowngradeErrorMessage="A newer version of [ProductName] is already installed." />
     <MediaTemplate EmbedCab="yes" />
 
+    <Icon Id="AppIcon.ico" SourceFile="$(var.AppIconPath)" />
+    <Property Id="ARPPRODUCTICON" Value="AppIcon.ico" />
+
     <!-- Close the user-session tray app and any stray broker cleanly before InstallValidate so upgrades and uninstalls do not prompt about files in use. -->
     <util:CloseApplication
       Id="CloseSoftLockApp"
@@ -128,7 +131,8 @@
         Name="$(var.ProductDisplayName)"
         Description="$(var.ProductDisplayName)"
         Target="[INSTALLFOLDER]softlock-app.exe"
-        WorkingDirectory="INSTALLFOLDER" />
+        WorkingDirectory="INSTALLFOLDER"
+        Icon="AppIcon.ico" />
       <RemoveFolder Id="CleanUpShortCut" Directory="ApplicationProgramsFolder" On="uninstall" />
       <RegistryValue
         Root="HKLM"

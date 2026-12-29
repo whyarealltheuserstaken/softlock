@@ -37,6 +37,7 @@ $rtfPath = Join-Path $scriptDir "service-transparency.rtf"
 if (-not (Test-Path $rtfPath)) {
     throw "missing transparency RTF: $rtfPath"
 }
+$iconPath = (Resolve-Path (Join-Path $scriptDir "..\..\crates\softlock-app\src-tauri\icons\icon.ico")).Path
 
 $generatedRtf = ((& $serviceExe --print-transparency-rtf) -join "`n") + "`n"
 if ($LASTEXITCODE -ne 0) {
@@ -62,6 +63,7 @@ if ($outDir -and -not (Test-Path $outDir)) {
     -d "ProductVersion=$Version" `
     -d "BinDir=$BinDir" `
     -d "TransparencyRtf=$rtfPath" `
+    -d "AppIconPath=$iconPath" `
     -o $OutPath
 
 if ($LASTEXITCODE -ne 0) {

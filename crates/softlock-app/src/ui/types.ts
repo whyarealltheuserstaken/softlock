@@ -3,7 +3,15 @@
  * All data is injected by the caller; no sample defaults or fixture claims live in src/ui.
  */
 
+import type { IconName } from "./Icon.svelte";
+
 export type UiTone = "accent" | "good" | "warn" | "bad";
+
+export interface NavItemMeta {
+  icon?: IconName;
+  subtitle?: string;
+  group?: string;
+}
 
 export const UI_ROUTES = [
   "Home",

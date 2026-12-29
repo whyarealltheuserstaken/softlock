@@ -1,7 +1,7 @@
 <script lang="ts">
   import product from "../../strings/product-name.json";
   import ui from "../../strings/ui.json";
-  import { formatLocalClock, pinErrorText, type OwnerView } from "../../ipc/bridge";
+  import { formatLocalClock, type OwnerView } from "../../ipc/bridge";
   import Button from "../Button.svelte";
   import Row from "../Row.svelte";
   import Section from "../Section.svelte";
@@ -13,40 +13,26 @@
     draftDirty,
     controlsDisabled,
     statusUnknown,
-    pin = $bindable(""),
-    pinSavedMessage,
-    revealedPin,
-    revealingPin,
-    revealPinError,
     autostartEnabled,
     startupPending,
     autostartError,
     onLock,
     onOpenWizard,
     onExportDiagnostics,
-    onPinEdit,
-    onSavePin,
-    onViewPin,
+    onManageUnlock,
     onToggleAutostart,
   }: {
     view: OwnerView;
     draftDirty: boolean;
     controlsDisabled: boolean;
     statusUnknown: boolean;
-    pin: string;
-    pinSavedMessage: boolean;
-    revealedPin: string | null;
-    revealingPin: boolean;
-    revealPinError: string | null;
     autostartEnabled: boolean | null;
     startupPending: boolean;
     autostartError: string | null;
     onLock: () => void;
     onOpenWizard: () => void;
     onExportDiagnostics: () => void;
-    onPinEdit: () => void;
-    onSavePin: () => void;
-    onViewPin: () => void;
+    onManageUnlock: () => void;
     onToggleAutostart: (event: Event) => void;
   } = $props();
 
@@ -272,64 +258,14 @@
     {#if autostartError}
       <p class="sl-field-error" role="alert">{autostartError}</p>
     {/if}
-  </Section>
-
-  <Section
-    title={ui.pinLabel}
-    description="Used to unlock when Windows Hello is unavailable or skipped."
-  >
-    <form
-      class="sl-pin-form"
-      onsubmit={(event) => {
-        event.preventDefault();
-        onSavePin();
-      }}
+    <Row
+      label={ui.navUnlock}
+      description="Configure Windows Hello, Windows password, and your backup PIN."
     >
-      <Row label={ui.pinLabel} description="Enter at least 6 characters to set or update your PIN.">
-        <input
-          id="pin-input"
-          class="sl-input"
-          aria-label={ui.pinLabel}
-          data-testid="pin"
-          type="password"
-          bind:value={pin} oninput={onPinEdit}
-          autocomplete="off"
-          disabled={controlsDisabled}
-        />
-      </Row>
-
-      {#if pinErrorText(view.fieldError)}
-        <p class="sl-field-error" data-testid="pin-error" role="alert">
-          {pinErrorText(view.fieldError)}
-        </p>
-      {:else if pinSavedMessage}
-        <p class="sl-save-confirm" data-testid="pin-saved" role="status">
-          {ui.settingsSaved}
-        </p>
-      {/if}
-
-      <div class="sl-pin-actions">
-        <Button type="submit" disabled={controlsDisabled} testId="set-pin">
-          {ui.setPin}
-        </Button>
-        <Button disabled={controlsDisabled || revealingPin} testId="view-pin" onclick={onViewPin}>
-          {revealedPin ? ui.hidePin : ui.viewPin}
-        </Button>
-      </div>
-
-      {#if revealingPin}
-        <p class="sl-muted" role="status">{ui.viewingPinPrompt}</p>
-      {/if}
-      {#if revealedPin !== null}
-        <div class="sl-revealed-pin" data-testid="revealed-pin">
-          <span class="sl-muted">{ui.revealedPinLabel}</span>
-          <code class="sl-revealed-pin-value">{revealedPin}</code>
-        </div>
-      {/if}
-      {#if revealPinError}
-        <p class="sl-field-error" data-testid="reveal-pin-error" role="alert">{revealPinError}</p>
-      {/if}
-    </form>
+      <Button onclick={onManageUnlock} testId="manage-unlock-link">
+        Manage unlock &amp; PIN
+      </Button>
+    </Row>
   </Section>
 </div>
 

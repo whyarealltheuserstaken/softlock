@@ -71,6 +71,29 @@ static CONFIG_ERRORS: Mutex<String> = Mutex::new(String::new());
 static CONFIG_OFFER: AtomicBool = AtomicBool::new(false);
 static CONFIG_HOTKEY: Mutex<String> = Mutex::new(String::new());
 static PENDING_CONFIG: Mutex<String> = Mutex::new(String::new());
+static TAKEOVER_IDLE_LOCK: AtomicBool = AtomicBool::new(false);
+static TAKEOVER_IDLE_MINUTES: AtomicU32 = AtomicU32::new(10);
+static TAKEOVER_LID_CLOSE: AtomicBool = AtomicBool::new(false);
+static LAST_AUTO_LOCK_MS: AtomicU64 = AtomicU64::new(0);
+
+const TIMER_IDLE_CHECK: usize = 101;
+const IDLE_CHECK_INTERVAL_MS: u32 = 5_000;
+const AUTO_LOCK_COOLDOWN_MS: u64 = 30_000;
+/// Standard Windows `GUID_LIDSWITCH_STATE_CHANGE` (`{BA3E0F4D-B817-4094-A2D1-D56379E6A0F3}`).
+const GUID_LIDSWITCH_STATE_CHANGE: windows::core::GUID =
+    windows::core::GUID::from_u128(0xBA3E0F4D_B817_4094_A2D1_D56379E6A0F3);
+
+fn sync_takeover_from_toml(toml: &str) {
+    if let Ok(cfg) = softlock_core::Config::parse(toml) {
+        let takeover = &cfg.parsed().takeover;
+        TAKEOVER_IDLE_LOCK.store(takeover.idle_lock, Ordering::Release);
+        TAKEOVER_IDLE_MINUTES.store(
+            u32::from(takeover.idle_minutes.clamp(1, 240)),
+            Ordering::Release,
+        );
+        TAKEOVER_LID_CLOSE.store(takeover.lid_close, Ordering::Release);
+    }
+}
 
 enum TrayAction {
     Lock(LockSource),
@@ -569,6 +592,7 @@ where
                     "Settings changed concurrently after save; reload to verify".to_string(),
                 ]);
             }
+            sync_takeover_from_toml(&effective_toml);
             Ok(effective.parsed().clone())
         }
         Ok(ResponseKind::Invalid { errors }) => Err(errors),
@@ -1080,7 +1104,10 @@ fn current_hotkey_label() -> Option<String> {
 
 fn current_config() -> Option<String> {
     match transact(RequestKind::GetConfig) {
-        Ok(ResponseKind::Config { toml, .. }) => Some(toml),
+        Ok(ResponseKind::Config { toml, .. }) => {
+            sync_takeover_from_toml(&toml);
+            Some(toml)
+        }
         _ => None,
     }
 }
@@ -1910,7 +1937,21 @@ fn window_loop() -> i32 {
             hwnd,
             windows::Win32::System::RemoteDesktop::NOTIFY_FOR_THIS_SESSION,
         );
+        let _ = windows::Win32::UI::WindowsAndMessaging::SetTimer(
+            Some(hwnd),
+            TIMER_IDLE_CHECK,
+            IDLE_CHECK_INTERVAL_MS,
+            None,
+        );
     }
+    let lid_notify = unsafe {
+        windows::Win32::System::Power::RegisterPowerSettingNotification(
+            windows::Win32::Foundation::HANDLE(hwnd.0),
+            &GUID_LIDSWITCH_STATE_CHANGE,
+            windows::Win32::UI::WindowsAndMessaging::REGISTER_NOTIFICATION_FLAGS(0),
+        )
+        .ok()
+    };
     publish_current();
     let mut message = MSG::default();
     loop {
@@ -1924,6 +1965,10 @@ fn window_loop() -> i32 {
         }
     }
     unsafe {
+        if let Some(handle) = lid_notify {
+            let _ = windows::Win32::System::Power::UnregisterPowerSettingNotification(handle);
+        }
+        let _ = windows::Win32::UI::WindowsAndMessaging::KillTimer(Some(hwnd), TIMER_IDLE_CHECK);
         let _ = windows::Win32::System::RemoteDesktop::WTSUnRegisterSessionNotification(hwnd);
         let _ = UnregisterHotKey(Some(hwnd), 1);
     }
@@ -1987,6 +2032,27 @@ unsafe extern "system" fn wndproc(
                 _ => {}
             }
             LRESULT(0)
+        }
+        windows::Win32::UI::WindowsAndMessaging::WM_TIMER => {
+            if wparam.0 == TIMER_IDLE_CHECK {
+                maybe_trigger_idle_lock();
+            }
+            LRESULT(0)
+        }
+        windows::Win32::UI::WindowsAndMessaging::WM_POWERBROADCAST => {
+            const PBT_POWERSETTINGCHANGE: usize = 0x8013;
+            if wparam.0 == PBT_POWERSETTINGCHANGE && lparam.0 != 0 {
+                let setting = unsafe {
+                    &*(lparam.0 as *const windows::Win32::System::Power::POWERBROADCAST_SETTING)
+                };
+                if setting.PowerSetting == GUID_LIDSWITCH_STATE_CHANGE
+                    && setting.DataLength >= 1
+                    && setting.Data[0] == 0
+                {
+                    maybe_trigger_lid_lock();
+                }
+            }
+            LRESULT(1)
         }
         WM_REFRESH => {
             update_tray(hwnd);
@@ -2087,6 +2153,71 @@ fn remove_tray(hwnd: HWND) {
     let _ = unsafe { Shell_NotifyIconW(NIM_DELETE, &data) };
 }
 
+fn load_tray_icon() -> windows::Win32::UI::WindowsAndMessaging::HICON {
+    let module = unsafe {
+        GetModuleHandleW(None)
+            .ok()
+            .map(windows::Win32::Foundation::HINSTANCE::from)
+    };
+    if let Some(hinst) = module
+        && let Ok(icon) = unsafe { LoadIconW(Some(hinst), PCWSTR(32512 as *const u16)) }
+        && !icon.is_invalid()
+    {
+        return icon;
+    }
+    unsafe { LoadIconW(None, IDI_APPLICATION).unwrap_or_default() }
+}
+
+fn maybe_trigger_idle_lock() {
+    if !TAKEOVER_IDLE_LOCK.load(Ordering::Acquire) {
+        return;
+    }
+    let view = current_view();
+    if !view.service_running || view.state != Some(softlock_core::StateName::Unlocked) {
+        return;
+    }
+    let now_ms = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
+    let last_ms = LAST_AUTO_LOCK_MS.load(Ordering::Acquire);
+    if now_ms.saturating_sub(last_ms) < AUTO_LOCK_COOLDOWN_MS {
+        return;
+    }
+    let mut info = windows::Win32::UI::Input::KeyboardAndMouse::LASTINPUTINFO {
+        cbSize: std::mem::size_of::<windows::Win32::UI::Input::KeyboardAndMouse::LASTINPUTINFO>()
+            as u32,
+        dwTime: 0,
+    };
+    if !unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetLastInputInfo(&mut info) }
+        .as_bool()
+    {
+        return;
+    }
+    let tick32 = unsafe { windows::Win32::System::SystemInformation::GetTickCount() };
+    let idle_ms = u64::from(tick32.wrapping_sub(info.dwTime));
+    let threshold_ms =
+        u64::from(TAKEOVER_IDLE_MINUTES.load(Ordering::Acquire).clamp(1, 240)) * 60_000;
+    if idle_ms >= threshold_ms {
+        LAST_AUTO_LOCK_MS.store(now_ms, Ordering::Release);
+        enqueue_lock(LockSource::App);
+    }
+}
+
+fn maybe_trigger_lid_lock() {
+    if !TAKEOVER_LID_CLOSE.load(Ordering::Acquire) {
+        return;
+    }
+    let view = current_view();
+    if !view.service_running || view.state != Some(softlock_core::StateName::Unlocked) {
+        return;
+    }
+    let now_ms = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
+    let last_ms = LAST_AUTO_LOCK_MS.load(Ordering::Acquire);
+    if now_ms.saturating_sub(last_ms) < 5_000 {
+        return;
+    }
+    LAST_AUTO_LOCK_MS.store(now_ms, Ordering::Release);
+    enqueue_lock(LockSource::App);
+}
+
 fn tray_data(hwnd: HWND) -> NOTIFYICONDATAW {
     let mut data: NOTIFYICONDATAW = unsafe { std::mem::zeroed() };
     data.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
@@ -2094,7 +2225,7 @@ fn tray_data(hwnd: HWND) -> NOTIFYICONDATAW {
     data.uID = 1;
     data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
     data.uCallbackMessage = WM_TRAY;
-    data.hIcon = unsafe { LoadIconW(None, IDI_APPLICATION).unwrap_or_default() };
+    data.hIcon = load_tray_icon();
     let view = current_view();
     let notice = notice_text();
     let tip = wide(&format!(

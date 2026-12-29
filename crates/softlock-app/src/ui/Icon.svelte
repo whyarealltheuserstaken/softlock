@@ -6,7 +6,13 @@
     | "info"
     | "lock"
     | "menu"
-    | "shield";
+    | "shield"
+    | "monitor"
+    | "key"
+    | "bolt"
+    | "pause"
+    | "sliders"
+    | "download";
 
   let { name, size = 18 }: { name: IconName; size?: number } = $props();
 </script>
@@ -45,6 +51,24 @@
     <path d="M4 7h16M4 12h16M4 17h16" />
   {:else if name === "shield"}
     <path d="M12 3 5 6v6c0 4.5 3 7.8 7 9 4-1.2 7-4.5 7-9V6l-7-3Z" />
+  {:else if name === "monitor"}
+    <rect x="3" y="4" width="18" height="12" rx="2" />
+    <path d="M8 20h8M12 16v4" />
+  {:else if name === "key"}
+    <circle cx="8" cy="14" r="4" />
+    <path d="m11 11 8-8m-3 3 2.5 2.5M16 6l2.5 2.5" />
+  {:else if name === "bolt"}
+    <path d="M13 3 4.5 14h6.5l-1 7 8.5-11H12l1-7Z" />
+  {:else if name === "pause"}
+    <circle cx="12" cy="12" r="9" />
+    <path d="M10 9v6M14 9v6" />
+  {:else if name === "sliders"}
+    <path d="M4 7h16M4 12h16M4 17h16" />
+    <circle cx="9" cy="7" r="2" fill="var(--bg-grouped, #fff)" />
+    <circle cx="15" cy="12" r="2" fill="var(--bg-grouped, #fff)" />
+    <circle cx="11" cy="17" r="2" fill="var(--bg-grouped, #fff)" />
+  {:else if name === "download"}
+    <path d="M12 4v11m0 0-4-4m4 4 4-4M5 19h14" />
   {/if}
 </svg>
 

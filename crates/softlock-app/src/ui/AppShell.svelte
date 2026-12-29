@@ -1,16 +1,18 @@
 <script lang="ts" generics="T extends string">
   import { onMount, tick, type Snippet } from "svelte";
   import product from "../strings/product-name.json";
+  import appIconUrl from "../assets/app-icon.png";
   import Button from "./Button.svelte";
   import Icon from "./Icon.svelte";
   import Navigation from "./Navigation.svelte";
   import Prompt from "./Prompt.svelte";
   import Status from "./Status.svelte";
-  import type { UiTone } from "./types";
+  import type { NavItemMeta, UiTone } from "./types";
 
   let {
     routes,
     current,
+    navMeta,
     headingTitle,
     statusLabel,
     statusTone = "accent",
@@ -24,6 +26,7 @@
   }: {
     routes: readonly T[];
     current: T;
+    navMeta?: Partial<Record<T, NavItemMeta>>;
     headingTitle?: string;
     statusLabel: string;
     statusTone?: UiTone;
@@ -121,10 +124,10 @@
   <div class="sl-shell">
     <aside class="sl-rail" bind:this={railEl} aria-label={product.productName}>
       <div class="sl-brand">
-        <Icon name="shield" size={20} />
+        <img class="sl-brand-icon" src={appIconUrl} alt="" width="24" height="24" />
         <strong>{product.productName}</strong>
       </div>
-      <Navigation items={routes} {current} go={navigateTo} />
+      <Navigation items={routes} {current} meta={navMeta} go={navigateTo} />
     </aside>
 
     <main id="sl-content" class="sl-main" tabindex="-1" {...mainData}>
@@ -162,7 +165,7 @@
   </div>
 
   <Prompt bind:this={menuModal} title="Menu" cancelLabel="Close">
-    <Navigation items={routes} {current} go={navigateTo} ariaLabel="Compact navigation" />
+    <Navigation items={routes} {current} meta={navMeta} go={navigateTo} ariaLabel="Compact navigation" />
   </Prompt>
 </div>
 
@@ -194,8 +197,15 @@
 
   .sl-shell {
     display: grid;
-    grid-template-columns: 13.125rem 1fr;
+    grid-template-columns: 15.25rem 1fr;
     min-height: 100vh;
+  }
+
+  .sl-brand-icon {
+    width: 24px;
+    height: 24px;
+    border-radius: 6px;
+    flex: none;
   }
 
   .sl-rail {

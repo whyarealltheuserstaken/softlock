@@ -1,25 +1,44 @@
 <script lang="ts">
   import product from "../../strings/product-name.json";
   import ui from "../../strings/ui.json";
-  import type { UserSettings } from "../../ipc/bridge";
+  import { pinErrorText, type OwnerView, type UserSettings } from "../../ipc/bridge";
   import Button from "../Button.svelte";
+  import Row from "../Row.svelte";
   import Section from "../Section.svelte";
 
   const ALL_UNLOCK_METHODS = ["windows_hello", "os_password", "softlock_pin"] as const;
   type UnlockMethodKey = (typeof ALL_UNLOCK_METHODS)[number];
 
   let {
+    view,
     draft,
     controlsDisabled,
     unlockFieldError,
+    pin = $bindable(""),
+    pinSavedMessage,
+    revealedPin,
+    revealingPin,
+    revealPinError,
     onToggleUnlockMethod,
     onMoveUnlockMethod,
+    onPinEdit,
+    onSavePin,
+    onViewPin,
   }: {
+    view: OwnerView;
     draft: UserSettings;
     controlsDisabled: boolean;
     unlockFieldError: string | null;
+    pin: string;
+    pinSavedMessage: boolean;
+    revealedPin: string | null;
+    revealingPin: boolean;
+    revealPinError: string | null;
     onToggleUnlockMethod: (id: UnlockMethodKey, checked: boolean) => void;
     onMoveUnlockMethod: (id: UnlockMethodKey, delta: -1 | 1) => void;
+    onPinEdit: () => void;
+    onSavePin: () => void;
+    onViewPin: () => void;
   } = $props();
 
   function unlockMethodLabel(id: UnlockMethodKey): string {
@@ -100,6 +119,70 @@
       {ui.saveSettings}
     </Button>
   </div>
+
+  <Section
+    title={ui.pinLabel}
+    description="Used to unlock when Windows Hello is unavailable or skipped."
+  >
+    <div class="sl-pin-form">
+      <Row label={ui.pinLabel} description="Enter at least 6 characters to set or update your PIN.">
+        <input
+          id="pin-input"
+          class="sl-input"
+          aria-label={ui.pinLabel}
+          data-testid="pin"
+          type="password"
+          bind:value={pin}
+          oninput={onPinEdit}
+          onkeydown={(event) => {
+            if (event.key === "Enter") {
+              event.preventDefault();
+              onSavePin();
+            }
+          }}
+          autocomplete="off"
+          disabled={controlsDisabled}
+        />
+      </Row>
+
+      {#if pinErrorText(view.fieldError)}
+        <p class="sl-field-error" data-testid="pin-error" role="alert">
+          {pinErrorText(view.fieldError)}
+        </p>
+      {:else if pinSavedMessage}
+        <p class="sl-save-confirm" data-testid="pin-saved" role="status">
+          {ui.settingsSaved}
+        </p>
+      {/if}
+
+      <div class="sl-pin-actions">
+        <Button type="button" disabled={controlsDisabled} testId="set-pin" onclick={onSavePin}>
+          {ui.setPin}
+        </Button>
+        <Button
+          type="button"
+          disabled={controlsDisabled || revealingPin}
+          testId="view-pin"
+          onclick={onViewPin}
+        >
+          {revealedPin ? ui.hidePin : ui.viewPin}
+        </Button>
+      </div>
+
+      {#if revealingPin}
+        <p class="sl-muted" role="status">{ui.viewingPinPrompt}</p>
+      {/if}
+      {#if revealedPin !== null}
+        <div class="sl-revealed-pin" data-testid="revealed-pin">
+          <span class="sl-muted">{ui.revealedPinLabel}</span>
+          <code class="sl-revealed-pin-value">{revealedPin}</code>
+        </div>
+      {/if}
+      {#if revealPinError}
+        <p class="sl-field-error" data-testid="reveal-pin-error" role="alert">{revealPinError}</p>
+      {/if}
+    </div>
+  </Section>
 </div>
 
 <style>
@@ -157,6 +240,58 @@
     height: 22px;
     margin: 0;
     cursor: pointer;
+  }
+
+  .sl-pin-form {
+    display: grid;
+    gap: 10px;
+  }
+
+  .sl-input {
+    font: inherit;
+    padding: 8px 12px;
+    border-radius: var(--radius-control, 6px);
+    border: 1px solid var(--edge);
+    background: var(--bg-cell);
+    color: var(--label);
+    min-width: 200px;
+  }
+
+  .sl-pin-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    padding-top: 4px;
+  }
+
+  .sl-save-confirm {
+    margin: 0;
+    color: var(--good);
+    font-weight: 500;
+  }
+
+  .sl-muted {
+    margin: 0;
+    color: var(--label-2);
+    font-size: var(--text-meta, 0.84375rem);
+  }
+
+  .sl-revealed-pin {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 12px;
+    border-radius: var(--radius-control, 6px);
+    border: 1px solid var(--edge);
+    background: var(--bg-grouped);
+  }
+
+  .sl-revealed-pin-value {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 1.05rem;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    color: var(--label);
   }
 
   .sl-field-error {

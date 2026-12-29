@@ -63,6 +63,7 @@ test("a pipe error does not show the unlocked state", async ({ page }) => {
 
 test("settings rejects a too-short pin and sets a long enough pin", async ({ page }) => {
   await page.goto("/");
+  await go(page, "Unlock methods");
   await page.getByTestId("pin").fill("abc");
   await page.getByTestId("set-pin").click();
   await expect(page.getByTestId("pin-error")).toHaveText("PIN is too short");
@@ -82,6 +83,7 @@ test("a missing hotkey is shown in the window", async ({ page }) => {
 
 test("a pin that needs confirmation is not treated as a lock failure", async ({ page }) => {
   await page.goto("/");
+  await go(page, "Unlock methods");
   await page.evaluate(() => {
     window.__SOFTLOCK_PIN_RESULT__ = "needs-confirmation";
   });
@@ -269,7 +271,7 @@ test("all settings controls are disabled with an explanation while locked", asyn
   await expect(page.getByTestId("locked-banner")).toContainText("disabled while the computer is locked");
 
   const routeControls: Array<[string, string[]]> = [
-    ["Status", ["pin", "set-pin"]],
+    ["Unlock methods", ["pin", "set-pin"]],
     [
       "Lock screen",
       [

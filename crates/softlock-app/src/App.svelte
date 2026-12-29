@@ -22,6 +22,7 @@
   import AppShell from "./ui/AppShell.svelte";
   import Banner from "./ui/Banner.svelte";
   import DraftBar from "./ui/DraftBar.svelte";
+  import type { NavItemMeta } from "./ui/types";
   import Row from "./ui/Row.svelte";
   import Section from "./ui/Section.svelte";
   import HardeningView from "./ui/views/HardeningView.svelte";
@@ -71,6 +72,17 @@
     if (typeof window === "undefined") return ui.navStatus;
     return HASH_TO_ROUTE[window.location.hash] ?? ui.navStatus;
   }
+
+  const NAV_META: Record<AppRoute, NavItemMeta> = {
+    [ui.navStatus]: { icon: "shield", subtitle: "Readiness & quick lock", group: "Protection" },
+    [ui.navLook]: { icon: "monitor", subtitle: "Cover, shortcut & auto-lock", group: "Protection" },
+    [ui.navUnlock]: { icon: "key", subtitle: "Hello, password & PIN", group: "Protection" },
+    [ui.navKeepAwake]: { icon: "bolt", subtitle: "Power, battery & network", group: "Behavior" },
+    [ui.navPause]: { icon: "pause", subtitle: "Quiet background apps", group: "Behavior" },
+    [ui.navHardening]: { icon: "sliders", subtitle: "Input & policy guards", group: "Behavior" },
+    [ui.navUpdates]: { icon: "download", subtitle: "Version & channels", group: "App" },
+    [ui.navAbout]: { icon: "info", subtitle: "Background service details", group: "App" },
+  };
 
   let currentRoute: AppRoute = routeFromHash();
   let appShell: AppShell<AppRoute> | undefined;
@@ -588,6 +600,7 @@
   bind:this={appShell}
   routes={APP_ROUTES}
   current={currentRoute}
+  navMeta={NAV_META}
   statusLabel={statusLine(view)}
   {statusTone}
   statusLive={!hasBlockingAlert}
@@ -767,12 +780,6 @@
         {draftDirty}
         {controlsDisabled}
         {statusUnknown}
-        onPinEdit={() => { pinInputGen++; pinSavedMessage = false; }}
-        bind:pin
-        {pinSavedMessage}
-        {revealedPin}
-        {revealingPin}
-        {revealPinError}
         {autostartEnabled}
         {startupPending}
         {autostartError}
@@ -783,8 +790,9 @@
         onExportDiagnostics={async () => {
           view = await bridge.exportDiagnostics();
         }}
-        onSavePin={() => void savePin()}
-        onViewPin={() => void viewSavedPin()}
+        onManageUnlock={() => {
+          navigateRoute(ui.navUnlock);
+        }}
         onToggleAutostart={(event) => void toggleAutostart(event)}
       />
     </section>
@@ -810,11 +818,20 @@
       <section id="unlock-section" class="route-view" aria-labelledby="unlock-heading" hidden={currentRoute !== ui.navUnlock}>
         <h2 id="unlock-heading" class="sr-only">{ui.unlockHeading}</h2>
         <UnlockMethodsView
+          {view}
           {draft}
           {controlsDisabled}
           {unlockFieldError}
+          onPinEdit={() => { pinInputGen++; pinSavedMessage = false; }}
+          bind:pin
+          {pinSavedMessage}
+          {revealedPin}
+          {revealingPin}
+          {revealPinError}
           onToggleUnlockMethod={toggleUnlockMethod}
           onMoveUnlockMethod={moveUnlockMethod}
+          onSavePin={() => void savePin()}
+          onViewPin={() => void viewSavedPin()}
         />
       </section>
 
