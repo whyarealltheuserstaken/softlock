@@ -75,6 +75,7 @@ static TAKEOVER_IDLE_LOCK: AtomicBool = AtomicBool::new(false);
 static TAKEOVER_IDLE_MINUTES: AtomicU32 = AtomicU32::new(10);
 static TAKEOVER_LID_CLOSE: AtomicBool = AtomicBool::new(false);
 static LAST_AUTO_LOCK_MS: AtomicU64 = AtomicU64::new(0);
+static OS_SESSION_LOCKED: AtomicBool = AtomicBool::new(false);
 
 const TIMER_IDLE_CHECK: usize = 101;
 const IDLE_CHECK_INTERVAL_MS: u32 = 5_000;
@@ -2039,7 +2040,22 @@ unsafe extern "system" fn wndproc(
             LRESULT(0)
         }
         windows::Win32::UI::WindowsAndMessaging::WM_WTSSESSION_CHANGE => {
+            const WTS_CONSOLE_DISCONNECT: usize = 0x2;
+            const WTS_REMOTE_DISCONNECT: usize = 0x4;
+            const WTS_SESSION_LOCK: usize = 0x7;
             const WTS_SESSION_UNLOCK: usize = 0x8;
+            match wparam.0 {
+                WTS_CONSOLE_DISCONNECT | WTS_REMOTE_DISCONNECT | WTS_SESSION_LOCK => {
+                    OS_SESSION_LOCKED.store(true, Ordering::Release);
+                }
+                WTS_SESSION_UNLOCK => {
+                    OS_SESSION_LOCKED.store(false, Ordering::Release);
+                    let now_ms =
+                        unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
+                    LAST_AUTO_LOCK_MS.store(now_ms, Ordering::Release);
+                }
+                _ => {}
+            }
             publish(&OwnerView::unknown());
             request_status();
             if wparam.0 == WTS_SESSION_UNLOCK {
@@ -2194,8 +2210,27 @@ fn load_tray_icon() -> windows::Win32::UI::WindowsAndMessaging::HICON {
     unsafe { LoadIconW(None, IDI_APPLICATION).unwrap_or_default() }
 }
 
+/// Returns `true` when the Windows session is locked (default OS lock screen),
+/// disconnected, or on the secure desktop (Winlogon/UAC) where the user's
+/// interactive input desktop is not openable.
+fn is_os_lock_screen_active() -> bool {
+    if OS_SESSION_LOCKED.load(Ordering::Acquire) {
+        return true;
+    }
+    use windows::Win32::System::StationsAndDesktops::{
+        CloseDesktop, DESKTOP_CONTROL_FLAGS, DESKTOP_READOBJECTS, OpenInputDesktop,
+    };
+    match unsafe { OpenInputDesktop(DESKTOP_CONTROL_FLAGS(0), false, DESKTOP_READOBJECTS) } {
+        Ok(desktop) => {
+            let _ = unsafe { CloseDesktop(desktop) };
+            false
+        }
+        Err(_) => true,
+    }
+}
+
 fn maybe_trigger_idle_lock() {
-    if !TAKEOVER_IDLE_LOCK.load(Ordering::Acquire) {
+    if !TAKEOVER_IDLE_LOCK.load(Ordering::Acquire) || is_os_lock_screen_active() {
         return;
     }
     let view = current_view();
@@ -2228,7 +2263,7 @@ fn maybe_trigger_idle_lock() {
 }
 
 fn maybe_trigger_lid_lock() {
-    if !TAKEOVER_LID_CLOSE.load(Ordering::Acquire) {
+    if !TAKEOVER_LID_CLOSE.load(Ordering::Acquire) || is_os_lock_screen_active() {
         return;
     }
     let view = current_view();
