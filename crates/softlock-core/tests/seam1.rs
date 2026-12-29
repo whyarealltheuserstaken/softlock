@@ -1925,6 +1925,73 @@ fn sensitive_config_needs_confirmation_and_is_not_applied() {
 }
 
 #[test]
+fn unchanged_sensitive_tables_do_not_block_non_sensitive_updates() {
+    let mut controller = started(FakePlatform::new());
+    let base = concat!(
+        "schema_version = 1\n\n",
+        "[unlock]\n",
+        "methods = [\"hello\", \"pin\"]\n\n",
+        "[takeover]\n",
+        "idle_lock = true\n",
+        "lid_close = true\n\n",
+        "[updates]\n",
+        "channel = \"stable\"\n",
+        "auto_check = true\n",
+    );
+    let rev1 = controller.config_revision();
+    assert_eq!(
+        controller.apply_confirmed_config(base.to_string(), rev1),
+        ResponseKind::Applied
+    );
+    let rev2 = controller.config_revision();
+
+    // Changing only [updates] while keeping [unlock] and [takeover] identical must apply immediately.
+    let dev_updates = base.replace("channel = \"stable\"", "channel = \"dev\"");
+    controller.handle(public(RequestKind::PutConfig {
+        toml: dev_updates.clone(),
+        base_revision: rev2,
+    }));
+    assert_eq!(controller.last_response(), Some(&ResponseKind::Applied));
+    let rev3 = controller.config_revision();
+    assert_eq!(rev3, rev2 + 1);
+
+    // Modifying [takeover] must still require confirmation.
+    let changed_takeover = dev_updates.replace("idle_lock = true", "idle_lock = false");
+    controller.handle(public(RequestKind::PutConfig {
+        toml: changed_takeover,
+        base_revision: rev3,
+    }));
+    assert_eq!(
+        controller.last_response(),
+        Some(&ResponseKind::NeedsConfirmation {
+            fields: vec!["takeover".to_string()],
+        })
+    );
+    assert_eq!(controller.config_revision(), rev3);
+
+    // Removing [takeover] must also require confirmation.
+    let removed_takeover = concat!(
+        "schema_version = 1\n\n",
+        "[unlock]\n",
+        "methods = [\"hello\", \"pin\"]\n\n",
+        "[updates]\n",
+        "channel = \"dev\"\n",
+        "auto_check = true\n",
+    );
+    controller.handle(public(RequestKind::PutConfig {
+        toml: removed_takeover.to_string(),
+        base_revision: rev3,
+    }));
+    assert_eq!(
+        controller.last_response(),
+        Some(&ResponseKind::NeedsConfirmation {
+            fields: vec!["takeover".to_string()],
+        })
+    );
+    assert_eq!(controller.config_revision(), rev3);
+}
+
+#[test]
 fn failure_events_and_notifications_stay_within_the_ring() {
     let mut controller = started(FakePlatform::new());
     for _ in 0..80 {

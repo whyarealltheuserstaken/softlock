@@ -675,7 +675,8 @@ pub fn set_update_settings(
         dto.error = Some("Settings cannot be changed while locked".to_string());
         return dto;
     }
-    match set_update_settings_with(channel, auto_check, transact) {
+    match set_update_settings_with_confirm(channel, auto_check, transact, confirm_sensitive_change)
+    {
         Ok(verified) => {
             crate::updater::set_channel_state(verified.updates.channel, verified.updates.auto_check)
         }
@@ -688,13 +689,27 @@ pub fn set_update_settings(
     }
 }
 
+#[cfg(test)]
 fn set_update_settings_with<F>(
     channel: Option<softlock_core::UpdateChannel>,
     auto_check: Option<bool>,
-    mut tx: F,
+    tx: F,
 ) -> Result<softlock_core::UserConfig, String>
 where
     F: FnMut(RequestKind) -> Result<ResponseKind, String>,
+{
+    set_update_settings_with_confirm(channel, auto_check, tx, || false)
+}
+
+fn set_update_settings_with_confirm<F, C>(
+    channel: Option<softlock_core::UpdateChannel>,
+    auto_check: Option<bool>,
+    mut tx: F,
+    mut confirm: C,
+) -> Result<softlock_core::UserConfig, String>
+where
+    F: FnMut(RequestKind) -> Result<ResponseKind, String>,
+    C: FnMut() -> bool,
 {
     let _write_guard = CONFIG_WRITE_LOCK
         .lock()
@@ -703,10 +718,17 @@ where
         return Err("Service not running".to_string());
     };
     let updated = crate::updater::rewrite_updates_toml(&toml, channel, auto_check);
-    match tx(RequestKind::PutConfig {
-        toml: updated,
+    let response = match tx(RequestKind::PutConfig {
+        toml: updated.clone(),
         base_revision: revision,
     }) {
+        Ok(ResponseKind::NeedsConfirmation { .. }) if confirm() => tx(RequestKind::PutConfig {
+            toml: updated,
+            base_revision: revision,
+        }),
+        other => other,
+    };
+    match response {
         Ok(ResponseKind::Applied) => {
             let Ok(ResponseKind::Config {
                 toml: effective_toml,
@@ -727,6 +749,10 @@ where
         }
         Ok(ResponseKind::Conflict) => Err("Conflict".to_string()),
         Ok(ResponseKind::Locked) => Err("Locked".to_string()),
+        Ok(ResponseKind::NeedsConfirmation { .. }) => {
+            Err("Confirmation required to save update preferences".to_string())
+        }
+        Ok(ResponseKind::Invalid { errors }) if !errors.is_empty() => Err(errors.join("; ")),
         _ => Err("Could not save update preferences".to_string()),
     }
 }
@@ -3234,6 +3260,62 @@ mod owner_file_tests {
         )
         .expect_err("intervening preference overwrite must fail");
         assert!(pref_err.contains("changed concurrently"));
+
+        // Confirm retry succeeds when NeedsConfirmation is returned and confirm() approves.
+        let mut stored_toml = initial_toml.clone();
+        let mut stored_rev = 1u64;
+        let mut put_attempts = 0usize;
+        let mut confirmed_once = false;
+        let ok = super::set_update_settings_with_confirm(
+            Some(softlock_core::UpdateChannel::Dev),
+            None,
+            |req| match req {
+                RequestKind::GetConfig => Ok(ResponseKind::Config {
+                    toml: stored_toml.clone(),
+                    revision: stored_rev,
+                }),
+                RequestKind::PutConfig { toml, .. } => {
+                    put_attempts += 1;
+                    if put_attempts == 1 {
+                        Ok(ResponseKind::NeedsConfirmation {
+                            fields: vec!["takeover".to_string()],
+                        })
+                    } else {
+                        stored_toml = toml;
+                        stored_rev += 1;
+                        Ok(ResponseKind::Applied)
+                    }
+                }
+                _ => Err("unexpected".into()),
+            },
+            || {
+                confirmed_once = true;
+                true
+            },
+        )
+        .expect("confirmed retry must succeed");
+        assert!(confirmed_once);
+        assert_eq!(put_attempts, 2);
+        assert_eq!(ok.updates.channel, softlock_core::UpdateChannel::Dev);
+
+        // Invalid responses surface their actual validation errors.
+        let inv_err = super::set_update_settings_with_confirm(
+            Some(softlock_core::UpdateChannel::Dev),
+            None,
+            |req| match req {
+                RequestKind::GetConfig => Ok(ResponseKind::Config {
+                    toml: initial_toml.clone(),
+                    revision: 1,
+                }),
+                RequestKind::PutConfig { .. } => Ok(ResponseKind::Invalid {
+                    errors: vec!["config validation detail".to_string()],
+                }),
+                _ => Err("unexpected".into()),
+            },
+            || false,
+        )
+        .expect_err("invalid response must fail");
+        assert_eq!(inv_err, "config validation detail");
     }
 
     #[test]

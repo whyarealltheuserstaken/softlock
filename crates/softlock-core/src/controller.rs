@@ -1123,7 +1123,7 @@ impl<P: Platform> LockController<P> {
                 toml,
                 base_revision,
             } => {
-                let fields = sensitive_tables(&toml);
+                let fields = sensitive_tables(self.config.document(), &toml);
                 if !fields.is_empty() {
                     self.reject(name);
                     return ResponseKind::NeedsConfirmation { fields };
@@ -1170,25 +1170,34 @@ impl<P: Platform> LockController<P> {
 
 const SENSITIVE_TABLES: [&str; 3] = ["unlock", "hardening", "takeover"];
 
-/// Top-level `unlock`, `hardening`, and `takeover` keys. A document that does
-/// not parse fails closed: every sensitive name is reported so the write is
-/// not applied.
-fn sensitive_tables(document: &str) -> Vec<String> {
-    let Ok(value) = toml::from_str::<toml::Value>(document) else {
+/// Top-level `unlock`, `hardening`, and `takeover` keys that differ from the
+/// active configuration document. A document that does not parse fails closed:
+/// every sensitive name is reported so the write is not applied.
+///
+/// Unchanged sensitive tables already present in the active configuration do
+/// not require re-confirmation when editing unrelated sections such as
+/// `[updates]` or `[lock]`.
+fn sensitive_tables(current_document: &str, incoming_document: &str) -> Vec<String> {
+    let Ok(incoming_value) = toml::from_str::<toml::Value>(incoming_document) else {
         return SENSITIVE_TABLES
             .iter()
             .map(|name| (*name).to_string())
             .collect();
     };
-    let Some(table) = value.as_table() else {
+    let Some(incoming_table) = incoming_value.as_table() else {
         return SENSITIVE_TABLES
             .iter()
             .map(|name| (*name).to_string())
             .collect();
     };
+    let current_value = toml::from_str::<toml::Value>(current_document).ok();
+    let current_table = current_value.as_ref().and_then(toml::Value::as_table);
     SENSITIVE_TABLES
         .into_iter()
-        .filter(|name| table.contains_key(*name))
+        .filter(|name| match current_table {
+            Some(current) => incoming_table.get(*name) != current.get(*name),
+            None => incoming_table.contains_key(*name),
+        })
         .map(str::to_string)
         .collect()
 }
