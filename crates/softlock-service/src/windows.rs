@@ -133,6 +133,7 @@ pub fn drain_os_lock(authority: &Arc<Mutex<Authority>>) {
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         run_os_lock(job.session, job.caller)
     }));
+    let _ = crate::pause::win::resume_all_from_journal(&pause_journal_path());
     if let Ok(Ok(())) = result {
         let mut guard = authority
             .lock()
@@ -305,7 +306,12 @@ struct DeferredLock {
     caller: softlock_core::Caller,
 }
 
+fn pause_journal_path() -> std::path::PathBuf {
+    crate::pause::default_journal_path(&pin_directory())
+}
+
 pub fn run_foreground() -> i32 {
+    let _ = crate::pause::win::resume_all_from_journal(&pause_journal_path());
     serve(None)
 }
 
@@ -355,6 +361,7 @@ unsafe extern "system" fn service_main(_argc: u32, _argv: *mut PWSTR) {
         }
         let probe = probe_arg();
         let _ = std::panic::catch_unwind(|| {
+            let _ = crate::pause::win::resume_all_from_journal(&pause_journal_path());
             let _ = serve(probe);
         });
         set_status(SERVICE_STOPPED, 0, 0);
@@ -1332,22 +1339,42 @@ fn host_reader(
         // waits while holding the authority mutex, so taking it here cannot
         // deadlock the request thread.
         let announce = matches!(message, softlock_core::HostToService::HostReady { .. });
-        let (reply, hello_nonce) = {
+        let (reply, hello_nonce, became_unlocked, pause_cfg) = {
             let mut guard = match authority.lock() {
                 Ok(guard) => guard,
                 Err(poison) => poison.into_inner(),
             };
+            let was_locked = matches!(guard.state(), LockState::Locked { .. });
             let reply = guard.accept_host(message);
+            let became_unlocked = was_locked && *guard.state() == LockState::Unlocked;
+            let pause_cfg = if announce && reply.is_ok() {
+                Some(guard.pause_config())
+            } else {
+                None
+            };
             let hello_nonce = if guard.take_hello_request() {
                 guard.begin_hello_unlock()
             } else {
                 None
             };
-            (reply, hello_nonce)
+            (reply, hello_nonce, became_unlocked, pause_cfg)
         };
         drain_os_lock(authority);
         if announce && reply.is_ok() {
             arm.ready();
+            if let Some(cfg) = pause_cfg
+                && cfg.enabled
+                && !cfg.apps.is_empty()
+            {
+                let session = console_session();
+                let journal_path = pause_journal_path();
+                thread::spawn(move || {
+                    let _ = crate::pause::win::pause_configured_apps(&journal_path, &cfg, session);
+                });
+            }
+        }
+        if became_unlocked {
+            let _ = crate::pause::win::resume_all_from_journal(&pause_journal_path());
         }
         if let Ok(Some(body)) = reply {
             id = id.saturating_add(1);
@@ -2060,6 +2087,7 @@ fn run_broker_verification(
         };
         if unlocked {
             BROKER_USED_IN_LOCK.store(false, Ordering::Release);
+            let _ = crate::pause::win::resume_all_from_journal(&pause_journal_path());
             if let Ok(frame) = encode_service(0, &ServiceToHost::Disarm) {
                 let _ = host_replies.send(frame);
             }
@@ -2441,10 +2469,18 @@ fn serve_client(pipe: HANDLE, authority: &Arc<Mutex<Authority>>) {
             break;
         }
         let decoded_subscribe = subscribe_request(&frame);
+        let decoded_req = softlock_core::decode_request_frame(&frame).ok();
+        let is_list_running_apps = matches!(
+            decoded_req,
+            Some(softlock_core::DecodedRequest {
+                kind: softlock_core::RequestKind::ListRunningApps,
+                ..
+            })
+        );
         let confirm_broker_nonce = if role == softlock_core::Role::App
             && matches!(
-                softlock_core::decode_request_frame(&frame),
-                Ok(softlock_core::DecodedRequest {
+                decoded_req,
+                Some(softlock_core::DecodedRequest {
                     kind: softlock_core::RequestKind::ConfirmSensitiveChange { .. },
                     ..
                 })
@@ -2456,7 +2492,17 @@ fn serve_client(pipe: HANDLE, authority: &Arc<Mutex<Authority>>) {
         } else {
             None
         };
-        let mut response = if let Some(nonce) = confirm_broker_nonce {
+        let mut response = if is_list_running_apps {
+            let processes = crate::pause::win::enumerate_session_processes(session, false);
+            let ctx = softlock_core::PauseContext {
+                owner_session: session,
+                ..Default::default()
+            };
+            let guard = authority
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            guard.list_running_apps_from(role, &processes, &ctx)
+        } else if let Some(nonce) = confirm_broker_nonce {
             if run_sensitive_broker_confirmation(nonce, authority) {
                 softlock_core::ResponseKind::Ok
             } else {

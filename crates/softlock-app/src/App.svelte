@@ -94,6 +94,9 @@
     }
     currentRoute = next;
     hideRevealedPin();
+    if (next === ui.navPause) {
+      void refreshRunningApps();
+    }
     if (typeof window !== "undefined") {
       const targetHash = ROUTE_TO_HASH[next];
       if (window.location.hash !== targetHash) {
@@ -107,6 +110,12 @@
     draft = cloneSettings(view.settings);
     draftDirty = false;
     draftAttention = 0;
+  }
+
+  async function refreshRunningApps() {
+    if (!bridge.listRunningApps) return;
+    await bridge.listRunningApps();
+    view = bridge.current();
   }
 
   const bridge = createIpcBridge();
@@ -854,6 +863,7 @@
           onUpdateDraft={updateDraft}
           onTogglePauseApp={togglePauseApp}
           onSetPauseAppMode={setPauseAppMode}
+          onRefreshApps={() => void refreshRunningApps()}
         />
       </section>
 

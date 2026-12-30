@@ -197,6 +197,7 @@ export interface IpcBridge {
   acknowledgeFailClosed(): Promise<OwnerView>;
   exportDiagnostics(): Promise<OwnerView>;
   openPreview(look: UserSettings["lock"]): Promise<OwnerView>;
+  listRunningApps?(): Promise<OwnerView>;
   checkUpdates(): Promise<OwnerView>;
   installUpdate(confirmDowngrade: boolean): Promise<OwnerView>;
   setUpdateChannel(channel: UpdateChannelName): Promise<OwnerView>;
@@ -1069,6 +1070,10 @@ class FakeBridge implements IpcBridge {
     return this.view;
   }
 
+  async listRunningApps(): Promise<OwnerView> {
+    return this.view;
+  }
+
   private emit() {
     for (const listener of this.listeners) {
       listener(this.view);
@@ -1807,6 +1812,7 @@ class TauriBridge implements IpcBridge {
       const telemetryId = this.telemetryGen;
       const upd = await invoke<UpdateDto>("update_state");
       if (current() && telemetryId === this.telemetryGen) this.applyUpdateTelemetry(upd);
+      if (current()) void this.listRunningApps();
     } catch {
       if (current() && !this.view.settingsLoaded) {
         ++this.validity;
@@ -1964,11 +1970,66 @@ class TauriBridge implements IpcBridge {
     if (!loaded && state === "Unlocked") void this.loadSettings(this.generation, this.seq);
   }
 
+  async listRunningApps(): Promise<OwnerView> {
+    if (!this.view.serviceRunning || this.view.locked) {
+      return this.view;
+    }
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      const raw = await invoke<RunningAppDto[]>("list_running_apps");
+      const mapped: RunningAppCandidate[] = raw.map((item) => ({
+        path: item.path,
+        name: item.name,
+        suggested: item.suggested,
+        skipReason: item.skip_reason ? describePauseSkipReason(item.skip_reason) : null,
+      }));
+      this.view = { ...this.view, runningApps: mapped };
+      this.emit();
+    } catch {
+      // Leave existing list intact on transient IPC errors.
+    }
+    return this.view;
+  }
+
   private emit() {
     if (this.view.transport === "unavailable") ++this.validity;
     for (const listener of this.listeners) {
       listener(this.view);
     }
+  }
+}
+
+interface RunningAppDto {
+  path: string;
+  name: string;
+  suggested: boolean;
+  skip_reason?: string | null;
+}
+
+function describePauseSkipReason(code: string): string {
+  switch (code) {
+    case "product_process":
+      return "part of the lock service";
+    case "system_root":
+      return "Windows system process";
+    case "critical_or_protected":
+      return "critical or protected system process";
+    case "security_product":
+      return "registered security product";
+    case "other_session_or_user":
+      return "belongs to another user or session";
+    case "elevated":
+      return "running with administrator rights";
+    case "foreground_tree":
+      return "active foreground app when locked";
+    case "requester_tree":
+      return "requested the lock";
+    case "call_recording_or_remote":
+      return "call, recording, or remote-control app";
+    case "pid_reused":
+      return "process exited and its ID was reused";
+    default:
+      return code;
   }
 }
 

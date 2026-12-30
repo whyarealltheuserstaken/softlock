@@ -420,6 +420,18 @@ async fn get_settings() -> Result<softlock_core::UserConfig, String> {
 }
 
 #[tauri::command]
+async fn list_running_apps() -> Vec<softlock_core::RunningAppCandidate> {
+    #[cfg(windows)]
+    {
+        tauri::async_runtime::spawn_blocking(owner::list_running_apps)
+            .await
+            .unwrap_or_default()
+    }
+    #[cfg(not(windows))]
+    Vec::new()
+}
+
+#[tauri::command]
 async fn save_settings(settings: softlock_core::UserConfig) -> SettingsSaveOutcome {
     tauri::async_runtime::spawn_blocking(move || {
         #[cfg(windows)]
@@ -628,6 +640,7 @@ pub fn run() {
             set_update_channel,
             set_update_auto_check,
             get_settings,
+            list_running_apps,
             save_settings,
             open_preview,
             export_diagnostics,

@@ -802,6 +802,13 @@ pub fn lock_for_real() {
     enqueue_hard_lock();
 }
 
+pub fn list_running_apps() -> Vec<softlock_core::RunningAppCandidate> {
+    match transact(RequestKind::ListRunningApps) {
+        Ok(ResponseKind::RunningApps { apps }) => apps,
+        _ => Vec::new(),
+    }
+}
+
 fn perform_lock(source: LockSource) {
     if matches!(source, LockSource::App | LockSource::Tray) && current_view().locked() {
         return;

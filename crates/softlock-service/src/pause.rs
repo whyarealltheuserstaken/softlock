@@ -47,15 +47,28 @@ pub fn default_journal_path(dir: &Path) -> PathBuf {
 pub mod win {
     use std::path::Path;
 
-    use softlock_core::{PauseJournal, PauseJournalEntry, PauseMode, matches_journaled_process};
+    use softlock_core::{
+        PauseContext, PauseJournal, PauseJournalEntry, PauseMode, PauseSection, PauseSkipEntry,
+        ProcessSnapshot, evaluate_pause_target, matches_journaled_process,
+    };
     use windows::Win32::Foundation::{CloseHandle, FILETIME, HANDLE};
+    use windows::Win32::Security::{
+        GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation,
+    };
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+        TH32CS_SNAPPROCESS,
+    };
+    use windows::Win32::System::RemoteDesktop::ProcessIdToSessionId;
     use windows::Win32::System::Threading::{
         GetPriorityClass, GetProcessTimes, IDLE_PRIORITY_CLASS, NORMAL_PRIORITY_CLASS, OpenProcess,
-        PROCESS_CREATION_FLAGS, PROCESS_POWER_THROTTLING_CURRENT_VERSION,
-        PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_STATE,
-        PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_INFORMATION, PROCESS_SUSPEND_RESUME,
-        ProcessPowerThrottling, SetPriorityClass, SetProcessInformation,
+        OpenProcessToken, PROCESS_CREATION_FLAGS, PROCESS_NAME_WIN32,
+        PROCESS_POWER_THROTTLING_CURRENT_VERSION, PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+        PROCESS_POWER_THROTTLING_STATE, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_INFORMATION,
+        PROCESS_SUSPEND_RESUME, ProcessPowerThrottling, QueryFullProcessImageNameW,
+        SetPriorityClass, SetProcessInformation,
     };
+    use windows::core::PWSTR;
 
     use super::{flush_journal, load_journal};
 
@@ -241,6 +254,9 @@ pub mod win {
         let Ok(journal) = load_journal(journal_path) else {
             return Vec::new();
         };
+        if journal.entries.is_empty() {
+            return Vec::new();
+        }
         let mut failures = Vec::new();
         for entry in &journal.entries {
             if resume_entry(entry).is_err() {
@@ -249,6 +265,212 @@ pub mod win {
         }
         let _ = flush_journal(journal_path, &PauseJournal::default());
         failures
+    }
+
+    fn friendly_display_name(image_path: &str) -> String {
+        let file = image_path.rsplit(['\\', '/']).next().unwrap_or(image_path);
+        let stem = file
+            .strip_suffix(".exe")
+            .or_else(|| file.strip_suffix(".EXE"))
+            .unwrap_or(file);
+        let mut chars = stem.chars();
+        match chars.next() {
+            Some(first) if first.is_ascii_lowercase() => {
+                format!("{}{}", first.to_ascii_uppercase(), chars.as_str())
+            }
+            _ => stem.to_string(),
+        }
+    }
+
+    fn query_image_path(handle: HANDLE) -> Option<String> {
+        let mut buf = vec![0u16; 1024];
+        let mut len = buf.len() as u32;
+        unsafe {
+            QueryFullProcessImageNameW(
+                handle,
+                PROCESS_NAME_WIN32,
+                PWSTR(buf.as_mut_ptr()),
+                &mut len,
+            )
+            .ok()?;
+        }
+        let len = usize::try_from(len).ok()?;
+        if len == 0 {
+            return None;
+        }
+        Some(String::from_utf16_lossy(&buf[..len]))
+    }
+
+    fn is_process_elevated(handle: HANDLE) -> bool {
+        let mut token = HANDLE::default();
+        if unsafe { OpenProcessToken(handle, TOKEN_QUERY, &mut token) }.is_err() {
+            return false;
+        }
+        let mut elevation = TOKEN_ELEVATION::default();
+        let mut ret_len = 0u32;
+        let ok = unsafe {
+            GetTokenInformation(
+                token,
+                TokenElevation,
+                Some((&mut elevation as *mut TOKEN_ELEVATION).cast()),
+                std::mem::size_of::<TOKEN_ELEVATION>() as u32,
+                &mut ret_len,
+            )
+        }
+        .is_ok();
+        let _ = unsafe { CloseHandle(token) };
+        ok && elevation.TokenIsElevated != 0
+    }
+
+    /// Enumerates live user-session processes for `ListRunningApps` and lock-time pausing.
+    /// When `include_system_and_product` is `false`, Windows system processes and this
+    /// product's own binaries are omitted so the app picker stays focused on user applications.
+    pub fn enumerate_session_processes(
+        owner_session: u32,
+        include_system_and_product: bool,
+    ) -> Vec<ProcessSnapshot> {
+        let snapshot = match unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) } {
+            Ok(h) => h,
+            Err(_) => return Vec::new(),
+        };
+        let system_root = std::env::var("SystemRoot")
+            .unwrap_or_else(|_| r"C:\Windows".to_string())
+            .to_ascii_lowercase();
+        let system_root_prefix = if system_root.ends_with('\\') {
+            system_root
+        } else {
+            format!("{system_root}\\")
+        };
+        let product_dir = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(|d| d.to_string_lossy().to_ascii_lowercase()));
+
+        let mut entry = PROCESSENTRY32W {
+            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        let mut out = Vec::new();
+        if unsafe { Process32FirstW(snapshot, &mut entry) }.is_ok() {
+            loop {
+                let pid = entry.th32ProcessID;
+                let parent_pid = entry.th32ParentProcessID;
+                if pid > 4 {
+                    let mut session_id = u32::MAX;
+                    let session_ok = unsafe { ProcessIdToSessionId(pid, &mut session_id) }.is_ok();
+                    if session_ok
+                        && session_id == owner_session
+                        && let Ok(handle) =
+                            unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }
+                    {
+                        if let Some(image_path) = query_image_path(handle) {
+                            let lower = image_path.to_ascii_lowercase();
+                            let is_system_root = lower.starts_with(&system_root_prefix);
+                            let base_lower =
+                                lower.rsplit(['\\', '/']).next().unwrap_or(lower.as_str());
+                            let is_product_process = base_lower.starts_with("softlock")
+                                || product_dir
+                                    .as_deref()
+                                    .is_some_and(|dir| lower.starts_with(dir));
+                            if include_system_and_product
+                                || (!is_system_root && !is_product_process)
+                            {
+                                let mut created = FILETIME::default();
+                                let mut exit = FILETIME::default();
+                                let mut kernel = FILETIME::default();
+                                let mut user = FILETIME::default();
+                                let start_time_100ns = unsafe {
+                                    GetProcessTimes(
+                                        handle,
+                                        &mut created,
+                                        &mut exit,
+                                        &mut kernel,
+                                        &mut user,
+                                    )
+                                }
+                                .map(|()| filetime_to_u64(created))
+                                .unwrap_or(0);
+                                let elevated = is_process_elevated(handle);
+                                let display_name = friendly_display_name(&image_path);
+                                out.push(ProcessSnapshot {
+                                    pid,
+                                    parent_pid,
+                                    start_time_100ns,
+                                    image_path,
+                                    display_name,
+                                    session_id,
+                                    owner_matches: true,
+                                    elevated,
+                                    is_product_process,
+                                    is_system_root,
+                                    is_critical_or_protected: false,
+                                    is_security_product: false,
+                                });
+                            }
+                        }
+                        let _ = unsafe { CloseHandle(handle) };
+                    }
+                }
+                if unsafe { Process32NextW(snapshot, &mut entry) }.is_err() {
+                    break;
+                }
+            }
+        }
+        let _ = unsafe { CloseHandle(snapshot) };
+        out.sort_by(|a, b| {
+            a.display_name
+                .to_ascii_lowercase()
+                .cmp(&b.display_name.to_ascii_lowercase())
+        });
+        out
+    }
+
+    /// Pauses all running processes matching the user's configured `[pause]` apps.
+    pub fn pause_configured_apps(
+        journal_path: &Path,
+        config: &PauseSection,
+        owner_session: u32,
+    ) -> (Vec<String>, Vec<PauseSkipEntry>) {
+        if !config.enabled || config.apps.is_empty() {
+            return (Vec::new(), Vec::new());
+        }
+        let snapshots = enumerate_session_processes(owner_session, true);
+        let ctx = PauseContext {
+            owner_session,
+            foreground_tree_pids: Vec::new(),
+            requester_tree_pids: Vec::new(),
+        };
+        let mut paused = Vec::new();
+        let mut skipped = Vec::new();
+        for app in &config.apps {
+            for snap in snapshots
+                .iter()
+                .filter(|s| s.image_path.eq_ignore_ascii_case(&app.path))
+            {
+                match evaluate_pause_target(snap, &ctx) {
+                    Ok(()) => {
+                        if pause_process(journal_path, snap.pid, &snap.image_path, app.mode).is_ok()
+                            && !paused
+                                .iter()
+                                .any(|p: &String| p.eq_ignore_ascii_case(&snap.image_path))
+                        {
+                            paused.push(snap.image_path.clone());
+                        }
+                    }
+                    Err(reason) => {
+                        if !skipped
+                            .iter()
+                            .any(|e: &PauseSkipEntry| e.path.eq_ignore_ascii_case(&snap.image_path))
+                        {
+                            skipped.push(PauseSkipEntry {
+                                path: snap.image_path.clone(),
+                                reason,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        (paused, skipped)
     }
 }
 

@@ -1046,6 +1046,13 @@ impl Authority {
         ResponseKind::RunningApps { apps }
     }
 
+    /// Returns the currently active `[pause]` configuration.
+    pub fn pause_config(&self) -> softlock_core::PauseSection {
+        softlock_core::Config::parse(self.controller.config_toml())
+            .map(|c| c.parsed().pause.clone())
+            .unwrap_or_default()
+    }
+
     /// Records the post-unlock pause summary to deliver to App subscribers.
     pub fn record_pause_summary(&mut self, summary: softlock_core::PauseSummary) {
         self.last_pause_summary = Some(summary);
