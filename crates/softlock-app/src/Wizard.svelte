@@ -14,9 +14,10 @@
     bridge: IpcBridge;
     view: OwnerView;
     onFinish: () => void;
+    onCancel?: () => void;
   }
 
-  let { bridge, view, onFinish }: Props = $props();
+  let { bridge, view, onFinish, onCancel }: Props = $props();
 
   const TOTAL_STEPS = 10;
   let step = $state(1);
@@ -190,11 +191,31 @@
     }
     return step < TOTAL_STEPS;
   }
+
+  function handleWizardKeydown(event: KeyboardEvent) {
+    if (event.key === "Escape" && !savePending && !pinPending) {
+      event.preventDefault();
+      (onCancel ?? onFinish)();
+    }
+  }
 </script>
+
+<svelte:window onkeydown={handleWizardKeydown} />
 
 <section class="wizard" aria-labelledby="wizard-title" data-testid="setup-wizard">
   <header class="wizard-header">
-    <h2 id="wizard-title">{product.productName} — {ui.wizardTitle}</h2>
+    <div class="wizard-header-row">
+      <h2 id="wizard-title">{product.productName} — {ui.wizardTitle}</h2>
+      <button
+        type="button"
+        class="wizard-cancel-btn"
+        disabled={savePending || pinPending}
+        onclick={() => (onCancel ?? onFinish)()}
+        data-testid="wizard-cancel"
+      >
+        {ui.confirmSensitiveCancel}
+      </button>
+    </div>
     <p class="wizard-progress" data-testid="wizard-progress">{stepLabel()}</p>
     <p class="hint">{ui.wizardChangeLater}</p>
   </header>
@@ -583,6 +604,25 @@
     font-weight: 600;
     color: #93c5fd;
     margin: 0 0 0.25rem;
+  }
+  .wizard-header-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+  }
+  .wizard-cancel-btn {
+    padding: 0.35rem 0.85rem;
+    min-height: 32px;
+    border-radius: 6px;
+    border: 1px solid #3c465c;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+  }
+  .wizard-cancel-btn:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.08);
   }
   .wizard-body {
     margin: 1.25rem 0;

@@ -124,7 +124,12 @@
   {:else if view.update.status === "installing"}
     <p class="sl-muted" data-testid="update-status">{ui.updateInstalling}</p>
   {:else if view.update.status === "error" && view.update.error}
-    <p class="sl-field-error" data-testid="update-status" role="alert">{view.update.error}</p>
+    <div class="sl-error-row">
+      <p class="sl-field-error" data-testid="update-status" role="alert">{view.update.error}</p>
+      <Button testId="retry-updates" disabled={controlsDisabled} onclick={onCheckUpdates}>
+        {ui.updateRetry}
+      </Button>
+    </div>
   {/if}
 </div>
 
@@ -158,10 +163,18 @@
 
   .sl-check {
     accent-color: var(--accent);
-    width: 22px;
-    height: 22px;
+    width: 24px;
+    height: 24px;
     margin: 0;
     cursor: pointer;
+  }
+
+  .sl-error-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px 14px;
+    margin-top: 8px;
   }
 
   .sl-actions-bar {

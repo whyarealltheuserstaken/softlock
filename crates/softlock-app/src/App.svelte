@@ -112,6 +112,20 @@
     draftAttention = 0;
   }
 
+  function handleGlobalKeydown(event: KeyboardEvent) {
+    if (
+      (event.ctrlKey || event.metaKey) &&
+      event.key.toLowerCase() === "s" &&
+      !event.altKey &&
+      !wizardOpen
+    ) {
+      if (draftDirty && !draftSaving && !controlsDisabled) {
+        event.preventDefault();
+        void saveSettingsForm();
+      }
+    }
+  }
+
   async function refreshRunningApps() {
     if (!bridge.listRunningApps) return;
     await bridge.listRunningApps();
@@ -605,6 +619,8 @@
   };
 </script>
 
+<svelte:window on:keydown={handleGlobalKeydown} />
+
 <AppShell
   bind:this={appShell}
   routes={APP_ROUTES}
@@ -630,6 +646,10 @@
           view = bridge.current();
           draft = cloneSettings(view.settings);
           draftDirty = false;
+        }}
+        onCancel={() => {
+          wizardOpen = false;
+          wizardMounted = false;
         }}
       />
     {/if}
@@ -973,6 +993,10 @@
     --notice-border: var(--accent);
     --notice-text: var(--label);
     --focus-ring: var(--accent);
+  }
+
+  :global(html) {
+    scroll-padding-bottom: 112px;
   }
 
   :global(body) {
