@@ -1,0 +1,309 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      name="description"
+      content="Henry's Dev Hub — Local-first desktop tools for AI-assisted workflows: SoftLock, ScreenWeave, and OmniMonitor."
+    />
+    <meta name="color-scheme" content="light dark" />
+    <title>Henry's Dev Hub</title>
+    <link rel="icon" type="image/png" href="assets/favicon.png" />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+
+    <header class="site-header">
+      <div class="container header-inner">
+        <a class="brand" href="#top" aria-label="Henry's Dev Hub home">
+          <span class="brand-mark" aria-hidden="true">H</span>
+          <span class="brand-text">
+            <strong>Henry's Dev Hub</strong>
+            <small>@whyarealltheuserstaken</small>
+          </span>
+        </a>
+
+        <nav class="site-nav" aria-label="Primary">
+          <a href="#projects">Projects</a>
+          <a href="#principles">Principles</a>
+          <a
+            href="https://github.com/whyarealltheuserstaken"
+            target="_blank"
+            rel="noopener noreferrer"
+            >GitHub</a
+          >
+          <button
+            type="button"
+            class="theme-toggle"
+            id="theme-toggle"
+            aria-label="Switch color theme"
+            aria-pressed="false"
+          >
+            <span class="theme-icon" aria-hidden="true">◐</span>
+            <span class="theme-label">Theme</span>
+          </button>
+        </nav>
+      </div>
+    </header>
+
+    <main id="main">
+      <section id="top" class="hero">
+        <div class="container hero-inner">
+          <p class="eyebrow">Independent Desktop Software</p>
+          <h1>Local-first desktop tools for AI-assisted workflows.</h1>
+          <p class="hero-lead">
+            Small, focused utilities built in Rust and Python. Zero telemetry, no cloud lock-in,
+            and honest hardware boundaries — designed to keep you in control of your machines.
+          </p>
+          <div class="hero-actions">
+            <a class="btn btn-primary" href="#projects">Explore projects</a>
+            <a
+              class="btn btn-secondary"
+              href="https://github.com/whyarealltheuserstaken"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              View GitHub profile
+            </a>
+          </div>
+        </div>
+      </section>
+
+      <section id="projects" class="projects-section" aria-labelledby="projects-heading">
+        <div class="container">
+          <div class="section-header">
+            <div>
+              <h2 id="projects-heading">Projects</h2>
+              <p class="section-sub">
+                Desktop utilities actively built and maintained on GitHub.
+              </p>
+            </div>
+
+            <div class="filter-group" role="group" aria-label="Filter projects by status">
+              <button type="button" class="filter-btn is-active" data-filter="all" aria-pressed="true">
+                All <span class="count">3</span>
+              </button>
+              <button type="button" class="filter-btn" data-filter="ready" aria-pressed="false">
+                Available <span class="count">1</span>
+              </button>
+              <button type="button" class="filter-btn" data-filter="dev" aria-pressed="false">
+                Under Dev <span class="count">2</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="projects-grid">
+            <!-- Featured: SoftLock -->
+            <article class="card card-featured" data-status="ready">
+              <div class="card-top">
+                <div class="project-identity">
+                  <img
+                    class="project-icon"
+                    src="assets/softlock-icon.png"
+                    alt=""
+                    width="56"
+                    height="56"
+                  />
+                  <div>
+                    <div class="title-row">
+                      <h3>SoftLock</h3>
+                      <span class="badge badge-ready">Release Candidate</span>
+                      <span class="badge badge-subtle" id="softlock-version">Windows x64</span>
+                    </div>
+                    <p class="project-tagline">
+                      Soft lock screen for Windows while AI agents and apps keep running.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <p class="card-body">
+                Blocks walk-up physical keyboard and mouse input on your signed-in Windows desktop
+                while trusted software and AI agents continue seeing and driving the real desktop.
+                Falls back fail-closed to the standard Windows lock screen if anything goes wrong.
+              </p>
+
+              <ul class="feature-list" aria-label="SoftLock highlights">
+                <li>Windows Hello, account password &amp; backup PIN unlock</li>
+                <li>Opaque, dimmed, or see-through customizable cover with live preview</li>
+                <li>Global lock shortcut, inactivity auto-lock &amp; laptop lid-close lock</li>
+                <li>Crash-safe EcoQoS &amp; Suspend background-app pauser</li>
+                <li>Signed in-app updates (Ed25519 minisign) · Apache-2.0</li>
+              </ul>
+
+              <div class="card-meta">
+                <span class="tech-pill">Rust</span>
+                <span class="tech-pill">Tauri 2</span>
+                <span class="tech-pill">Svelte 5</span>
+                <span class="tech-pill">Apache-2.0</span>
+              </div>
+
+              <div class="card-actions">
+                <a
+                  class="btn btn-primary"
+                  href="https://github.com/whyarealltheuserstaken/softlock/releases"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  Download Windows MSI
+                </a>
+                <a
+                  class="btn btn-secondary"
+                  href="https://github.com/whyarealltheuserstaken/softlock"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  View on GitHub
+                </a>
+              </div>
+            </article>
+
+            <!-- Under Dev: ScreenWeave -->
+            <article class="card" data-status="dev">
+              <div class="card-top">
+                <div class="project-identity">
+                  <div class="project-emblem emblem-weave" aria-hidden="true">
+                    <svg viewBox="0 0 40 40" width="28" height="28" fill="none">
+                      <rect x="4" y="8" width="14" height="11" rx="2.5" stroke="currentColor" stroke-width="2.2" />
+                      <rect x="22" y="17" width="14" height="11" rx="2.5" stroke="currentColor" stroke-width="2.2" />
+                      <path d="M18 14h6a2 2 0 0 1 2 2v1M22 22h-6a2 2 0 0 1-2-2v-1" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+                    </svg>
+                  </div>
+                  <div>
+                    <div class="title-row">
+                      <h3>ScreenWeave</h3>
+                      <span class="badge badge-dev">Under Dev</span>
+                    </div>
+                    <p class="project-tagline">
+                      Cross-platform display topology &amp; input sharing, lighter than Remote Desktops.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <p class="card-body">
+                A Rust &amp; Tauri desktop application for arranging displays across computers,
+                sharing keyboard and mouse input, and explicitly transferring clipboard text and
+                files. Currently in alpha with authenticated Windows/Linux X11 input and Respect-OS
+                Active Topology; macOS native support and a visual topology editor are in progress.
+              </p>
+
+              <div class="card-meta">
+                <span class="tech-pill">Rust</span>
+                <span class="tech-pill">Tauri</span>
+                <span class="tech-pill">Windows · Linux · macOS (WIP)</span>
+                <span class="tech-pill">Private Alpha</span>
+              </div>
+
+              <div class="card-actions">
+                <a
+                  class="btn btn-secondary"
+                  href="https://github.com/whyarealltheuserstaken/ScreenWeave"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  GitHub Repo (Private)
+                </a>
+              </div>
+            </article>
+
+            <!-- Under Dev: OmniMonitor -->
+            <article class="card" data-status="dev">
+              <div class="card-top">
+                <div class="project-identity">
+                  <div class="project-emblem emblem-omni" aria-hidden="true">
+                    <svg viewBox="0 0 40 40" width="28" height="28" fill="none">
+                      <circle cx="20" cy="20" r="13" stroke="currentColor" stroke-width="2.2" />
+                      <path d="M11 22h4l3-7 4 12 3-5h4" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
+                    </svg>
+                  </div>
+                  <div>
+                    <div class="title-row">
+                      <h3>OmniMonitor</h3>
+                      <span class="badge badge-dev">Under Dev</span>
+                    </div>
+                    <p class="project-tagline">
+                      Local-first tray app for AI usage, plan limits, and spend.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <p class="card-body">
+                Monitors remaining plan limits, token usage by tool/model/project, and cost
+                estimates across Claude, ChatGPT/Codex, Gemini, Grok, Cursor, DeepSeek, Qwen, Kimi,
+                and Copilot. Every source is opt-in — reading existing CLI logins, local tool logs,
+                or your own API keys with zero scraping and a private local dashboard.
+              </p>
+
+              <div class="card-meta">
+                <span class="tech-pill">Python</span>
+                <span class="tech-pill">macOS · Windows · Linux</span>
+                <span class="tech-pill">MIT</span>
+              </div>
+
+              <div class="card-actions">
+                <a
+                  class="btn btn-secondary"
+                  href="https://github.com/whyarealltheuserstaken/OmniMonitor"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  View on GitHub
+                </a>
+              </div>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <section id="principles" class="principles-section" aria-labelledby="principles-heading">
+        <div class="container">
+          <h2 id="principles-heading">Design Principles</h2>
+          <div class="principles-grid">
+            <div class="principle">
+              <h3>Local-first by default</h3>
+              <p>
+                Your state, logs, and credentials stay on your own computer. Network access is
+                opt-in and transparent.
+              </p>
+            </div>
+            <div class="principle">
+              <h3>Fail-closed &amp; honest</h3>
+              <p>
+                If a system guard or sensor cannot be verified, the UI says so plainly instead of
+                guessing or faking status.
+              </p>
+            </div>
+            <div class="principle">
+              <h3>Native desktop craft</h3>
+              <p>
+                Full keyboard navigation, adaptive light/dark themes, low overhead, and clear
+                recovery paths.
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="container footer-inner">
+        <p>
+          <strong>Henry's Dev Hub</strong> ·
+          <a
+            href="https://github.com/whyarealltheuserstaken"
+            target="_blank"
+            rel="noopener noreferrer"
+            >github.com/whyarealltheuserstaken</a
+          >
+        </p>
+        <p class="footer-note">No cookies. No analytics. Static HTML &amp; CSS.</p>
+      </div>
+    </footer>
+
+    <script src="app.js" defer></script>
+  </body>
+</html>
